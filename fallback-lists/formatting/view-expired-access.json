@@ -1,0 +1,45 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/sp/v2/row-formatting.schema.json",
+  "additionalRowClass": {
+    "operator": "?",
+    "operands": [
+      {
+        "operator": "&&",
+        "operands": [
+          {
+            "operator": "!=",
+            "operands": [
+              "[$expiresAt]",
+              ""
+            ]
+          },
+          {
+            "operator": "<=",
+            "operands": [
+              {
+                "operator": "+",
+                "operands": [
+                  {
+                    "operator": "Number()",
+                    "operands": [
+                      "[$expiresAt]"
+                    ]
+                  },
+                  86400000
+                ]
+              },
+              {
+                "operator": "Number()",
+                "operands": [
+                  "@now"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "sp-field-severity--blocked",
+      ""
+    ]
+  }
+}

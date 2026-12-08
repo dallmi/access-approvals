@@ -1,0 +1,13 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/sp/v2/column-formatting.schema.json",
+  "elmType": "div",
+  "txtContent": "=if(@currentField == 'pending', 'Pending', if(@currentField == 'approved', 'Approved', if(@currentField == 'rejected', 'Rejected', if(@currentField == 'done', 'Done', if(@currentField == 'other', 'Other', @currentField)))))",
+  "style": {
+    "display": "=if(@currentField == '', 'none', 'inline-block')",
+    "padding": "2px 10px",
+    "border-radius": "12px",
+    "font-weight": "600",
+    "color": "=if(@currentField == 'pending', '#8A6A00', if(@currentField == 'approved', '#6F7A1A', if(@currentField == 'rejected', '#BD000C', if(@currentField == 'done', '#0C7EC6', '#605E5C'))))",
+    "background-color": "=if(@currentField == 'pending', '#FDF6E3', if(@currentField == 'approved', '#F0F2E6', if(@currentField == 'rejected', '#FBE6E7', if(@currentField == 'done', '#E5F1F8', '#F3F2F1'))))"
+  }
+}

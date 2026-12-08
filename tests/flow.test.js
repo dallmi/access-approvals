@@ -1,0 +1,61 @@
+const { chromium } = require('playwright');
+const path = require('path'); const ROOT = path.join(__dirname, '..'); require('fs').mkdirSync(path.join(__dirname, 'output'), { recursive: true }); process.chdir(path.join(__dirname, 'output'));
+const http = require('http'); const fs = require('fs');
+const APP = path.join(ROOT, 'app/access-approvals.html');
+const S = path.join(ROOT, 'samples/');
+const log = (...a) => console.log(...a);
+(async () => {
+  const srv = http.createServer((q, r) => { r.writeHead(200, { 'Content-Type': 'text/html' }); r.end(fs.readFileSync(APP)); }).listen(8768);
+  const browser = await chromium.launch(); const errors = [];
+  const watch = (p, n) => { p.on('pageerror', e => errors.push(n + ': ' + e.message)); p.on('console', m => { if (m.type() === 'error') errors.push(n + ': ' + m.text()); }); };
+  // ---- demo
+  const d = await browser.newPage({ viewport: { width: 1360, height: 900 } }); watch(d, 'demo');
+  await d.goto('file://' + APP); await d.click('[data-action=demo]');
+  await d.click('nav [data-tab=requests]');
+  log('demo pills:', await d.$$eval('tbody tr', rs => rs.map(r => r.cells[0].innerText + '=' + (r.cells[9].innerText || '-')).join(' | ')));
+  await d.click('nav [data-tab=settings]'); await d.selectOption('#s-mode', 'flow'); await d.click('[data-action=saveSettings]'); await d.waitForTimeout(200);
+  await d.click('nav [data-tab=overview]');
+  log('flow-mode KPI:', await d.$$eval('.kpi', ks => ks[4].innerText.replace(/\n/g, ' ')));
+  await d.click('.kpi >> nth=4'); log('not-sent list:', await d.$$eval('tbody tr', r => r.length), '| checkbox:', await d.isChecked('[data-change=notsent]'));
+  await d.click('tbody tr'); await d.waitForTimeout(200);
+  log('drawer has Send button:', !!(await d.$('[data-action=sendApproval]')), '| local approve buttons:', !!(await d.$('[data-action=decide]')));
+  log('hint:', await d.$eval('#drawer', e => (e.innerText.match(/Power Automate starts[^\n]*/) || [''])[0]));
+  await d.click('[data-action=sendApproval]'); await d.waitForTimeout(200);
+  log('after send:', await d.$eval('#drawer', e => /Sent to approvers/.test(e.innerText)));
+  await d.screenshot({ path: 'f-drawer.png' });
+  // ---- folder mode with a simulated flow result
+  const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  await ctx.addInitScript(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('flowtest', { create: true }); });
+  const a = await ctx.newPage(); watch(a, 'A');
+  await a.goto('http://localhost:8768/'); await a.click('[data-action=connect]'); await a.click('[data-action=modalYes]'); await a.waitForTimeout(400);
+  for (const [n, e, r] of [['Lea Brunner', 'lea@example.com', 'r-comms'], ['Marc Weber', 'marc@example.com', 'r-sec']]) {
+    await a.click('[data-action=editPerson]'); await a.fill('#pe-n', n); await a.fill('#pe-e', e); await a.check(`.pe-r[value=${r}]`); await a.click('[data-action=savePerson]'); await a.waitForTimeout(250);
+  }
+  await a.selectOption('#s-mode', 'flow'); await a.click('[data-action=saveSettings]'); await a.waitForTimeout(200);
+  await a.click('nav [data-tab=import]'); await a.setInputFiles('#fileIn', S + 'sample-requests.json'); await a.waitForTimeout(400);
+  await a.selectOption('[data-wiz=kind]', 'request'); await a.waitForTimeout(150); await a.fill('[data-wiz=newName]', 'Request portal'); await a.click('[data-action=wizCommit]'); await a.waitForTimeout(400);
+  await a.click('nav [data-tab=requests]'); await a.click('tbody tr'); await a.waitForTimeout(200);
+  const reqId = await a.$eval('#drawer dl dd', e => e.textContent);
+  log('folder: opened', reqId, '| approvers hint:', await a.$eval('#drawer', e => (e.innerText.match(/approval for ([^.]*)/) || [])[1]));
+  await a.click('[data-action=sendApproval]'); await a.waitForTimeout(300);
+  const ev = await a.evaluate(async () => { const r = await (await navigator.storage.getDirectory()).getDirectoryHandle('flowtest'); const e = await r.getDirectoryHandle('events'); for await (const [n, h] of e.entries()) { const j = JSON.parse(await (await h.getFile()).text()); if (j.type === 'approval_requested') return { n, j }; } });
+  log('request file:', ev.n, '| payload keys:', Object.keys(ev.j.payload).join(','), '| emails:', ev.j.payload.approverEmails.join(';'));
+  // simulate the flow: file name exactly as the flow expression builds it (7 fractional digits)
+  await a.evaluate(async (req) => {
+    const now = new Date(); const iso = now.toISOString().replace('Z', '0000Z'); // .1234567Z like utcNow()
+    const name = iso.replace(/:/g, '-').replace(/\./g, '-') + '_power-automate_' + 'ab12cd34' + '.json';
+    const body = { id: 'ab12cd34', type: 'approval_completed', at: iso, by: 'Power Automate', payload: { itemKey: req.payload.itemKey, requestEventId: req.id, outcome: 'approved', responses: [{ name: 'Marc Weber', email: 'marc@example.com', response: 'Approve', comments: 'Fine', at: iso }] } };
+    const r = await (await navigator.storage.getDirectory()).getDirectoryHandle('flowtest'); const e = await r.getDirectoryHandle('events');
+    const w = await (await e.getFileHandle(name, { create: true })).createWritable(); await w.write(JSON.stringify(body)); await w.close();
+    window.__flowName = name;
+  }, ev.j);
+  log('simulated flow file:', await a.evaluate(() => window.__flowName));
+  await a.waitForTimeout(16000);
+  log('drawer after poll:', await a.$eval('#drawer', e => (e.innerText.match(/(Approved|Rejected) via Power Automate[^\n]*/) || ['NOT SHOWN'])[0]));
+  log('responder line:', await a.$eval('#drawer', e => (e.innerText.match(/Marc Weber[^\n]*/) || ['-'])[0]));
+  await a.click('[data-action=closeDrawer]'); await a.check('[data-change=showAll]');
+  log('list pill:', await a.$$eval('tbody tr', rs => rs.map(r => r.cells[9].innerText).filter(Boolean).join(' | ')));
+  await a.click('nav [data-tab=activity]'); log('activity:', await a.$eval('tbody tr', r => r.innerText.replace(/\t/g, ' ')));
+  log('ERRORS:', errors.length ? errors : 'none');
+  await browser.close(); srv.close();
+})().catch(e => { console.error('TEST FAILED', e); process.exit(1); });

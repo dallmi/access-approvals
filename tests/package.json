@@ -1,0 +1,15 @@
+{
+  "name": "access-approvals-tests",
+  "private": true,
+  "description": "Browser tests for the Access Approvals tool (Playwright, Chromium)",
+  "scripts": {
+    "test": "node diagnostic.test.js && node diagnostic-folder.test.js && node app.test.js && node flow.test.js && node lists.test.js",
+    "test:app": "node app.test.js",
+    "test:flow": "node flow.test.js",
+    "test:lists": "node lists.test.js",
+    "test:diagnostic": "node diagnostic.test.js && node diagnostic-folder.test.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.2"
+  }
+}

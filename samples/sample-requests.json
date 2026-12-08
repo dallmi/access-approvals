@@ -1,0 +1,125 @@
+{
+ "exportedAt": "2026-12-08",
+ "items": [
+  {
+   "ticket": "AR-900",
+   "target": "@ceo_office",
+   "network": "LinkedIn",
+   "category": "New access",
+   "beneficiary": "Nina Graf",
+   "requester": "Lea Brunner",
+   "created": "2026-12-06T10:15:00Z",
+   "state": "Awaiting approval"
+  },
+  {
+   "ticket": "AR-901",
+   "target": "@ceo_office",
+   "network": "X",
+   "category": "Removal",
+   "beneficiary": "Paul Huber",
+   "requester": "Lea Brunner",
+   "created": "2026-11-21T10:15:00Z",
+   "state": "Awaiting approval"
+  },
+  {
+   "ticket": "AR-902",
+   "target": "@cfo_office",
+   "network": "LinkedIn",
+   "category": "Role change",
+   "beneficiary": "Eva Schmid",
+   "requester": "Lea Brunner",
+   "created": "2026-11-25T10:15:00Z",
+   "state": "In review"
+  },
+  {
+   "ticket": "AR-903",
+   "target": "@chief_economist",
+   "network": "LinkedIn",
+   "category": "New access",
+   "beneficiary": "Nina Graf",
+   "requester": "Lea Brunner",
+   "created": "2026-12-07T10:15:00Z",
+   "state": "Approved"
+  },
+  {
+   "ticket": "AR-904",
+   "target": "@chief_economist",
+   "network": "X",
+   "category": "Removal",
+   "beneficiary": "Paul Huber",
+   "requester": "Lea Brunner",
+   "created": "2026-11-20T10:15:00Z",
+   "state": "Rejected"
+  },
+  {
+   "ticket": "AR-905",
+   "target": "@research_head",
+   "network": "YouTube",
+   "category": "Role change",
+   "beneficiary": "Eva Schmid",
+   "requester": "Lea Brunner",
+   "created": "2026-12-05T10:15:00Z",
+   "state": "Completed"
+  },
+  {
+   "ticket": "AR-906",
+   "target": "@emea_ceo",
+   "network": "LinkedIn",
+   "category": "New access",
+   "beneficiary": "Nina Graf",
+   "requester": "Lea Brunner",
+   "created": "2026-12-01T10:15:00Z",
+   "state": "Awaiting approval"
+  },
+  {
+   "ticket": "AR-907",
+   "target": "@apac_ceo",
+   "network": "Instagram",
+   "category": "Removal",
+   "beneficiary": "Paul Huber",
+   "requester": "Lea Brunner",
+   "created": "2026-11-18T10:15:00Z",
+   "state": "Awaiting approval"
+  },
+  {
+   "ticket": "AR-908",
+   "target": "@ceo_office",
+   "network": "LinkedIn",
+   "category": "Role change",
+   "beneficiary": "Eva Schmid",
+   "requester": "Lea Brunner",
+   "created": "2026-11-18T10:15:00Z",
+   "state": "In review"
+  },
+  {
+   "ticket": "AR-909",
+   "target": "@ceo_office",
+   "network": "X",
+   "category": "New access",
+   "beneficiary": "Nina Graf",
+   "requester": "Lea Brunner",
+   "created": "2026-11-20T10:15:00Z",
+   "state": "Approved"
+  },
+  {
+   "ticket": "AR-910",
+   "target": "@cfo_office",
+   "network": "LinkedIn",
+   "category": "Removal",
+   "beneficiary": "Paul Huber",
+   "requester": "Lea Brunner",
+   "created": "2026-12-07T10:15:00Z",
+   "state": "Rejected"
+  },
+  {
+   "ticket": "AR-911",
+   "target": "@chief_economist",
+   "network": "LinkedIn",
+   "category": "Role change",
+   "beneficiary": "Eva Schmid",
+   "requester": "Lea Brunner",
+   "created": "2026-11-20T10:15:00Z",
+   "state": "Completed"
+  }
+ ]
+}

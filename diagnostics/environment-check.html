@@ -1,0 +1,796 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Access Approvals — Environment Check</title>
+<style>
+:root {
+  --primary:#E60000; --primary-dark:#8A000A; --white:#FFFFFF; --black:#000000;
+  --grey-1:#CCCABC; --grey-3:#8E8D83; --grey-4:#7A7870; --grey-5:#5A5D5C; --grey-6:#404040;
+  --bg:#F7F7F5; --surface:#ECEBE4; --row-alt:#F8F7F2;
+  --success:#6F7A1A; --success-bg:#F0F2E6; --warning:#E4A911; --warning-bg:#FDF6E3;
+  --danger:#BD000C; --danger-bg:#FBE6E7; --info:#0C7EC6; --info-bg:#E5F1F8;
+  --radius:2px; --shadow-card:0 1px 3px rgba(0,0,0,.06);
+  --font-sans:"Frutiger 45 Light","Frutiger","Helvetica Neue",Helvetica,Arial,"Segoe UI",Roboto,system-ui,sans-serif;
+}
+*,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+body{font-family:var(--font-sans);background:var(--bg);color:var(--grey-6);line-height:1.5;-webkit-font-smoothing:antialiased}
+header{background:var(--white);border-bottom:2px solid var(--primary);box-shadow:var(--shadow-card);padding:.75rem 2rem;display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap}
+header h1{font-size:1.25rem;font-weight:300;color:var(--black);padding-left:.75rem;border-left:3px solid var(--primary)}
+header h1 b{font-weight:600}
+main{max-width:1100px;margin:0 auto;padding:1.5rem 2rem 3rem;display:grid;gap:1rem}
+.card{background:var(--white);border:1px solid var(--grey-1);border-radius:var(--radius);box-shadow:var(--shadow-card);padding:1rem 1.25rem}
+.card.accent{border-left:3px solid var(--primary)}
+.card h2{font-size:.95rem;font-weight:600;color:var(--black);margin-bottom:.75rem;padding-bottom:.5rem;border-bottom:1px solid var(--grey-1);display:flex;justify-content:space-between;align-items:center;gap:.5rem}
+.card h2 small{font-size:.7rem;font-weight:400;color:var(--grey-4)}
+p,li{font-size:.85rem}
+ol,ul{padding-left:1.25rem}
+.muted{color:var(--grey-4)}
+.small{font-size:.75rem}
+table{width:100%;border-collapse:collapse;font-size:.8rem}
+th{text-align:left;font-weight:600;color:var(--black);border-bottom:1px solid var(--black);padding:.4rem .5rem}
+td{padding:.4rem .5rem;border-bottom:1px solid var(--surface);vertical-align:top}
+tr:nth-child(even) td{background:var(--row-alt)}
+td.k{width:30%;color:var(--grey-6)}
+td.s{width:90px}
+td.d{color:var(--grey-5);word-break:break-word;white-space:pre-line}
+.pill{display:inline-block;font-size:.68rem;font-weight:600;padding:.1rem .45rem;border-radius:var(--radius);letter-spacing:.03em;text-transform:uppercase}
+.pass{background:var(--success-bg);color:var(--success)}
+.fail{background:var(--danger-bg);color:var(--danger)}
+.warn{background:var(--warning-bg);color:#8A6A00}
+.info{background:var(--info-bg);color:var(--info)}
+.skip,.pending{background:var(--surface);color:var(--grey-4)}
+button{font-family:var(--font-sans);font-size:.8rem;font-weight:600;padding:.45rem .9rem;border-radius:var(--radius);cursor:pointer;border:1px solid var(--grey-3);background:var(--white);color:var(--grey-6)}
+button:hover{border-color:var(--grey-6)}
+button.primary{background:var(--primary);border-color:var(--primary);color:var(--white)}
+button.primary:hover{background:var(--primary-dark);border-color:var(--primary-dark)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.5rem 0}
+input[type=text]{font-family:var(--font-sans);font-size:.8rem;padding:.4rem .5rem;border:1px solid var(--grey-3);border-radius:var(--radius);min-width:220px}
+label{font-size:.8rem}
+#verdict{font-size:.9rem}
+#verdict .big{font-size:1.15rem;font-weight:300;color:var(--black);margin-bottom:.35rem}
+#verdict .big b{font-weight:600}
+#nojs{background:var(--danger-bg);color:var(--danger);border:1px solid var(--danger);padding:.75rem 1rem;font-weight:600;border-radius:var(--radius)}
+code{font-family:ui-monospace,Consolas,monospace;font-size:.78rem;background:var(--surface);padding:0 .25rem}
+#toast{position:fixed;bottom:1rem;right:1rem;background:var(--grey-6);color:var(--white);padding:.5rem .9rem;font-size:.8rem;border-radius:var(--radius);opacity:0;transition:opacity .2s}
+#toast.on{opacity:1}
+</style>
+</head>
+<body>
+<header>
+  <h1><b>Access Approvals</b> · Environment Check</h1>
+  <div class="row" style="margin:0">
+    <button id="btnCopy" class="primary">Copy report</button>
+    <button id="btnDownload">Download report</button>
+  </div>
+</header>
+
+<main>
+  <!-- Visible only if scripts are blocked: JavaScript removes this element. -->
+  <div id="nojs">JavaScript did NOT run in this view. If nothing below changes, this way of opening the file cannot host the tool.</div>
+
+  <section class="card accent">
+    <h2>Result <small id="runAt"></small></h2>
+    <div id="verdict"><p class="muted">Running checks…</p></div>
+  </section>
+
+  <section class="card">
+    <h2>How to use</h2>
+    <ol>
+      <li>Put this file into the SharePoint folder that the tool would use, and make sure the folder is synced with OneDrive on your machine.</li>
+      <li>Open it in three ways and press <b>Copy report</b> each time:
+        <ol type="a">
+          <li>Double-click the file in the <b>synced OneDrive folder</b> (opens it from disk in the browser). Then run the folder test below.</li>
+          <li>Click the file in <b>SharePoint in the browser</b> (preview).</li>
+          <li>If SharePoint offers it: <b>Open in browser</b> or the direct link. If it only downloads, note that.</li>
+        </ol>
+      </li>
+      <li>Optional: ask a colleague with the same synced folder to open it at the same time and run the sync test. That measures how fast changes arrive on another machine.</li>
+    </ol>
+    <p class="small muted" style="margin-top:.5rem">The check only writes small test files into a <code>_diagnostics</code> subfolder, and only after you pick the folder. The report hides user names, paths and tenant names.</p>
+  </section>
+
+  <section class="card">
+    <h2>1 · Browser and context <small>runs automatically</small></h2>
+    <table><thead><tr><th>Check</th><th>Status</th><th>Detail</th></tr></thead><tbody id="t-env"></tbody></table>
+  </section>
+
+  <section class="card">
+    <h2>2 · SharePoint access <small>only when opened from SharePoint</small></h2>
+    <table><thead><tr><th>Check</th><th>Status</th><th>Detail</th></tr></thead><tbody id="t-sp"></tbody></table>
+  </section>
+
+  <section class="card">
+    <h2>3 · Synced folder access <small>needs one click</small></h2>
+    <div class="row">
+      <label for="label">Device label</label>
+      <input type="text" id="label" maxlength="24" placeholder="e.g. anna-laptop">
+      <button id="btnConnect" class="primary">Connect folder…</button>
+      <button id="btnReconnect" style="display:none">Reconnect remembered folder</button>
+    </div>
+    <p class="small muted">Pick the synced SharePoint folder (the one this file lives in). The browser asks for permission to view and edit files in it.</p>
+    <table style="margin-top:.5rem"><thead><tr><th>Check</th><th>Status</th><th>Detail</th></tr></thead><tbody id="t-fs"></tbody></table>
+  </section>
+
+  <section class="card">
+    <h2>4 · Sync test between machines <small id="pollInfo">not started</small></h2>
+    <div class="row">
+      <button id="btnHeartbeat" disabled>Write test event</button>
+      <label><input type="checkbox" id="autoBeat" disabled> write one every 60 s</label>
+      <button id="btnCleanup" disabled>Remove my test files</button>
+    </div>
+    <p class="small muted">The folder is read every 5 seconds. Test events from other machines show up here with the delay until they arrived. The delay is only exact if both clocks are in sync.</p>
+    <table style="margin-top:.5rem"><thead><tr><th>File from</th><th>Written</th><th>Seen here</th><th>Delay</th><th>Note</th></tr></thead><tbody id="t-sync"><tr><td colspan="5" class="muted">No folder connected.</td></tr></tbody></table>
+  </section>
+
+  <section class="card" id="dropZone">
+    <h2>5 · Export files from source tools <small>drop files or pick them</small></h2>
+    <div class="row">
+      <input type="file" id="fileInput" multiple accept=".csv,.tsv,.txt,.xlsx,.json">
+      <span class="small muted">CSV, TSV, XLSX or JSON — one export per source tool.</span>
+    </div>
+    <p class="small muted">The file is read only in this browser. The report lists format, encoding, column names and column types — <b>no cell values</b>. If even column names are sensitive, rename them before copying the report.</p>
+    <table style="margin-top:.5rem"><thead><tr><th>Check</th><th>Status</th><th>Detail</th></tr></thead><tbody id="t-imp"></tbody></table>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+(() => {
+  'use strict';
+  document.getElementById('nojs').remove();
+
+  // ---------- result registry ----------
+  const results = {};           // id -> {section, label, status, detail, report}
+  const order = [];
+  const tables = { env: 't-env', sp: 't-sp', fs: 't-fs', imp: 't-imp' };
+
+  function set(id, section, label, status, detail, report) {
+    if (!results[id]) order.push(id);
+    results[id] = { section, label, status, detail: detail || '', report: report === undefined ? (detail || '') : report };
+    render(section);
+    renderVerdict();
+  }
+  function render(section) {
+    const tb = document.getElementById(tables[section]);
+    tb.innerHTML = '';
+    order.filter(id => results[id].section === section).forEach(id => {
+      const r = results[id];
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td class="k"></td><td class="s"><span class="pill ${r.status}">${r.status}</span></td><td class="d"></td>`;
+      tr.children[0].textContent = r.label;
+      tr.children[2].textContent = r.detail;
+      tb.appendChild(tr);
+    });
+  }
+  const st = id => results[id] && results[id].status;
+  const errText = e => (e && (e.name ? e.name + ': ' : '') + (e.message || String(e))) || 'unknown error';
+
+  // ---------- redaction ----------
+  function redactPath(p) {
+    return p
+      .replace(/^\/?([A-Za-z]:)?\/Users\/[^/]+/i, '<home>')
+      .replace(/^\/home\/[^/]+/, '<home>')
+      .replace(/OneDrive\s*-\s*[^/]+/gi, 'OneDrive - <org>')
+      .replace(/OneDrive-[^/]+/gi, 'OneDrive-<org>');
+  }
+  function redactHost(h) {
+    if (/\.sharepoint\.com$/i.test(h)) return h.replace(/^[^.]+?(-my)?\./i, (m, my) => '<tenant>' + (my || '') + '.');
+    return h;
+  }
+  function redactUrl(u) {
+    try { const x = new URL(u); return x.protocol + '//' + redactHost(x.host) + (x.pathname.split('/').slice(0, 2).join('/')) + '/…'; }
+    catch { return '(unparseable)'; }
+  }
+
+  // ---------- section 1: environment ----------
+  const proto = location.protocol;
+  const host = location.host;
+  const isFile = proto === 'file:';
+  const isSP = /\.sharepoint\.com$/i.test(host);
+  const framed = (() => { try { return window.self !== window.top; } catch { return true; } })();
+
+  function browserName() {
+    const ua = navigator.userAgent;
+    let m;
+    if ((m = ua.match(/Edg\/(\d+)/))) return 'Edge ' + m[1];
+    if ((m = ua.match(/OPR\/(\d+)/))) return 'Opera ' + m[1];
+    if ((m = ua.match(/Firefox\/(\d+)/))) return 'Firefox ' + m[1];
+    if ((m = ua.match(/Chrome\/(\d+)/))) return 'Chrome ' + m[1];
+    if ((m = ua.match(/Version\/(\d+).*Safari/))) return 'Safari ' + m[1];
+    return 'unknown';
+  }
+  function osName() {
+    const ua = navigator.userAgent;
+    if (/Windows/.test(ua)) return 'Windows';
+    if (/Mac OS X/.test(ua)) return 'macOS';
+    if (/Linux/.test(ua)) return 'Linux';
+    return 'unknown';
+  }
+
+  async function runEnv() {
+    set('js', 'env', 'JavaScript runs', 'pass', 'Scripts execute in this view.');
+    const b = browserName();
+    const chromium = /^(Edge|Chrome|Opera)/.test(b);
+    set('browser', 'env', 'Browser', chromium ? 'pass' : 'warn', `${b} on ${osName()}` + (chromium ? '' : ' — folder access needs Edge or Chrome'));
+
+    let ctx = 'other';
+    if (isFile) ctx = 'file';
+    else if (isSP) ctx = 'sharepoint';
+    const ctxLabel = { file: 'Opened from disk (file://)', sharepoint: 'Served by SharePoint', other: 'Served by another host' }[ctx];
+    set('context', 'env', 'How the page was opened', 'info', `${ctxLabel} — ${proto}//${host || ''}`, `${ctxLabel} — ${proto}//${redactHost(host)}`);
+
+    if (isFile) {
+      const path = decodeURIComponent(location.pathname);
+      const inSync = /OneDrive|CloudStorage|SharePoint/i.test(path);
+      set('path', 'env', 'File lies in a synced folder', inSync ? 'pass' : 'warn',
+        (inSync ? 'Yes. ' : 'Path does not look like a OneDrive/SharePoint sync folder. ') + path,
+        (inSync ? 'Yes. ' : 'Not detected. ') + redactPath(path));
+    }
+
+    if (framed) {
+      let anc = '';
+      try { anc = Array.from(location.ancestorOrigins || []).map(redactHost.bind(null)).join(', '); } catch {}
+      let topReadable = false;
+      try { void window.top.location.href; topReadable = true; } catch {}
+      set('framed', 'env', 'Shown inside a frame (preview)', 'info',
+        `Yes. Parent: ${anc || 'unknown'}. Parent page ${topReadable ? 'readable' : 'not readable (cross-origin)'}.`,
+        `Yes. Parent: ${anc ? anc.split(', ').map(o => { try { const u = new URL(o); return u.protocol + '//' + redactHost(u.host); } catch { return o; } }).join(', ') : 'unknown'}. Parent ${topReadable ? 'readable' : 'cross-origin'}.`);
+    } else {
+      set('framed', 'env', 'Shown inside a frame (preview)', 'info', 'No, the page is the top-level window.');
+    }
+
+    const opaque = self.origin === 'null' && !isFile;
+    set('sandbox', 'env', 'Sandboxed (no own origin)', opaque ? 'warn' : 'pass',
+      opaque ? 'Yes — storage and network calls are restricted here.' : 'No.');
+
+    set('secure', 'env', 'Secure context', window.isSecureContext ? 'pass' : 'warn',
+      window.isSecureContext ? 'Yes.' : 'No — some browser features are disabled.');
+
+    try {
+      localStorage.setItem('__diag', '1'); const ok = localStorage.getItem('__diag') === '1'; localStorage.removeItem('__diag');
+      set('ls', 'env', 'Local storage', ok ? 'pass' : 'fail', ok ? 'Read/write works.' : 'Value did not persist.');
+    } catch (e) { set('ls', 'env', 'Local storage', 'fail', errText(e)); }
+
+    try {
+      await kv.get('probe');
+      set('idb', 'env', 'IndexedDB (remembers the folder)', 'pass', 'Available.');
+    } catch (e) { set('idb', 'env', 'IndexedDB (remembers the folder)', 'fail', errText(e)); }
+
+    const fsApi = typeof window.showDirectoryPicker === 'function';
+    set('fsapi', 'env', 'Folder access API', fsApi ? 'pass' : 'fail',
+      fsApi ? 'showDirectoryPicker is available.' : 'Not available in this browser or view.');
+
+    try {
+      const r = await fetch(location.href, { cache: 'no-store' });
+      set('fetchSelf', 'env', 'Page can fetch files next to it', r.ok ? 'pass' : 'warn', r.ok ? `HTTP ${r.status}` : `HTTP ${r.status}`);
+    } catch (e) {
+      set('fetchSelf', 'env', 'Page can fetch files next to it', isFile ? 'info' : 'fail',
+        (isFile ? 'Blocked, as expected for file:// — the folder access API replaces this. ' : '') + errText(e));
+    }
+
+    set('download', 'env', 'Can save files via download', 'download' in document.createElement('a') ? 'pass' : 'warn',
+      'download' in document.createElement('a') ? 'Supported (fallback for export).' : 'Not supported.');
+
+    if ('Notification' in window) set('notif', 'env', 'Desktop notifications', 'info', `API present, permission: ${Notification.permission}.`);
+    else set('notif', 'env', 'Desktop notifications', 'info', 'Not available.');
+
+    set('tz', 'env', 'Time zone and clock', 'info', `${Intl.DateTimeFormat().resolvedOptions().timeZone}, local time ${new Date().toLocaleString()}`);
+  }
+
+  // ---------- section 2: SharePoint ----------
+  function siteUrl() {
+    if (window._spPageContextInfo && window._spPageContextInfo.webAbsoluteUrl) return window._spPageContextInfo.webAbsoluteUrl;
+    const m = location.pathname.match(/^\/(sites|teams|personal)\/[^/]+/i);
+    return location.origin + (m ? m[0] : '');
+  }
+  async function spGet(path) {
+    const r = await fetch(siteUrl() + path, { headers: { Accept: 'application/json;odata=nometadata' }, credentials: 'same-origin' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }
+  async function runSP() {
+    if (!isSP) {
+      set('sp', 'sp', 'SharePoint REST', 'skip', 'Not opened from a sharepoint.com address — open it via SharePoint to test this.');
+      return;
+    }
+    set('spSite', 'sp', 'Site address', 'info', siteUrl(), redactUrl(siteUrl()));
+    try {
+      const w = await spGet('/_api/web?$select=Title');
+      set('spRead', 'sp', 'Read site data', 'pass', `Works. Site: ${w.Title}`, 'Works.');
+    } catch (e) { set('spRead', 'sp', 'Read site data', 'fail', errText(e)); }
+    try {
+      const u = await spGet('/_api/web/currentuser?$select=Title');
+      set('spUser', 'sp', 'Knows who is signed in', 'pass', `Yes: ${u.Title}`, 'Yes (name hidden in report).');
+    } catch (e) { set('spUser', 'sp', 'Knows who is signed in', 'fail', errText(e)); }
+    try {
+      const l = await spGet('/_api/web/lists?$select=Title&$filter=Hidden eq false&$top=50');
+      set('spLists', 'sp', 'Can see lists and libraries', 'pass', `${(l.value || []).length} visible.`);
+    } catch (e) { set('spLists', 'sp', 'Can see lists and libraries', 'fail', errText(e)); }
+    try {
+      // Requests a write token only; nothing is written.
+      const r = await fetch(siteUrl() + '/_api/contextinfo', { method: 'POST', headers: { Accept: 'application/json;odata=nometadata' }, credentials: 'same-origin' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      set('spWrite', 'sp', 'Could write via REST (token)', j.FormDigestValue ? 'pass' : 'fail',
+        j.FormDigestValue ? 'Write token issued. Nothing was written.' : 'No token returned.');
+    } catch (e) { set('spWrite', 'sp', 'Could write via REST (token)', 'fail', errText(e)); }
+  }
+
+  // ---------- IndexedDB key-value ----------
+  const kv = (() => {
+    let dbp;
+    const db = () => dbp || (dbp = new Promise((res, rej) => {
+      const r = indexedDB.open('access-approvals-diag', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    }));
+    const tx = async (mode, fn) => {
+      const d = await db();
+      return new Promise((res, rej) => {
+        const req = fn(d.transaction('kv', mode).objectStore('kv'));
+        req.onsuccess = () => res(req.result);
+        req.onerror = () => rej(req.error);
+      });
+    };
+    return { get: k => tx('readonly', s => s.get(k)), set: (k, v) => tx('readwrite', s => s.put(v, k)) };
+  })();
+
+  // ---------- section 3: folder ----------
+  const labelInput = document.getElementById('label');
+  const savedLabel = (() => { try { return localStorage.getItem('diagLabel'); } catch { return null; } })();
+  labelInput.value = savedLabel || 'device-' + Math.random().toString(36).slice(2, 6);
+  const cleanLabel = () => (labelInput.value || 'device').toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').slice(0, 24) || 'device';
+  const saveLabel = () => { labelInput.value = cleanLabel(); try { localStorage.setItem('diagLabel', labelInput.value); } catch {} };
+  saveLabel();
+  labelInput.addEventListener('change', saveLabel);
+
+  let root = null, diagDir = null;
+  const myFiles = new Set((() => { try { return JSON.parse(localStorage.getItem('diagMyFiles') || '[]'); } catch { return []; } })());
+  const saveMyFiles = () => { try { localStorage.setItem('diagMyFiles', JSON.stringify([...myFiles])); } catch {} };
+
+  if (typeof window.showDirectoryPicker !== 'function') {
+    set('fsNA', 'fs', 'Folder access', 'skip', 'Not available here — open the file from the synced folder in Edge or Chrome.');
+    document.getElementById('btnConnect').disabled = true;
+  } else {
+    set('fsWait', 'fs', 'Folder access', 'pending', 'Press "Connect folder…" to run these checks.');
+    kv.get('dir').then(async h => {
+      if (!h) return;
+      const p = await h.queryPermission({ mode: 'readwrite' });
+      set('fsRemember', 'fs', 'Folder remembered from last visit', p === 'granted' ? 'pass' : 'info',
+        `"${h.name}" — permission now: ${p}` + (p === 'granted' ? '' : ' (one click needed after reload)'),
+        `Yes — permission now: ${p}`);
+      if (p === 'granted') useFolder(h, 'remembered');
+      else {
+        const b = document.getElementById('btnReconnect');
+        b.style.display = '';
+        b.onclick = async () => {
+          try {
+            const q = await h.requestPermission({ mode: 'readwrite' });
+            if (q === 'granted') { b.style.display = 'none'; useFolder(h, 'reconnected'); }
+            else set('fsRemember', 'fs', 'Folder remembered from last visit', 'warn', 'Permission was not granted.');
+          } catch (e) { set('fsRemember', 'fs', 'Folder remembered from last visit', 'fail', errText(e)); }
+        };
+      }
+    }).catch(() => {});
+  }
+
+  document.getElementById('btnConnect').onclick = async () => {
+    try {
+      const h = await window.showDirectoryPicker({ id: 'access-approvals', mode: 'readwrite' });
+      await useFolder(h, 'picked');
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      set('fsPick', 'fs', 'Pick folder', 'fail', errText(e) + (e && e.name === 'SecurityError' ? ' — the browser or a company policy blocks this folder.' : ''));
+    }
+  };
+
+  async function useFolder(h, how) {
+    if (results.fsWait) { delete results.fsWait; order.splice(order.indexOf('fsWait'), 1); }
+    root = h;
+    set('fsPick', 'fs', 'Pick folder', 'pass', `"${h.name}" (${how})`, `OK (${how})`);
+
+    try {
+      const perm = await h.queryPermission({ mode: 'readwrite' });
+      set('fsPerm', 'fs', 'Read and write permission', perm === 'granted' ? 'pass' : 'fail', perm);
+    } catch (e) { set('fsPerm', 'fs', 'Read and write permission', 'fail', errText(e)); }
+
+    try {
+      const names = [];
+      for await (const [name, entry] of h.entries()) names.push((entry.kind === 'directory' ? '📁 ' : '') + name);
+      const has = names.some(n => n === location.pathname.split('/').pop());
+      set('fsList', 'fs', 'List folder contents', 'pass',
+        `${names.length} entries` + (isFile ? (has ? ', including this file — right folder.' : ', this file not among them — is it the right folder?') : '') +
+        (names.length ? ' — ' + names.slice(0, 8).join(', ') + (names.length > 8 ? ', …' : '') : ''),
+        `${names.length} entries` + (isFile ? (has ? ', contains this file.' : ', does not contain this file.') : ''));
+    } catch (e) { set('fsList', 'fs', 'List folder contents', 'fail', errText(e)); }
+
+    try {
+      diagDir = await h.getDirectoryHandle('_diagnostics', { create: true });
+      set('fsMkdir', 'fs', 'Create subfolder', 'pass', '"_diagnostics" ready.');
+    } catch (e) { set('fsMkdir', 'fs', 'Create subfolder', 'fail', errText(e)); return; }
+
+    try {
+      const t0 = performance.now();
+      const { name, payload } = await writeEvent('connect');
+      const t1 = performance.now();
+      set('fsWrite', 'fs', 'Write a file', 'pass', `${name} in ${Math.round(t1 - t0)} ms`, `OK in ${Math.round(t1 - t0)} ms`);
+      const f = await (await diagDir.getFileHandle(name)).getFile();
+      const back = JSON.parse(await f.text());
+      set('fsRead', 'fs', 'Read it back', back.id === payload.id ? 'pass' : 'fail', back.id === payload.id ? 'Content matches.' : 'Content differs.');
+      set('fsMeta', 'fs', 'File timestamps readable', f.lastModified ? 'pass' : 'warn', f.lastModified ? new Date(f.lastModified).toLocaleString() : 'No lastModified.');
+    } catch (e) { set('fsWrite', 'fs', 'Write a file', 'fail', errText(e)); return; }
+
+    try { await kv.set('dir', h); set('fsStore', 'fs', 'Remember folder for next visit', 'pass', 'Stored. Reload the page to test reconnecting.'); }
+    catch (e) { set('fsStore', 'fs', 'Remember folder for next visit', 'warn', errText(e)); }
+
+    ['btnHeartbeat', 'autoBeat', 'btnCleanup'].forEach(id => document.getElementById(id).disabled = false);
+    startPolling();
+  }
+
+  async function writeEvent(kind) {
+    const now = new Date();
+    const id = Math.random().toString(36).slice(2, 8).padEnd(6, '0');
+    const name = `diag_${now.toISOString().replace(/[:.]/g, '-')}_${cleanLabel()}_${id}.json`;
+    const payload = { id, kind, label: cleanLabel(), writtenAt: now.toISOString(), browser: browserName(), os: osName() };
+    const fh = await diagDir.getFileHandle(name, { create: true });
+    const w = await fh.createWritable();
+    await w.write(JSON.stringify(payload, null, 2));
+    await w.close();
+    myFiles.add(name); saveMyFiles();
+    return { name, payload };
+  }
+
+  // ---------- section 4: sync polling ----------
+  const seen = new Map();   // name -> {firstSeen, preExisting, label, writtenAt, note}
+  let firstPoll = true, pollTimer = null, beatTimer = null;
+  const NAME_RE = /^diag_[0-9TZ-]+_([a-z0-9-]+)_([a-z0-9]{6})\.json$/;
+
+  function startPolling() {
+    if (pollTimer) return;
+    poll();
+    pollTimer = setInterval(poll, 5000);
+  }
+  async function poll() {
+    if (!diagDir) return;
+    try {
+      const now = Date.now();
+      for await (const [name, entry] of diagDir.entries()) {
+        if (entry.kind !== 'file' || seen.has(name)) continue;
+        const rec = { firstSeen: now, preExisting: firstPoll, label: '?', writtenAt: null, note: '' };
+        seen.set(name, rec);
+        const m = name.match(NAME_RE);
+        if (!m) { rec.note = 'Unexpected name — possibly a OneDrive conflict copy'; continue; }
+        rec.label = m[1];
+        try {
+          const j = JSON.parse(await (await entry.getFile()).text());
+          rec.writtenAt = Date.parse(j.writtenAt);
+          rec.label = j.label || rec.label;
+        } catch (e) { rec.note = 'Not readable yet: ' + errText(e); }
+      }
+      firstPoll = false;
+      document.getElementById('pollInfo').textContent = `last read ${new Date().toLocaleTimeString()} · ${seen.size} files`;
+      renderSync();
+    } catch (e) {
+      document.getElementById('pollInfo').textContent = 'read failed: ' + errText(e);
+    }
+  }
+  function renderSync() {
+    const tb = document.getElementById('t-sync');
+    const rows = [...seen.entries()].sort((a, b) => (b[1].writtenAt || b[1].firstSeen) - (a[1].writtenAt || a[1].firstSeen)).slice(0, 30);
+    tb.innerHTML = '';
+    const me = cleanLabel();
+    for (const [name, r] of rows) {
+      const own = myFiles.has(name);
+      let delay = '—', note = r.note;
+      if (!own && !r.preExisting && r.writtenAt) {
+        const s = Math.round((r.firstSeen - r.writtenAt) / 1000);
+        delay = s < 0 ? `${s} s (clocks differ)` : `${s} s`;
+      }
+      if (!note) note = own ? 'written here' : r.preExisting ? 'already present when page opened' : 'arrived from another machine';
+      const tr = document.createElement('tr');
+      [r.label + (own || r.label === me ? ' (this device)' : ''),
+       r.writtenAt ? new Date(r.writtenAt).toLocaleTimeString() : '—',
+       new Date(r.firstSeen).toLocaleTimeString(), delay, note].forEach(t => {
+        const td = document.createElement('td'); td.textContent = t; tr.appendChild(td);
+      });
+      tb.appendChild(tr);
+    }
+    updateSyncResult();
+  }
+  function updateSyncResult() {
+    const remote = [...seen.entries()].filter(([n, r]) => !myFiles.has(n) && !r.preExisting && r.writtenAt);
+    const conflicts = [...seen.values()].filter(r => /conflict/.test(r.note)).length;
+    if (remote.length) {
+      const delays = remote.map(([, r]) => (r.firstSeen - r.writtenAt) / 1000).filter(d => d >= 0).sort((a, b) => a - b);
+      const med = delays.length ? delays[Math.floor(delays.length / 2)] : null;
+      set('sync', 'fs', 'Changes from other machines arrive', 'pass',
+        `${remote.length} event(s) received` + (med !== null ? `, median delay ${Math.round(med)} s` : '') + (conflicts ? `, ${conflicts} unexpected file(s)` : ''));
+    } else {
+      set('sync', 'fs', 'Changes from other machines arrive', 'pending', 'Waiting — a second machine must write a test event while this page is open.');
+    }
+  }
+
+  document.getElementById('btnHeartbeat').onclick = async () => {
+    try { await writeEvent('heartbeat'); toast('Test event written'); poll(); }
+    catch (e) { toast('Write failed: ' + errText(e)); }
+  };
+  document.getElementById('autoBeat').onchange = e => {
+    clearInterval(beatTimer); beatTimer = null;
+    if (e.target.checked) beatTimer = setInterval(() => writeEvent('heartbeat').then(poll).catch(() => {}), 60000);
+  };
+  document.getElementById('btnCleanup').onclick = async () => {
+    let n = 0;
+    for (const name of [...myFiles]) {
+      try { await diagDir.removeEntry(name); n++; } catch { /* already gone or synced away */ }
+      myFiles.delete(name); seen.delete(name);
+    }
+    saveMyFiles(); renderSync(); toast(`${n} test file(s) removed`);
+  };
+
+  // ---------- verdict ----------
+  function renderVerdict() {
+    const el = document.getElementById('verdict');
+    let title, text;
+    const spOK = st('spRead') === 'pass' && st('spWrite') === 'pass';
+    const fsOK = st('fsWrite') === 'pass' && st('fsRead') === 'pass';
+    if (isSP && spOK) {
+      title = '<b>Option A</b> — runs inside SharePoint with direct data access';
+      text = 'In this view the page can read SharePoint and get a write token, and it knows who is signed in. The tool could store data in SharePoint lists directly: no sync delay, real user names.';
+    } else if (fsOK) {
+      title = '<b>Option B</b> — synced folder with one file per action';
+      text = 'The page can read and write the synced folder. The tool writes each action as its own small file. Run the sync test with a second machine to measure the delay.';
+    } else if (isSP && st('spRead') === 'fail') {
+      title = 'This SharePoint view <b>cannot reach data</b>';
+      text = 'Scripts run, but SharePoint blocks data access here (typical for the preview). Use it for viewing only. Now open the file from the synced folder and run the folder test.';
+    } else if (st('fsapi') === 'pass' && !fsOK && st('fsPick') !== 'fail') {
+      title = 'Folder test <b>still open</b>';
+      text = 'Folder access is available in this browser. Press "Connect folder…" to finish the check.';
+    } else if (st('fsPick') === 'fail' || st('fsWrite') === 'fail') {
+      title = 'Folder access is <b>blocked</b>';
+      text = 'The browser or a company policy blocks writing to the folder. Fallback: Microsoft Lists with Power Automate approvals.';
+    } else {
+      title = 'No data access <b>in this view</b>';
+      text = 'Neither SharePoint access nor folder access works here. Try opening the file from the synced folder in Edge or Chrome.';
+    }
+    el.innerHTML = `<div class="big">${title}</div><p>${text}</p>`;
+    el.dataset.plain = title.replace(/<[^>]+>/g, '') + ' — ' + text;
+  }
+
+  // ---------- report ----------
+  function report() {
+    const lines = [
+      'ACCESS APPROVALS — ENVIRONMENT CHECK',
+      'Run: ' + new Date().toISOString(),
+      'Result: ' + (document.getElementById('verdict').dataset.plain || ''),
+      ''
+    ];
+    const names = { env: '1 Browser and context', sp: '2 SharePoint access', fs: '3/4 Folder and sync', imp: '5 Export files' };
+    for (const sec of ['env', 'sp', 'fs', 'imp']) {
+      lines.push('## ' + names[sec]);
+      order.filter(id => results[id] && results[id].section === sec)
+        .forEach(id => lines.push(`- [${results[id].status.toUpperCase()}] ${results[id].label}: ${results[id].report}`));
+      lines.push('');
+    }
+    return lines.join('\n');
+  }
+  function toast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg; t.classList.add('on');
+    clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 2200);
+  }
+  document.getElementById('btnCopy').onclick = async () => {
+    const text = report();
+    try { await navigator.clipboard.writeText(text); toast('Report copied'); return; } catch {}
+    const ta = document.createElement('textarea');
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch {}
+    ta.remove();
+    toast(ok ? 'Report copied' : 'Copy blocked — use Download report');
+  };
+  document.getElementById('btnDownload').onclick = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([report()], { type: 'text/plain' }));
+    a.download = `environment-check-${new Date().toISOString().slice(0, 10)}.txt`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  // ---------- section 5: export files ----------
+  set('impWait', 'imp', 'Export files', 'pending', 'Drop an export file onto this card or use the file picker.');
+
+  function decodeText(buf) {
+    const b = new Uint8Array(buf);
+    if (b[0] === 0xEF && b[1] === 0xBB && b[2] === 0xBF) return { text: new TextDecoder('utf-8').decode(b.subarray(3)), enc: 'UTF-8 with BOM' };
+    if (b[0] === 0xFF && b[1] === 0xFE) return { text: new TextDecoder('utf-16le').decode(b.subarray(2)), enc: 'UTF-16 LE' };
+    if (b[0] === 0xFE && b[1] === 0xFF) return { text: new TextDecoder('utf-16be').decode(b.subarray(2)), enc: 'UTF-16 BE' };
+    try { return { text: new TextDecoder('utf-8', { fatal: true }).decode(b), enc: 'UTF-8' }; }
+    catch { return { text: new TextDecoder('windows-1252').decode(b), enc: 'Windows-1252 (not UTF-8)' }; }
+  }
+
+  function detectDelimiter(text) {
+    // Score each candidate by how many of the first lines share the same field count; a title line above the header no longer misleads it.
+    const lines = text.split(/\r?\n/).filter(l => l.trim()).slice(0, 25);
+    let best = ',', bestScore = -1;
+    for (const d of [',', ';', '\t', '|']) {
+      const freq = {};
+      for (const l of lines) {
+        let n = 0, q = false;
+        for (const ch of l) { if (ch === '"') q = !q; else if (ch === d && !q) n++; }
+        if (n > 0) freq[n] = (freq[n] || 0) + 1;
+      }
+      const top = Object.entries(freq).sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
+      if (!top) continue;
+      const score = top[1] * 1000 + Number(top[0]);
+      if (score > bestScore) { bestScore = score; best = d; }
+    }
+    return best;
+  }
+
+  function parseCSV(text, d) {
+    const rows = []; let row = [], f = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) {
+        if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; }
+        else f += c;
+      } else if (c === '"') q = true;
+      else if (c === d) { row.push(f); f = ''; }
+      else if (c === '\n' || c === '\r') {
+        if (c === '\r' && text[i + 1] === '\n') i++;
+        row.push(f); f = ''; if (row.some(x => x !== '')) rows.push(row); row = [];
+      } else f += c;
+    }
+    row.push(f); if (row.some(x => x !== '')) rows.push(row);
+    return rows;
+  }
+
+  // Minimal XLSX reader: ZIP central directory + deflate-raw + sheet XML.
+  async function readXlsx(buf) {
+    const dv = new DataView(buf), u8 = new Uint8Array(buf);
+    let eocd = -1;
+    for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 66000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) throw new Error('Not a valid XLSX (ZIP) file');
+    const count = dv.getUint16(eocd + 10, true);
+    let p = dv.getUint32(eocd + 16, true);
+    const entries = {};
+    for (let k = 0; k < count; k++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) break;
+      const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true);
+      const nl = dv.getUint16(p + 28, true), el = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true);
+      const off = dv.getUint32(p + 42, true);
+      const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nl));
+      entries[name] = { method, csize, off };
+      p += 46 + nl + el + cl;
+    }
+    const read = async name => {
+      const e = entries[name]; if (!e) return null;
+      const start = e.off + 30 + dv.getUint16(e.off + 26, true) + dv.getUint16(e.off + 28, true);
+      const data = u8.subarray(start, start + e.csize);
+      if (e.method === 0) return new TextDecoder().decode(data);
+      if (e.method !== 8) throw new Error('Unsupported ZIP compression ' + e.method);
+      const s = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+      return new Response(s).text();
+    };
+    const xml = t => new DOMParser().parseFromString(t, 'application/xml');
+    const wb = xml(await read('xl/workbook.xml'));
+    const rels = xml(await read('xl/_rels/workbook.xml.rels'));
+    const relMap = {};
+    for (const r of rels.getElementsByTagName('Relationship')) relMap[r.getAttribute('Id')] = r.getAttribute('Target');
+    const ssText = await read('xl/sharedStrings.xml');
+    const shared = ssText ? [...xml(ssText).getElementsByTagName('si')].map(si => [...si.getElementsByTagName('t')].map(t => t.textContent).join('')) : [];
+    const colIdx = ref => { let n = 0; for (const ch of ref.replace(/\d+/g, '')) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+    const sheets = [];
+    for (const s of wb.getElementsByTagName('sheet')) {
+      const rid = s.getAttribute('r:id') || s.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+      let target = relMap[rid] || ''; target = target.replace(/^\/?xl\//, '').replace(/^\//, '');
+      const sx = await read('xl/' + target);
+      const rows = [];
+      if (sx) for (const r of xml(sx).getElementsByTagName('row')) {
+        const row = [];
+        for (const c of r.getElementsByTagName('c')) {
+          const t = c.getAttribute('t'), v = c.getElementsByTagName('v')[0];
+          let val = '';
+          if (t === 's') val = shared[+(v && v.textContent)] || '';
+          else if (t === 'inlineStr') val = [...c.getElementsByTagName('t')].map(x => x.textContent).join('');
+          else val = v ? v.textContent : '';
+          row[colIdx(c.getAttribute('r') || 'A')] = val;
+        }
+        if (row.some(x => x !== undefined && x !== '')) rows.push(Array.from(row, x => x === undefined ? '' : x));
+      }
+      sheets.push({ name: s.getAttribute('name'), rows });
+    }
+    return sheets;
+  }
+
+  function colType(values, fromXlsx) {
+    const v = values.filter(x => x !== '' && x != null).map(String);
+    if (!v.length) return 'empty';
+    const all = re => v.every(x => re.test(x.trim()));
+    if (all(/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/)) return 'date ISO (yyyy-mm-dd)';
+    if (all(/^\d{1,2}\.\d{1,2}\.\d{2,4}( \d{1,2}:\d{2}(:\d{2})?)?$/)) return 'date dd.mm.yyyy';
+    if (all(/^\d{1,2}\/\d{1,2}\/\d{2,4}( \d{1,2}:\d{2}(:\d{2})?( ?[AP]M)?)?$/i)) {
+      const firstOver12 = v.some(x => +x.split('/')[0] > 12), secondOver12 = v.some(x => +x.split('/')[1] > 12);
+      return firstOver12 ? 'date dd/mm/yyyy' : secondOver12 ? 'date mm/dd/yyyy' : 'date ?/?/yyyy (day/month order unclear)';
+    }
+    if (all(/^-?\d+(\.\d+)?$/)) {
+      if (fromXlsx && v.every(x => +x > 20000 && +x < 80000)) return 'number (likely Excel date)';
+      return 'number';
+    }
+    if (all(/^(true|false|yes|no|ja|nein|0|1|y|n)$/i)) return 'yes/no';
+    const distinct = new Set(v).size;
+    if (distinct <= 12 && v.length >= 10) return `category (${distinct} distinct values)`;
+    return 'text';
+  }
+
+  function describeTable(fileName, label, rows, fromXlsx) {
+    if (!rows.length) { set('imp_' + label, 'imp', label, 'warn', 'No rows found.'); return; }
+    const header = rows[0], body = rows.slice(1);
+    const cols = header.map((h, i) => {
+      const vals = body.map(r => r[i] === undefined ? '' : r[i]);
+      const filled = vals.filter(x => x !== '').length;
+      return `${h || '(no name)'}: ${colType(vals, fromXlsx)}, ${body.length ? Math.round(100 * filled / body.length) : 0}% filled`;
+    });
+    const widths = new Set(rows.map(r => r.length));
+    set('imp_' + label, 'imp', label, 'pass',
+      `${body.length} data rows, ${header.length} columns` + (widths.size > 1 ? ' (rows have different lengths)' : '') + '\n' + cols.join(' | '));
+  }
+
+  async function inspectFile(file) {
+    if (results.impWait) { delete results.impWait; order.splice(order.indexOf('impWait'), 1); }
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    const base = `${file.name} (${(file.size / 1024).toFixed(0)} KB)`;
+    try {
+      const buf = await file.arrayBuffer();
+      const head = new Uint8Array(buf.slice(0, 4));
+      const isZip = head[0] === 0x50 && head[1] === 0x4B;
+      if (isZip || ext === 'xlsx') {
+        if (typeof DecompressionStream !== 'function') throw new Error('Browser cannot unpack XLSX — export as CSV instead');
+        const sheets = await readXlsx(buf);
+        set('impf_' + file.name, 'imp', base, 'info', `XLSX workbook, sheets: ${sheets.map(s => `"${s.name}" (${s.rows.length} rows)`).join(', ')}`);
+        sheets.forEach(s => describeTable(file.name, `${file.name} › ${s.name}`, s.rows, true));
+        return;
+      }
+      if (head[0] === 0xD0 && head[1] === 0xCF) throw new Error('Old .xls format — please export as .xlsx or .csv');
+      if (head[0] === 0x25 && head[1] === 0x50) throw new Error('This is a PDF — a CSV or XLSX export is needed');
+      const { text, enc } = decodeText(buf);
+      const trimmed = text.trim();
+      if (ext === 'json' || trimmed.startsWith('[') || trimmed.startsWith('{')) {
+        let j = JSON.parse(trimmed);
+        let path = 'root';
+        if (!Array.isArray(j)) {
+          const k = Object.keys(j).find(k => Array.isArray(j[k]));
+          if (!k) throw new Error('JSON has no list of records');
+          path = k; j = j[k];
+        }
+        const keys = [...new Set(j.flatMap(o => o && typeof o === 'object' ? Object.keys(o) : []))];
+        const rows = [keys, ...j.map(o => keys.map(k => o && o[k] != null ? (typeof o[k] === 'object' ? JSON.stringify(o[k]) : String(o[k])) : ''))];
+        set('impf_' + file.name, 'imp', base, 'info', `JSON, ${enc}, records under "${path}"`);
+        describeTable(file.name, file.name, rows, false);
+        return;
+      }
+      const d = detectDelimiter(text);
+      const dName = { ',': 'comma', ';': 'semicolon', '\t': 'tab', '|': 'pipe' }[d];
+      set('impf_' + file.name, 'imp', base, 'info', `Delimited text, ${enc}, ${dName}-separated`);
+      describeTable(file.name, file.name, parseCSV(text, d), false);
+    } catch (e) {
+      set('impf_' + file.name, 'imp', base, 'fail', errText(e));
+    }
+  }
+
+  document.getElementById('fileInput').onchange = e => [...e.target.files].forEach(inspectFile);
+  const dz = document.getElementById('dropZone');
+  ['dragover', 'dragenter'].forEach(t => dz.addEventListener(t, e => { e.preventDefault(); dz.style.outline = '2px dashed var(--primary)'; }));
+  ['dragleave', 'drop'].forEach(t => dz.addEventListener(t, () => { dz.style.outline = ''; }));
+  dz.addEventListener('drop', e => { e.preventDefault(); [...e.dataTransfer.files].forEach(inspectFile); });
+
+  // ---------- run ----------
+  document.getElementById('runAt').textContent = new Date().toLocaleString();
+  runEnv().then(runSP).catch(e => set('fatal', 'env', 'Unexpected error', 'fail', errText(e)));
+})();
+</script>
+</body>
+</html>

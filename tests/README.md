@@ -1,0 +1,24 @@
+# Tests
+
+Browser tests with Playwright (Chromium). They print what they check; `ERRORS: none` at the end means no script errors in the page.
+
+```bash
+cd tests
+npm install
+npx playwright install chromium   # once
+npm test
+```
+
+| File | What it checks |
+|---|---|
+| `diagnostic.test.js` | Diagnostic page: checks, folder test, sync test, conflict detection, report |
+| `diagnostic-folder.test.js` | Diagnostic page: export analysis of the sample files |
+| `app.test.js` | Tool in demo mode and in folder mode (two tabs as two team members) |
+| `flow.test.js` | Power Automate mode: sending to approvers, reading a flow result file |
+| `lists.test.js` | SharePoint lists mode against `sp-mock.js` |
+
+**Stand-ins.** The shared folder is simulated with the browser's private file storage (OPFS). SharePoint is simulated by `sp-mock.js`, a small local server that implements only the REST endpoints the tool uses, with the same rules: write token on every POST, list item type in `__metadata`, paging. Neither replaces a test in the real environment.
+
+The lists test prints a few `Failed to load resource` lines on purpose: 404 while the lists do not exist yet, 403 for the deliberately expired write token.
+
+Screenshots go to `tests/output/` (not committed).

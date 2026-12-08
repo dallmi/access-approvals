@@ -1,0 +1,89 @@
+const { chromium } = require('playwright');
+const path = require('path'); const ROOT = path.join(__dirname, '..'); require('fs').mkdirSync(path.join(__dirname, 'output'), { recursive: true }); process.chdir(path.join(__dirname, 'output'));
+const http = require('http'); const fs = require('fs');
+const APP = path.join(ROOT, 'app/access-approvals.html');
+const S = path.join(ROOT, 'samples/');
+const log = (...a) => console.log(...a);
+(async () => {
+  const srv = http.createServer((q, r) => { r.writeHead(200, {'Content-Type':'text/html'}); r.end(fs.readFileSync(APP)); }).listen(8766);
+  const browser = await chromium.launch();
+  const errors = [];
+  const watch = (p, n) => { p.on('pageerror', e => errors.push(n + ': ' + e.message)); p.on('console', m => { if (m.type() === 'error') errors.push(n + ' console: ' + m.text()); }); };
+
+  // ---------- DEMO (file://) ----------
+  const d = await browser.newPage({ viewport: { width: 1360, height: 900 }, deviceScaleFactor: 1 }); watch(d, 'demo');
+  await d.goto('file://' + APP);
+  await d.click('[data-action=demo]'); await d.waitForTimeout(300);
+  log('KPIs:', (await d.$$eval('.kpi', ks => ks.map(k => k.querySelector('.l').textContent + '=' + k.querySelector('.v').textContent))).join(' | '));
+  log('Attention items:', await d.$$eval('.attn li', l => l.length), '| freshness:', await d.$$eval('.fresh>div', l => l.map(x => x.className || 'fresh').join(',')));
+  await d.screenshot({ path: 'a-overview.png', fullPage: true });
+  await d.click('nav [data-tab=rotations]'); log('rotation rows:', await d.$$eval('tbody tr', r => r.length));
+  await d.fill('#q-rotations', 'cfo'); log('after search cfo:', await d.$$eval('tbody tr', r => r.length));
+  await d.fill('#q-rotations', '');
+  await d.click('th[data-sort="rotations:accountName"]'); log('sorted first:', await d.$eval('tbody tr td', t => t.textContent));
+  await d.selectOption('[data-change=me]', 'p-lea');
+  await d.click('nav [data-tab=requests]');
+  log('pending requests:', await d.$$eval('tbody tr', r => r.length));
+  await d.check('[data-change=mine]'); const mineN = await d.$$eval('tbody tr', r => r.length); log('waiting for Lea:', mineN);
+  await d.click('tbody tr'); await d.waitForTimeout(250);
+  const canApprove = await d.$('[data-action=decide][data-decision=approved]');
+  log('drawer has approve button:', !!canApprove);
+  if (canApprove) { await d.fill('#decComment', 'Fine for Q1'); await canApprove.click(); await d.waitForTimeout(200); log('after approve, recorded:', await d.$eval('#drawer', e => /Approved here|approvals/.test(e.innerText))); }
+  await d.fill('#noteText', 'Checked with requester'); await d.click('[data-action=addNote]'); await d.waitForTimeout(150);
+  log('drawer notes:', await d.$eval('#drawer', e => (e.innerText.match(/Notes \((\d+)\)/) || [])[1]));
+  await d.screenshot({ path: 'a-drawer.png' });
+  await d.click('[data-action=closeDrawer]');
+  await d.click('nav [data-tab=accounts]'); log('accounts:', await d.$$eval('tbody tr', r => r.length));
+  await d.click('nav [data-tab=settings]'); await d.screenshot({ path: 'a-settings.png', fullPage: true });
+  await d.click('nav [data-tab=activity]'); log('activity rows:', await d.$$eval('tbody tr', r => r.length));
+  // Lea must not approve a request she cannot (Rotation type, not her role)
+  // ---------- FOLDER MODE (OPFS stands in for the synced folder) ----------
+  const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  await ctx.addInitScript(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('shared', { create: true }); });
+  const a = await ctx.newPage(); watch(a, 'A');
+  await a.goto('http://localhost:8766/');
+  await a.click('[data-action=connect]'); await a.waitForTimeout(300);
+  log('setup prompt:', await a.$eval('#modal h3', e => e.textContent));
+  await a.click('[data-action=modalYes]'); await a.waitForTimeout(500);
+  log('landed on tab:', await a.$eval('nav button.active', e => e.textContent));
+  await a.click('[data-action=editPerson]'); await a.fill('#pe-n', 'Anna Keller'); await a.fill('#pe-e', 'anna@example.com');
+  await a.check('.pe-r[value=r-lead]'); await a.click('[data-action=savePerson]'); await a.waitForTimeout(300);
+  log('me set to:', await a.$eval('[data-change=me]', s => s.options[s.selectedIndex].text));
+  await a.click('nav [data-tab=import]');
+  for (const f of ['sample-rotations.csv', 'sample-requests.json', 'sample-access.xlsx']) {
+    await a.setInputFiles('#fileIn', S + f); await a.waitForTimeout(500);
+    const info = await a.$eval('#modal', m => ({ head: m.querySelector('select[data-wiz=headerRow]').value, kind: (m.querySelector('select[data-wiz=kind]') || {}).value, maps: [...m.querySelectorAll('[data-map]')].map(s => s.dataset.map + '=' + (s.value || '-')).join(' '), prev: (m.innerText.match(/(\d+) records will be imported[^\n]*/) || [''])[0] }));
+    log(f, JSON.stringify(info));
+    if (f === 'sample-rotations.csv') await a.fill('[data-wiz=newName]', 'Rotation report');
+    if (f === 'sample-requests.json') { await a.selectOption('[data-wiz=kind]', 'request'); await a.waitForTimeout(200); await a.fill('[data-wiz=newName]', 'Request portal');
+      log('  after kind=request:', await a.$eval('#modal', m => [...m.querySelectorAll('[data-map]')].map(s => s.dataset.map + '=' + (s.value || '-')).join(' ')), '|', await a.$eval('#modal', m => (m.innerText.match(/(\d+) records will be imported[^\n]*/) || [''])[0]));
+      log('  status values:', await a.$$eval('[data-status]', s => s.map(x => x.dataset.status + '→' + x.value).join(', '))); }
+    if (f === 'sample-access.xlsx') { await a.selectOption('[data-wiz=kind]', 'access'); await a.waitForTimeout(200); await a.fill('[data-wiz=newName]', 'Access register');
+      log('  after kind=access:', await a.$eval('#modal', m => (m.innerText.match(/(\d+) records will be imported[^\n]*/) || [''])[0])); }
+    const btn = await a.$('[data-action=wizCommit]'); log('  commit enabled:', !(await btn.isDisabled()));
+    await a.screenshot({ path: 'a-wizard-' + f.split('.')[1] + '.png', fullPage: true });
+    await btn.click(); await a.waitForTimeout(500);
+  }
+  log('sources:', await a.$$eval('tbody tr', r => r.length), '| overlay open:', await a.$eval('#overlay', o => o.className), '| toast:', await a.$eval('#toast', t => t.textContent), '| modal:', await a.$eval('#modal', m => m.innerText.slice(0, 200)), '| errors:', JSON.stringify(errors));
+  await a.click('nav [data-tab=overview]'); await a.screenshot({ path: 'a-folder-overview.png', fullPage: true });
+  log('folder KPIs:', (await a.$$eval('.kpi', ks => ks.map(k => k.querySelector('.v').textContent))).join(','));
+  await a.waitForTimeout(2500);
+  const files = await a.evaluate(async () => { const r = await (await navigator.storage.getDirectory()).getDirectoryHandle('shared'); const out = []; const walk = async (d, p) => { for await (const [n, h] of d.entries()) { if (h.kind === 'directory') await walk(h, p + n + '/'); else out.push(p + n); } }; await walk(r, ''); return out; });
+  log('files in folder:', files.length, files.filter(f => !f.startsWith('events/')).join(' | '));
+  const digest = await a.evaluate(async () => { const r = await (await navigator.storage.getDirectory()).getDirectoryHandle('shared'); const f = await (await (await r.getDirectoryHandle('state')).getFileHandle('digest.json')).getFile(); return JSON.parse(await f.text()); });
+  log('digest:', Object.entries(digest).map(([k, v]) => k + ':' + (Array.isArray(v) ? v.length : typeof v === 'object' ? 'obj' : v)).join(' '));
+
+  // second team member in another tab (same "synced" folder)
+  const b = await ctx.newPage(); watch(b, 'B');
+  await b.goto('http://localhost:8766/'); await b.waitForTimeout(300);
+  log('B sees reconnect:', await b.$eval('#btnReconnect', e => e.style.display !== 'none' ? e.textContent : 'hidden'));
+  await b.click('#btnReconnect'); await b.waitForTimeout(500);
+  log('B KPIs:', (await b.$$eval('.kpi', ks => ks.map(k => k.querySelector('.v').textContent))).join(','));
+  // A adds a note; B picks it up on next poll
+  await a.click('nav [data-tab=rotations]'); await a.click('tbody tr'); await a.fill('#noteText', 'Rotation booked for Monday'); await a.click('[data-action=addNote]');
+  await b.waitForTimeout(16000);
+  await b.click('nav [data-tab=activity]');
+  log('B activity has note:', await b.$eval('main', m => m.innerText.includes('Rotation booked for Monday')));
+  log('ERRORS:', errors.length ? errors : 'none');
+  await browser.close(); srv.close();
+})().catch(e => { console.error('TEST FAILED', e); process.exit(1); });

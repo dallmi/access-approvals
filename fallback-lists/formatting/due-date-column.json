@@ -1,0 +1,17 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/sp/v2/column-formatting.schema.json",
+  "elmType": "div",
+  "txtContent": "=if(@currentField == '', 'no date', toLocaleDateString(@currentField) + '  ·  ' + if(ceiling((Number(@currentField) - Number(@now)) / 86400000) < 0, toString(abs(ceiling((Number(@currentField) - Number(@now)) / 86400000))) + ' d overdue', if(ceiling((Number(@currentField) - Number(@now)) / 86400000) == 0, 'today', 'in ' + toString(ceiling((Number(@currentField) - Number(@now)) / 86400000)) + ' d')))",
+  "attributes": {
+    "title": "=if(@currentField == '', 'No date', if(Number(@currentField) + 86400000 <= Number(@now), 'Overdue', if(Number(@currentField) <= Number(@now) + 604800000, 'Due within 7 days', if(Number(@currentField) <= Number(@now) + 2592000000, 'Due within 30 days', 'More than 30 days left'))))"
+  },
+  "style": {
+    "display": "inline-block",
+    "padding": "2px 10px",
+    "border-radius": "12px",
+    "font-weight": "600",
+    "white-space": "nowrap",
+    "color": "=if(@currentField == '', '#605E5C', if(Number(@currentField) + 86400000 <= Number(@now), '#BD000C', if(Number(@currentField) <= Number(@now) + 604800000, '#8A6A00', if(Number(@currentField) <= Number(@now) + 2592000000, '#0C7EC6', '#6F7A1A'))))",
+    "background-color": "=if(@currentField == '', '#F3F2F1', if(Number(@currentField) + 86400000 <= Number(@now), '#FBE6E7', if(Number(@currentField) <= Number(@now) + 604800000, '#FDF6E3', if(Number(@currentField) <= Number(@now) + 2592000000, '#E5F1F8', '#F0F2E6'))))"
+  }
+}
