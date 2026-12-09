@@ -328,18 +328,89 @@ function defaultStatus(raw) {
   return 'other';
 }
 
-// events -> State (configuration). `workflows` is reserved for the workflow definitions of later tasks.
+const ORIGINS = ['mirrored', 'native'];
+
+// Validates a workflow definition (spec 5.3). Pure: returns the problems, never throws.
+function defineWorkflow(def) {
+  const errors = [];
+  const d = def && typeof def === 'object' ? def : {};
+  if (!d.id || typeof d.id !== 'string') errors.push('missing id');
+  if (!d.name || typeof d.name !== 'string') errors.push('missing name');
+  if (!d.origin) errors.push('missing origin');
+  else if (!ORIGINS.includes(d.origin)) errors.push('unknown origin: ' + d.origin);
+  if (!Array.isArray(d.stages) || !d.stages.length) errors.push('stages must not be empty');
+  else {
+    const seen = new Set();
+    d.stages.forEach((s, i) => {
+      if (!s || !s.id) { errors.push(`stage ${i + 1}: missing id`); return; }
+      if (seen.has(s.id)) errors.push('duplicate stage id: ' + s.id);
+      seen.add(s.id);
+      if (!(Number(s.required) >= 1)) errors.push(`stage ${s.id}: required must be at least 1`);
+    });
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+// A grant applies to one workflow (and optionally one stage) and matches item fields.
+// Each field in `match` is "*" or a list of values; an item without a value for the field
+// matches (this is how the old role matrix treated requests without request type/platform).
+function grantMatches(grant, workflowId, stageId, item) {
+  if (!grant || grant.workflow !== workflowId) return false;
+  if (grant.stage && grant.stage !== stageId) return false;
+  const it = item || {};
+  return Object.entries(grant.match || {}).every(([field, want]) => {
+    if (want === '*') return true;
+    const vals = list(want);
+    if (vals.includes('*')) return true;
+    return !it[field] || vals.some(x => norm(x) === norm(it[field]));
+  });
+}
+
+// Old roles (requestTypes x platforms) become grants on the access-approvals workflow.
+function migrateRole(role) {
+  if (Array.isArray(role.grants)) return role;
+  const pick = v => { const l = list(v); return l.includes('*') ? '*' : l; };
+  return { ...role, grants: [{ workflow: 'access-approvals', stage: 'decide', match: { requestType: pick(role.requestTypes), platform: pick(role.platforms) } }] };
+}
+
+const workflowOf = (c, id) => (c.workflows && c.workflows[id] ? c.workflows[id].current : null);
+const stageOf = (c, id, stageId) => { const w = workflowOf(c, id); return w ? w.stages.find(s => s.id === stageId) || null : null; };
+// Without a definition (core called without bundled workflows) the legacy settings still answer.
+const requiredOf = (c, id, stageId) => { const s = stageOf(c, id, stageId); return Number(s ? s.required : c.settings.requiredApprovals || 1); };
+const approvalModeOf = (c, id) => { const w = workflowOf(c, id); return w && w.approvalMode ? w.approvalMode : c.settings.approvalMode; };
+// Version of a definition that was current at `at` (ISO timestamp); bundled version 1 counts from the beginning.
+function defVersionAt(c, id, at) {
+  const w = c.workflows && c.workflows[id];
+  if (!w) return null;
+  let v = w.versions[0].version;
+  w.versions.forEach(x => { if (x.at <= at) v = x.version; });
+  return v;
+}
+
+// events -> State (configuration). `workflows` = bundled definitions (version 1 each); workflow_upsert and
+// the legacy settings requiredApprovals/approvalMode add versions on top.
 function replay(events, workflows) {
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: {}, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, invalid: [] };
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: {}, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [] };
+  const addVersion = (def, e) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at: e.at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
+  (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { at: \'', by: 'bundled', id: null }); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
+  const override = (key, value, e) => {
+    const w = c.workflows['access-approvals'];
+    if (!w) return;
+    const def = JSON.parse(JSON.stringify(w.current));
+    if (key === 'approvalMode') def.approvalMode = value; else { const st = def.stages.find(x => x.id === 'decide'); if (st) st.required = Number(value); }
+    const r = defineWorkflow(def);
+    if (r.ok) addVersion(def, e); else c.invalid.push({ eventId: e.id, type: e.type, errors: r.errors });
+  };
   [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)).forEach(e => {
     const p = e.payload || {};
     switch (e.type) {
-      case 'settings_set': c.settings[p.key] = p.value; break;
+      case 'settings_set': c.settings[p.key] = p.value; if (p.key === 'requiredApprovals' || p.key === 'approvalMode') override(p.key, p.value, e); break;
+      case 'workflow_upsert': { const r = defineWorkflow(p); if (r.ok) addVersion(p, e); else c.invalid.push({ eventId: e.id, type: e.type, errors: r.errors }); break; }
       case 'source_upsert': c.sources[p.id] = p; break;
       case 'source_remove': delete c.sources[p.id]; break;
       case 'person_upsert': c.people[p.id] = p; break;
       case 'person_remove': delete c.people[p.id]; break;
-      case 'role_upsert': c.roles[p.id] = p; break;
+      case 'role_upsert': c.roles[p.id] = migrateRole(p); break;
       case 'role_remove': delete c.roles[p.id]; break;
       case 'alias_set': c.aliases[norm(p.alias)] = { alias: p.alias, canonical: p.canonical }; break;
       case 'alias_remove': delete c.aliases[norm(p.alias)]; break;
@@ -368,13 +439,7 @@ function dueBucket(days, c) {
   if (days <= c.settings.dueSoonDays) return 'month';
   return 'ok';
 }
-const roleMatches = (role, req) => {
-  const types = list(role.requestTypes), plats = list(role.platforms);
-  const t = types.includes('*') || !req.requestType || types.some(x => norm(x) === norm(req.requestType));
-  const p = plats.includes('*') || !req.platform || plats.some(x => norm(x) === norm(req.platform));
-  return t && p;
-};
-const approverRoles = (c, req) => Object.values(c.roles).filter(r => roleMatches(r, req));
+const approverRoles = (c, workflowId, stageId, item) => Object.values(c.roles).filter(r => (r.grants || []).some(g => grantMatches(g, workflowId, stageId, item)));
 const peopleWithRoles = (c, roles) => { const ids = new Set(roles.map(r => r.id)); return Object.values(c.people).filter(p => (p.roles || []).some(r => ids.has(r))); };
 
 function deriveAccess(c, imports, now) {
@@ -382,9 +447,10 @@ function deriveAccess(c, imports, now) {
   const bySource = {};
   imports.forEach(i => (bySource[i.sourceId] = bySource[i.sourceId] || []).push(i));
   Object.values(bySource).forEach(a => a.sort((x, y) => x.importedAt.localeCompare(y.importedAt)));
-  const common = (src, r, key) => ({
+  const common = (src, r, key, latest) => ({
     ...r, key, kind: src.kind, sourceId: src.id, sourceName: src.name,
     accountKey: accountKey(c, r.account, r.platform), accountName: canonical(c, r.account),
+    defVersion: defVersionAt(c, src.workflow || 'access-approvals', latest.importedAt),
     assigned: c.assign[key] ? c.people[c.assign[key].personId] || null : null,
     notes: c.notes[key] || []
   });
@@ -395,17 +461,17 @@ function deriveAccess(c, imports, now) {
     out.sources.push({ src, latest, prev, imports: imps, ageDays, stale: latest ? ageDays > Number(src.staleAfterDays || c.settings.staleAfterDays) : true });
     if (!latest) continue;
     const items = latest.records.map(r => {
-      const key = itemKey(c, src, r), it = common(src, r, key);
+      const key = itemKey(c, src, r), it = common(src, r, key, latest);
       if (src.kind === 'rotation') {
         it.computedDue = !r.nextDue && !!r.lastRotated;
         it.due = r.nextDue || (r.lastRotated ? addDays(r.lastRotated, rotationDays(c, r.platform)) : null);
         it.daysLeft = daysUntil(it.due, now); it.bucket = dueBucket(it.daysLeft, c);
       } else if (src.kind === 'request') {
         it.age = r.requestedAt ? -daysUntil(r.requestedAt, now) : null;
-        it.roles = approverRoles(c, r);
+        it.roles = approverRoles(c, 'access-approvals', 'decide', r);
         const ds = c.decisions[key] || [];
         const appr = new Set(ds.filter(d => d.decision === 'approved').map(d => d.byId)).size;
-        const need = Number(c.settings.requiredApprovals || 1);
+        const need = requiredOf(c, 'access-approvals', 'decide');
         const fl = c.flow[key] || {};
         it.flow = fl;
         it.local = { list: ds, approvals: appr, need, via: fl.completed ? 'flow' : 'tool',
@@ -875,6 +941,31 @@ function spMsg(t) { try { const j = JSON.parse(t); const m = j['odata.error'] ||
 let store = null;
 const data = { events: [], imports: [] };
 let cfg = null, view = null;
+const BUNDLED_WORKFLOWS = [
+  {
+    "id": "access-approvals",
+    "name": "Access Approvals",
+    "origin": "mirrored",
+    "kinds": [
+      "rotation",
+      "request",
+      "access"
+    ],
+    "stages": [
+      {
+        "id": "decide",
+        "name": "Decide",
+        "required": 1
+      }
+    ],
+    "approvalMode": "tool",
+    "sod": {
+      "noSelfDecision": true,
+      "onePersonOneStage": true,
+      "distinctApprovers": true
+    }
+  }
+];  // filled by scripts/build_app.py from workflows/*.json
 const ui = { tab: 'overview', f: {}, sort: {}, drawer: null, showAll: false, sheet: 0 };
 
 const me = () => cfg && cfg.people[localStorage.getItem('aa_me') || \''] || null;
@@ -882,11 +973,11 @@ function canDecide(req, person) {
   if (!person || flowMode() || req.status !== 'pending' || ['approved', 'rejected', 'sent'].includes(req.local.state)) return false;
   if ([req.requestedFor, req.requestedBy].some(n => n && norm(n) === norm(person.name))) return false;
   if (req.local.list.some(d => d.byId === person.id)) return false;
-  return approverRoles(cfg, req).some(r => (person.roles || []).includes(r.id));
+  return approverRoles(cfg, 'access-approvals', 'decide', req).some(r => (person.roles || []).includes(r.id));
 }
 
 function derive() {
-  cfg = replay(data.events, []);
+  cfg = replay(data.events, BUNDLED_WORKFLOWS);
   view = deriveAccess(cfg, data.imports, new Date());
   return view;
 }
@@ -924,7 +1015,7 @@ const localPill = l => l.state === 'none' ? \''
   : l.state === 'rejected' ? `<span class="pill p-red">${l.via === 'flow' ? 'Rejected \u00b7 Power Automate' : 'Rejected here'}</span>`
   : l.state === 'sent' ? '<span class="pill p-blue">Sent to approvers</span>'
   : `<span class="pill p-bronze">${l.approvals}/${l.need} approvals</span>`;
-const flowMode = () => cfg.settings.approvalMode === 'flow';
+const flowMode = () => approvalModeOf(cfg, 'access-approvals') === 'flow';
 const tags = arr => arr.map(x => `<span class="tag">${esc(x)}</span>`).join(\'');
 
 function refresh() {
@@ -1278,7 +1369,7 @@ function renderDrawer(key) {
           ? `<div class="note"><b>Sent to approvers</b> by ${esc(fl.requested.by)} \u00b7 ${fmtTs(fl.requested.at)}<div class="meta">Waiting for a response in Teams/Outlook: ${esc(fl.requested.approverEmails.join(', '))}</div></div>`
           : it.status === 'pending' && flowMode()
             ? (emails.length
-                ? `<button class="btn primary" data-action="sendApproval">Send to approvers</button><p class="hint">Power Automate starts an approval for ${esc(emails.join(', '))}. ${Number(cfg.settings.requiredApprovals) > 1 ? 'Everyone must approve.' : 'The first response decides.'}</p>`
+                ? `<button class="btn primary" data-action="sendApproval">Send to approvers</button><p class="hint">Power Automate starts an approval for ${esc(emails.join(', '))}. ${requiredOf(cfg, 'access-approvals', 'decide') > 1 ? 'Everyone must approve.' : 'The first response decides.'}</p>`
                 : '<p class="hint">Nobody with a matching role has an email address. Add emails in Settings \u203a People.</p>')
             : \'';
       decision = `<h4>Approval</h4>${kv2([['Approver roles', it.roles.length ? tags(it.roles.map(r => r.name)) : '<span class="pill p-red">No role matches \u2014 check Settings \u203a Roles</span>'], ['Who can approve', eligible.length ? esc(eligible.map(p => p.name).join(', ')) : '<span class="muted">nobody yet</span>'], ['Recorded here', localPill(it.local) || '<span class="muted">nothing yet</span>']])}
@@ -1607,7 +1698,7 @@ document.addEventListener('click', async e => {
         await emit('approval_requested', {
           itemKey: it.key, requestId: it.requestId || \'', account: it.accountName, platform: it.platform || \'', requestType: it.requestType || \'',
           requestedFor: it.requestedFor || \'', requestedBy: it.requestedBy || \'', requestedAt: it.requestedAt || \'', ageDays: it.age,
-          approverRoles: it.roles.map(r => r.name), approverEmails: emails, requiredApprovals: Number(cfg.settings.requiredApprovals || 1), sourceName: it.sourceName
+          approverRoles: it.roles.map(r => r.name), approverEmails: emails, requiredApprovals: requiredOf(cfg, 'access-approvals', 'decide'), sourceName: it.sourceName
         });
         toast(store.mode === 'demo' ? 'Demo: nothing is sent' : 'Sent \u2014 Power Automate picks it up within a few minutes');
         break;
@@ -1786,7 +1877,7 @@ function buildDemo() {
 }
 
 /* ---------- start ---------- */
-if (location.hash === '#golden') window.__aa = { replay: events => replay(events, []), derive, buildDigest: () => buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown'), data };  // test hook: golden reference
+if (location.hash === '#golden') window.__aa = { replay: events => replay(events, BUNDLED_WORKFLOWS), derive, buildDigest: () => buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown'), data };  // test hook: golden reference
 derive(); renderView(); checkRemembered();
 })();
 </script>

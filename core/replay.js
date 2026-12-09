@@ -1,17 +1,30 @@
 import { DEFAULT_SETTINGS, norm } from './util.js';
+import { defineWorkflow, migrateRole } from './workflows.js';
 
-// events -> State (configuration). `workflows` is reserved for the workflow definitions of later tasks.
+// events -> State (configuration). `workflows` = bundled definitions (version 1 each); workflow_upsert and
+// the legacy settings requiredApprovals/approvalMode add versions on top.
 export function replay(events, workflows) {
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: {}, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, invalid: [] };
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: {}, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [] };
+  const addVersion = (def, e) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at: e.at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
+  (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { at: '', by: 'bundled', id: null }); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
+  const override = (key, value, e) => {
+    const w = c.workflows['access-approvals'];
+    if (!w) return;
+    const def = JSON.parse(JSON.stringify(w.current));
+    if (key === 'approvalMode') def.approvalMode = value; else { const st = def.stages.find(x => x.id === 'decide'); if (st) st.required = Number(value); }
+    const r = defineWorkflow(def);
+    if (r.ok) addVersion(def, e); else c.invalid.push({ eventId: e.id, type: e.type, errors: r.errors });
+  };
   [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)).forEach(e => {
     const p = e.payload || {};
     switch (e.type) {
-      case 'settings_set': c.settings[p.key] = p.value; break;
+      case 'settings_set': c.settings[p.key] = p.value; if (p.key === 'requiredApprovals' || p.key === 'approvalMode') override(p.key, p.value, e); break;
+      case 'workflow_upsert': { const r = defineWorkflow(p); if (r.ok) addVersion(p, e); else c.invalid.push({ eventId: e.id, type: e.type, errors: r.errors }); break; }
       case 'source_upsert': c.sources[p.id] = p; break;
       case 'source_remove': delete c.sources[p.id]; break;
       case 'person_upsert': c.people[p.id] = p; break;
       case 'person_remove': delete c.people[p.id]; break;
-      case 'role_upsert': c.roles[p.id] = p; break;
+      case 'role_upsert': c.roles[p.id] = migrateRole(p); break;
       case 'role_remove': delete c.roles[p.id]; break;
       case 'alias_set': c.aliases[norm(p.alias)] = { alias: p.alias, canonical: p.canonical }; break;
       case 'alias_remove': delete c.aliases[norm(p.alias)]; break;

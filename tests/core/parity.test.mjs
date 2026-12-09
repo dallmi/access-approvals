@@ -1,4 +1,4 @@
-process.env.TZ = 'UTC'; // the golden reference was captured in UTC; must run before any Date use
+// TZ=UTC comes from the npm script "test:core" (ES imports are hoisted, so setting it here would run too late)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';

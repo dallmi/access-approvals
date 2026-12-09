@@ -42,6 +42,31 @@ class BuildTest(unittest.TestCase):
         self.assertNotIn("import ", out.split("<script>")[1].split("(() => {")[0])
         self.assertNotRegex(out, r"(?m)^(import|export) ")
 
+    def test_bundled_workflows_injected(self):
+        import build_app
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shutil.copytree(ROOT / "app" / "src", root / "app" / "src")
+            (root / "workflows").mkdir()
+            (root / "workflows" / "a.json").write_text('{"id": "wf-a", "name": "A"}', encoding="utf-8")
+            out = build_app.build(root, core_order=[])
+        self.assertIn("const BUNDLED_WORKFLOWS = [", out)
+        self.assertIn('"id": "wf-a"', out)
+        self.assertNotIn("const BUNDLED_WORKFLOWS = [];", out)
+
+    def test_missing_placeholder_is_an_error(self):
+        import build_app
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shutil.copytree(ROOT / "app" / "src", root / "app" / "src")
+            model = root / "app" / "src" / "04-model.js"
+            model.write_text(model.read_text(encoding="utf-8").replace("const BUNDLED_WORKFLOWS = [];", ""), encoding="utf-8")
+            (root / "workflows").mkdir()
+            (root / "workflows" / "a.json").write_text("{}", encoding="utf-8")
+            with self.assertRaises(SystemExit) as cm:
+                build_app.build(root, core_order=[])
+        self.assertIn("BUNDLED_WORKFLOWS", str(cm.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

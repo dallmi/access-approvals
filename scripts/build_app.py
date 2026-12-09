@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 TARGET = ROOT / "app" / "access-approvals.html"
 MARKER = "<!--APP-SCRIPT-->\n"
 # Every core module, after the modules it imports.
-CORE_ORDER = ['util', 'replay', 'access', 'digest']
+CORE_ORDER = ['util', 'workflows', 'replay', 'access', 'digest']
 IMPORT_RE = re.compile(r"^import .* from '\./[a-z-]+\.js';$")
 PLACEHOLDER = "const BUNDLED_WORKFLOWS = [];"
 
@@ -50,7 +50,9 @@ def build(root=ROOT, src=None, core_order=None):
     workflows = sorted((root / "workflows").glob("*.json")) if (root / "workflows").is_dir() else []
     for js in sorted(src.glob("*.js")):
         text = read(js)
-        if js.name == "04-model.js" and workflows and PLACEHOLDER in text:
+        if js.name == "04-model.js" and workflows:
+            if PLACEHOLDER not in text:
+                raise SystemExit("workflows/*.json exist but app/src/04-model.js has no line '" + PLACEHOLDER + "'")
             data = [json.loads(read(w)) for w in workflows]
             text = text.replace(PLACEHOLDER, "const BUNDLED_WORKFLOWS = " + json.dumps(data, indent=2, ensure_ascii=False) + ";")
         parts.append(text)

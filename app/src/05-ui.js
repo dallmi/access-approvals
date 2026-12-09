@@ -16,7 +16,7 @@ const localPill = l => l.state === 'none' ? ''
   : l.state === 'rejected' ? `<span class="pill p-red">${l.via === 'flow' ? 'Rejected · Power Automate' : 'Rejected here'}</span>`
   : l.state === 'sent' ? '<span class="pill p-blue">Sent to approvers</span>'
   : `<span class="pill p-bronze">${l.approvals}/${l.need} approvals</span>`;
-const flowMode = () => cfg.settings.approvalMode === 'flow';
+const flowMode = () => approvalModeOf(cfg, 'access-approvals') === 'flow';
 const tags = arr => arr.map(x => `<span class="tag">${esc(x)}</span>`).join('');
 
 function refresh() {
@@ -370,7 +370,7 @@ function renderDrawer(key) {
           ? `<div class="note"><b>Sent to approvers</b> by ${esc(fl.requested.by)} · ${fmtTs(fl.requested.at)}<div class="meta">Waiting for a response in Teams/Outlook: ${esc(fl.requested.approverEmails.join(', '))}</div></div>`
           : it.status === 'pending' && flowMode()
             ? (emails.length
-                ? `<button class="btn primary" data-action="sendApproval">Send to approvers</button><p class="hint">Power Automate starts an approval for ${esc(emails.join(', '))}. ${Number(cfg.settings.requiredApprovals) > 1 ? 'Everyone must approve.' : 'The first response decides.'}</p>`
+                ? `<button class="btn primary" data-action="sendApproval">Send to approvers</button><p class="hint">Power Automate starts an approval for ${esc(emails.join(', '))}. ${requiredOf(cfg, 'access-approvals', 'decide') > 1 ? 'Everyone must approve.' : 'The first response decides.'}</p>`
                 : '<p class="hint">Nobody with a matching role has an email address. Add emails in Settings › People.</p>')
             : '';
       decision = `<h4>Approval</h4>${kv2([['Approver roles', it.roles.length ? tags(it.roles.map(r => r.name)) : '<span class="pill p-red">No role matches — check Settings › Roles</span>'], ['Who can approve', eligible.length ? esc(eligible.map(p => p.name).join(', ')) : '<span class="muted">nobody yet</span>'], ['Recorded here', localPill(it.local) || '<span class="muted">nothing yet</span>']])}
@@ -699,7 +699,7 @@ document.addEventListener('click', async e => {
         await emit('approval_requested', {
           itemKey: it.key, requestId: it.requestId || '', account: it.accountName, platform: it.platform || '', requestType: it.requestType || '',
           requestedFor: it.requestedFor || '', requestedBy: it.requestedBy || '', requestedAt: it.requestedAt || '', ageDays: it.age,
-          approverRoles: it.roles.map(r => r.name), approverEmails: emails, requiredApprovals: Number(cfg.settings.requiredApprovals || 1), sourceName: it.sourceName
+          approverRoles: it.roles.map(r => r.name), approverEmails: emails, requiredApprovals: requiredOf(cfg, 'access-approvals', 'decide'), sourceName: it.sourceName
         });
         toast(store.mode === 'demo' ? 'Demo: nothing is sent' : 'Sent — Power Automate picks it up within a few minutes');
         break;

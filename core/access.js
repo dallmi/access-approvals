@@ -1,4 +1,5 @@
-import { norm, hash, addDays, daysUntil, daysSince, list } from './util.js';
+import { norm, hash, addDays, daysUntil, daysSince } from './util.js';
+import { grantMatches, requiredOf, defVersionAt } from './workflows.js';
 
 export const canonical = (c, account) => { const a = String(account || '').trim(); const al = c.aliases[norm(a)]; return al ? al.canonical : a; };
 export const accountKey = (c, account, platform) => norm(canonical(c, account)).replace(/^@/, '') + '|' + norm(platform);
@@ -15,13 +16,7 @@ export function dueBucket(days, c) {
   if (days <= c.settings.dueSoonDays) return 'month';
   return 'ok';
 }
-export const roleMatches = (role, req) => {
-  const types = list(role.requestTypes), plats = list(role.platforms);
-  const t = types.includes('*') || !req.requestType || types.some(x => norm(x) === norm(req.requestType));
-  const p = plats.includes('*') || !req.platform || plats.some(x => norm(x) === norm(req.platform));
-  return t && p;
-};
-export const approverRoles = (c, req) => Object.values(c.roles).filter(r => roleMatches(r, req));
+export const approverRoles = (c, workflowId, stageId, item) => Object.values(c.roles).filter(r => (r.grants || []).some(g => grantMatches(g, workflowId, stageId, item)));
 export const peopleWithRoles = (c, roles) => { const ids = new Set(roles.map(r => r.id)); return Object.values(c.people).filter(p => (p.roles || []).some(r => ids.has(r))); };
 
 export function deriveAccess(c, imports, now) {
@@ -29,9 +24,10 @@ export function deriveAccess(c, imports, now) {
   const bySource = {};
   imports.forEach(i => (bySource[i.sourceId] = bySource[i.sourceId] || []).push(i));
   Object.values(bySource).forEach(a => a.sort((x, y) => x.importedAt.localeCompare(y.importedAt)));
-  const common = (src, r, key) => ({
+  const common = (src, r, key, latest) => ({
     ...r, key, kind: src.kind, sourceId: src.id, sourceName: src.name,
     accountKey: accountKey(c, r.account, r.platform), accountName: canonical(c, r.account),
+    defVersion: defVersionAt(c, src.workflow || 'access-approvals', latest.importedAt),
     assigned: c.assign[key] ? c.people[c.assign[key].personId] || null : null,
     notes: c.notes[key] || []
   });
@@ -42,17 +38,17 @@ export function deriveAccess(c, imports, now) {
     out.sources.push({ src, latest, prev, imports: imps, ageDays, stale: latest ? ageDays > Number(src.staleAfterDays || c.settings.staleAfterDays) : true });
     if (!latest) continue;
     const items = latest.records.map(r => {
-      const key = itemKey(c, src, r), it = common(src, r, key);
+      const key = itemKey(c, src, r), it = common(src, r, key, latest);
       if (src.kind === 'rotation') {
         it.computedDue = !r.nextDue && !!r.lastRotated;
         it.due = r.nextDue || (r.lastRotated ? addDays(r.lastRotated, rotationDays(c, r.platform)) : null);
         it.daysLeft = daysUntil(it.due, now); it.bucket = dueBucket(it.daysLeft, c);
       } else if (src.kind === 'request') {
         it.age = r.requestedAt ? -daysUntil(r.requestedAt, now) : null;
-        it.roles = approverRoles(c, r);
+        it.roles = approverRoles(c, 'access-approvals', 'decide', r);
         const ds = c.decisions[key] || [];
         const appr = new Set(ds.filter(d => d.decision === 'approved').map(d => d.byId)).size;
-        const need = Number(c.settings.requiredApprovals || 1);
+        const need = requiredOf(c, 'access-approvals', 'decide');
         const fl = c.flow[key] || {};
         it.flow = fl;
         it.local = { list: ds, approvals: appr, need, via: fl.completed ? 'flow' : 'tool',
