@@ -31,8 +31,9 @@ export function resolveIdentity(state, event, stamp, mode) {
     if (stamp.fileName !== event._file) return { ...out, status: 'conflict' };
     email = mail(stamp.createdBy);
     out.email = email || null;
-    if (!email || mail(stamp.modifiedBy) !== email || String(stamp.versionLabel) !== '1.0') return { ...out, status: 'tampered' };
-    out.time = stamp.created || event.at;
+    // without the server's `created` the event could only be timed by the client clock: not trusted
+    if (!email || mail(stamp.modifiedBy) !== email || String(stamp.versionLabel) !== '1.0' || !stamp.created) return { ...out, status: 'tampered' };
+    out.time = stamp.created;
   }
   const person = personByEmail(state, email);
   out.status = 'verified';

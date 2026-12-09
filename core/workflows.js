@@ -65,3 +65,17 @@ export function defVersionAt(c, id, at) {
   w.versions.forEach(x => { if (x.at <= at) v = x.version; });
   return v;
 }
+// Separation-of-duty switches of the item's pinned definition; a switch is on unless the definition turns it off.
+export function sodOf(c, workflowId, version) {
+  const d = defAt(c, workflowId, version);
+  const s = (d && d.sod) || {};
+  return { noSelfDecision: s.noSelfDecision !== false, onePersonOneStage: s.onePersonOneStage !== false, distinctApprovers: s.distinctApprovers !== false };
+}
+
+// Counted decisions (tool and flow) of one item and stage: c.counted[key] = [{ byId, decision, stage, via, eventId }].
+export function stageTally(c, workflowId, stageId, key, version) {
+  const ds = ((c.counted || {})[key] || []).filter(d => d.stage === stageId);
+  const appr = ds.filter(d => d.decision === 'approved').map(d => d.byId);
+  const approvals = sodOf(c, workflowId, version).distinctApprovers ? new Set(appr).size : appr.length;
+  return { approvals, rejected: ds.some(d => d.decision === 'rejected'), need: requiredOf(c, workflowId, stageId, version) };
+}

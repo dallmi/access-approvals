@@ -68,7 +68,7 @@ The tool **never stores passwords or secrets**. It tracks metadata only: who has
 |---|---|
 | **Person** | `id`, `name`, `email`, `roles[]` (role ids) |
 | **Role** | `id`, `name`, `description`, `requestTypes[]` (`*` = all), `platforms[]` (`*` = all) — the role may approve requests that match both lists |
-| **Settings** | `defaultRotationDays` (90), `platformRotationDays` (map), `dueSoonDays` (30), `warnDays` (7), `staleAfterDays` (7), `requiredApprovals` (1 or 2) |
+| **Settings** | `defaultRotationDays` (90), `platformRotationDays` (map), `dueSoonDays` (30), `warnDays` (7), `staleAfterDays` (7), `requiredApprovals` (1 or 2), `flowAccounts` (e-mails of the account(s) the Power Automate flows run under; only result files created by them count) |
 | **Alias** | `alias` → `canonical` account name (joins the same account across tools) |
 | **Source** | `id`, `name`, `kind` (rotation/request/access), `headers[]`, `mapping` (field → column), `dateFormat`, `statusMap` (raw → normalized), `staleAfterDays` |
 
@@ -113,13 +113,21 @@ How the core uses it: `replay(events, workflows, stamps, mode)` computes `State.
 
 | status | when |
 |---|---|
-| `verified` | stamp present for this very event file (`stamp.fileName`), `modifiedBy` equals `createdBy`, `versionLabel` is `1.0` (`author` mode: `event.account` present) |
+| `verified` | stamp present for this very event file (`stamp.fileName`), `modifiedBy` equals `createdBy`, `versionLabel` is `1.0`, `created` present (`author` mode: `event.account` present) |
 | `pending` | no stamp yet |
 | `tampered` | `modifiedBy` differs from `createdBy`, or `versionLabel` is not `1.0` |
 | `conflict` | the stamp was made for a different file than the one the event was read from, or the event id appears in more than one event file (all copies) |
 | `demo` | demo mode, no sign-in |
 
 An identity holds `email` (trimmed, lower-cased), `personId` (the person whose e-mail matches, using the people as of the event's position in the log, else `null`), `labelMismatch` (the person found by e-mail is not the one the event names, by `payload.byId` or else `by`) and `time` (`stamp.created` when verified, else the event's own `at`). E-mail matching ignores case and spaces. The result depends only on the full sets of events and stamps, so the order in which files arrive does not matter. Identity is computed and shown; which actions count is decided by the rules for decisions and admin rights.
+
+### Validity — which actions count
+
+`replay(events, workflows, stamps, mode, imports)` — `mode` defaults to `stamp` (no stamp = not counted). Two passes: identity in `(at, id)` order, then configuration and rules in `(rule time, id)` order, where rule time is the stamp's `created` (server clock) for verified events and `at` otherwise, so a backdated `at` changes nothing. `State.validity[eventId] = { status: "valid" | "pending" | "invalid" | "tampered", reason? }` for decisions, `approval_requested`, `approval_completed` and configuration events; `State.invalid` lists the non-valid ones.
+
+- A decision (`decision_recorded`) counts only when valid: sign-in `verified` (or `demo`), counted for the signed-in person (never the label), and `canDecide` (`core/rules.js`) allows it at its rule time, against the people and roles of that time and the import latest at that time. Reasons: `conflict`, `unknown-person`, `unknown-decision`, `unknown-item`, `no-email`, `self`, `already-decided`, `item-closed`, `no-role`. Separation-of-duty switches come from the item's pinned definition (`sod`).
+- A flow result (`approval_completed`) counts only when its file was created by an account in `settings.flowAccounts` (else `invalid/not-flow-account`); each response then counts as the responder's own decision, matched by e-mail and checked like a decision.
+- Configuration events get a validity from their sign-in but are still applied; admin rights decide that (Task 7).
 
 ## Storage in SharePoint lists (Option A)
 

@@ -46,7 +46,13 @@ const log = (...a) => console.log(...a);
     const name = iso.replace(/:/g, '-').replace(/\./g, '-') + '_power-automate_' + 'ab12cd34' + '.json';
     const body = { id: 'ab12cd34', type: 'approval_completed', at: iso, by: 'Power Automate', payload: { itemKey: req.payload.itemKey, requestEventId: req.id, outcome: 'approved', responses: [{ name: 'Marc Weber', email: 'marc@example.com', response: 'Approve', comments: 'Fine', at: iso }] } };
     const r = await (await navigator.storage.getDirectory()).getDirectoryHandle('flowtest'); const e = await r.getDirectoryHandle('events');
-    const w = await (await e.getFileHandle(name, { create: true })).createWritable(); await w.write(JSON.stringify(body)); await w.close();
+    const put = async (dir, n, obj) => { const w = await (await dir.getFileHandle(n, { create: true })).createWritable(); await w.write(JSON.stringify(obj)); await w.close(); };
+    await put(e, name, body);
+    // a flow result counts only when its file was created by a flow account (settings.flowAccounts) - the stamp says who
+    const setAt = new Date(now.getTime() - 1000).toISOString();
+    await put(e, setAt.replace(/[:.]/g, '-') + '_lea-brunner_fa12cd34.json', { id: 'fa12cd34', type: 'settings_set', at: setAt, by: 'Lea Brunner', payload: { key: 'flowAccounts', value: ['flow@example.com'] } });
+    const stamps = await r.getDirectoryHandle('stamps', { create: true });
+    await put(stamps, 'ab12cd34.json', { eventId: 'ab12cd34', fileName: name, createdBy: 'flow@example.com', modifiedBy: 'flow@example.com', created: iso, modified: iso, versionLabel: '1.0', stampedAt: iso });
     window.__flowName = name;
   }, ev.j);
   log('simulated flow file:', await a.evaluate(() => window.__flowName));

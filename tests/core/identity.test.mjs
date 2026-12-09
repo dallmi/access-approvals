@@ -85,8 +85,8 @@ test('demo mode: every event is demo, stamps ignored', () => {
   assert.deepEqual(i, { status: 'demo', email: null, personId: null, labelMismatch: false, time: '2026-02-01T10:00:00Z' });
 });
 
-test('replay defaults to demo mode', () => {
-  assert.equal(replay([...people, decide('d1', 'Anna Keller')], []).identity.d1.status, 'demo');
+test('replay defaults to stamp mode (fails closed)', () => {
+  assert.equal(replay([...people, decide('d1', 'Anna Keller')], []).identity.d1.status, 'pending');
 });
 
 test('author mode (lists): event.account is the sign-in', () => {

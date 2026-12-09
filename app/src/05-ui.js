@@ -17,6 +17,7 @@ const localPill = l => l.state === 'none' ? ''
   : l.state === 'sent' ? '<span class="pill p-blue">Sent to approvers</span>'
   : `<span class="pill p-bronze">${l.approvals}/${l.need} approvals</span>`;
 const flowMode = () => approvalModeOf(cfg, 'access-approvals') === 'flow';
+const UNCOUNTED_LABEL = { pending: 'awaiting confirmation', invalid: 'invalid', tampered: 'changed after creation' };
 const tags = arr => arr.map(x => `<span class="tag">${esc(x)}</span>`).join('');
 
 function refresh() {
@@ -117,7 +118,7 @@ function vOverview() {
   const v = view, s = cfg.settings, person = me();
   if (!v.sources.length) return `<div class="card"><h2>Welcome</h2><p>No data yet. Start in <button class="btn link" data-action="tab" data-tab="import">Import</button>: drop the export of a source tool. Then add your team and roles in <button class="btn link" data-action="tab" data-tab="settings">Settings</button>.</p></div>`;
   const rot = v.rotations, req = v.requests.filter(r => r.status === 'pending'), acc = v.access;
-  const mine = person ? req.filter(r => canDecide(r, person)) : [];
+  const mine = person ? req.filter(r => mayDecide(r, person)) : [];
   const k = (cls, l, val, sub, tab, preset) => `<button class="kpi ${cls}" data-action="goto" data-tab="${tab}" data-preset="${esc(preset || '')}"><div class="l">${l}</div><div class="v">${val}</div><div class="s">${sub}</div></button>`;
   const kpis = [
     k('red', 'Overdue rotations', rot.filter(r => r.bucket === 'overdue').length, 'past their due date', 'rotations', 'b:overdue'),
@@ -182,7 +183,7 @@ const REQ_COLS = [
 function vRequests() {
   const t = 'requests', q = fval(t, 'q'), pl = fval(t, 'platform'), mine = fval(t, 'mine') === '1', notsent = fval(t, 'notsent') === '1', person = me(), fm = flowMode();
   if (!ui.sort[t]) ui.sort[t] = { k: 'age', d: -1 };
-  const items = sortItems(t, view.requests.filter(i => (ui.showAll || i.status === 'pending') && textMatch(q, i.requestId, i.accountName, i.requestedFor, i.requestedBy, i.requestType) && (!pl || i.platform === pl) && (fm ? !notsent || i.local.state === 'none' : !mine || canDecide(i, person))), REQ_COLS);
+  const items = sortItems(t, view.requests.filter(i => (ui.showAll || i.status === 'pending') && textMatch(q, i.requestId, i.accountName, i.requestedFor, i.requestedBy, i.requestType) && (!pl || i.platform === pl) && (fm ? !notsent || i.local.state === 'none' : !mine || mayDecide(i, person))), REQ_COLS);
   return `<div class="card"><h2>Access approvals <small>${items.length} shown</small></h2>
     <div class="toolbar">${searchBox(t, 'Request, account, person…')}
       ${selectFilter(t, 'platform', 'Platform', platforms(view.requests))}
@@ -354,18 +355,19 @@ function renderDrawer(key) {
     let decision = '';
     if (k === 'request') {
       const eligible = peopleWithRoles(cfg, it.roles);
-      const can = canDecide(it, person);
-      let why = '';
-      if (!can && !flowMode() && it.status === 'pending' && !['approved', 'rejected', 'sent'].includes(it.local.state)) {
-        why = !person ? 'Choose who you are (top right) to record a decision.'
-          : [it.requestedFor, it.requestedBy].some(n => n && norm(n) === norm(person.name)) ? 'You cannot approve a request that concerns yourself.'
-          : it.local.list.some(d => d.byId === person.id) ? 'You already recorded your decision.'
-          : 'None of your roles may approve this request.';
-      }
+      const chk = decideCheck(it, person), can = chk.ok;
+      const why = can ? '' : ({
+        'no-person': 'Choose who you are (top right) to record a decision.',
+        self: 'You cannot approve a request that concerns yourself.',
+        'already-decided': 'You already recorded your decision.',
+        awaiting: 'Your decision is awaiting confirmation of your sign-in.',
+        'no-email': 'Add your e-mail address in Settings › People to record decisions.',
+        'no-role': 'None of your roles may approve this request.'
+      })[chk.reason] || '';
       const fl = it.flow || {}, emails = approverEmailsFor(cfg, it);
       const flowBlock = fl.completed
-        ? `<div class="note"><b>${fl.completed.outcome === 'approved' ? 'Approved' : 'Rejected'} via Power Automate</b> · ${fmtTs(fl.completed.at)}<div class="meta">Responders signed in with Microsoft 365</div></div>`
-          + (fl.completed.responses || []).map(r => `<div class="note">${esc(r.name || r.email)} <span class="muted small">${esc(r.email || '')}</span> — <b>${esc(r.response)}</b>${r.comments ? ': ' + esc(r.comments) : ''}<div class="meta">${fmtTs(r.at)}</div></div>`).join('')
+        ? `<div class="note"><b>${{ approved: 'Approved', rejected: 'Rejected' }[it.local.state] || 'Result not counted'} via Power Automate</b> · ${fmtTs(fl.completed.at)}<div class="meta">Responders signed in with Microsoft 365</div></div>`
+          + (fl.completed.responses || []).map((r, i) => { const ck = (fl.completed.checked || [])[i]; return `<div class="note">${esc(r.name || r.email)} <span class="muted small">${esc(r.email || '')}</span> — <b>${esc(r.response)}</b>${r.comments ? ': ' + esc(r.comments) : ''}${ck && ck.status !== 'valid' ? ` <span class="pill p-grey">not counted · ${esc(ck.reason || ck.status)}</span>` : ''}<div class="meta">${fmtTs(r.at)}</div></div>`; }).join('')
         : fl.requested
           ? `<div class="note"><b>Sent to approvers</b> by ${esc(fl.requested.by)} · ${fmtTs(fl.requested.at)}<div class="meta">Waiting for a response in Teams/Outlook: ${esc(fl.requested.approverEmails.join(', '))}</div></div>`
           : it.status === 'pending' && flowMode()
@@ -375,7 +377,8 @@ function renderDrawer(key) {
             : '';
       decision = `<h4>Approval</h4>${kv2([['Approver roles', it.roles.length ? tags(it.roles.map(r => r.name)) : '<span class="pill p-red">No role matches — check Settings › Roles</span>'], ['Who can approve', eligible.length ? esc(eligible.map(p => p.name).join(', ')) : '<span class="muted">nobody yet</span>'], ['Recorded here', localPill(it.local) || '<span class="muted">nothing yet</span>']])}
         ${flowBlock}
-        ${it.local.list.map(dc => `<div class="note"><b>${dc.decision === 'approved' ? 'Approved' : 'Rejected'}</b> by ${esc(dc.by)}${dc.comment ? ': ' + esc(dc.comment) : ''}<div class="meta">${fmtTs(dc.at)}</div></div>`).join('')}
+        ${it.local.list.map(dc => `<div class="note"><b>${dc.decision === 'approved' ? 'Approved' : 'Rejected'}</b> by ${esc(dc.by)}${dc.label ? ` <span class="muted small">(name ≠ sign-in: ${esc(dc.label)})</span>` : ''}${dc.comment ? ': ' + esc(dc.comment) : ''}<div class="meta">${fmtTs(dc.at)}</div></div>`).join('')}
+        ${(it.uncounted || []).map(dc => `<div class="note"><b>${dc.decision === 'approved' ? 'Approved' : 'Rejected'}</b> by ${esc(dc.by)}${dc.comment ? ': ' + esc(dc.comment) : ''} <span class="pill p-grey">${esc(UNCOUNTED_LABEL[dc.status] || dc.status)}${dc.reason ? ' · ' + esc(dc.reason) : ''}</span><div class="meta">${fmtTs(dc.at)} · not counted</div></div>`).join('')}
         ${can ? `<textarea id="decComment" placeholder="Comment (optional)"></textarea><div class="toolbar" style="margin-top:.4rem"><button class="btn primary" data-action="decide" data-decision="approved">Approve</button><button class="btn" data-action="decide" data-decision="rejected">Reject</button></div><p class="hint">After deciding here, also complete it in the source tool.</p>` : why ? `<p class="hint">${esc(why)}</p>` : ''}`;
     }
     const hist = data.events.filter(e => e.payload && e.payload.itemKey === key).sort((a, b) => b.at.localeCompare(a.at));
@@ -688,7 +691,7 @@ document.addEventListener('click', async e => {
       }
       case 'decide': {
         const p = me(), it = view.byKey.get(ui.drawer);
-        if (!p || !it || !canDecide(it, p)) { toast('You cannot decide on this request'); break; }
+        if (!p || !it || !mayDecide(it, p)) { toast('You cannot decide on this request'); break; }
         await emit('decision_recorded', { itemKey: ui.drawer, decision: a.dataset.decision, comment: ($('#decComment') || {}).value || '', byId: p.id });
         toast(a.dataset.decision === 'approved' ? 'Approval recorded — complete it in the source tool too' : 'Rejection recorded'); break;
       }

@@ -1,5 +1,5 @@
 import { norm, hash, addDays, daysUntil, daysSince } from './util.js';
-import { grantMatches, requiredOf, stageOf, defVersionAt } from './workflows.js';
+import { grantMatches, stageOf, defVersionAt, stageTally } from './workflows.js';
 
 export const canonical = (c, account) => { const a = String(account || '').trim(); const al = c.aliases[norm(a)]; return al ? al.canonical : a; };
 export const accountKey = (c, account, platform) => norm(canonical(c, account)).replace(/^@/, '') + '|' + norm(platform);
@@ -47,15 +47,17 @@ export function deriveAccess(c, imports, now) {
       } else if (src.kind === 'request') {
         it.age = r.requestedAt ? -daysUntil(r.requestedAt, now) : null;
         it.roles = approverRoles(c, 'access-approvals', 'decide', r, it.defVersion);
+        // only counted decisions (valid, verified or demo) decide the state: tool decisions and flow responses alike.
+        // local.list and local.approvals show the counted tool decisions; it.uncounted the others with their reason.
         const ds = c.decisions[key] || [];
         const appr = new Set(ds.filter(d => d.decision === 'approved').map(d => d.byId)).size;
-        const need = requiredOf(c, 'access-approvals', 'decide', it.defVersion);
+        const t = stageTally(c, 'access-approvals', 'decide', key, it.defVersion);
         const fl = c.flow[key] || {};
         it.flow = fl;
-        it.local = { list: ds, approvals: appr, need, via: fl.completed ? 'flow' : 'tool',
-          state: fl.completed ? (fl.completed.outcome === 'approved' ? 'approved' : 'rejected')
-            : ds.some(d => d.decision === 'rejected') ? 'rejected' : appr >= need ? 'approved'
-            : fl.requested ? 'sent' : appr > 0 ? 'partial' : 'none' };
+        it.uncounted = (c.uncounted || {})[key] || [];
+        it.local = { list: ds, approvals: appr, need: t.need, via: fl.completed ? 'flow' : 'tool',
+          state: t.rejected ? 'rejected' : t.approvals >= t.need ? 'approved'
+            : fl.requested && !fl.completed ? 'sent' : t.approvals > 0 ? 'partial' : 'none' };
       } else {
         it.daysLeft = daysUntil(r.expiresAt, now);
         it.bucket = r.expiresAt ? (it.daysLeft < 0 ? 'expired' : dueBucket(it.daysLeft, c)) : 'none';

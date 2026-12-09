@@ -28,7 +28,7 @@ test('defineWorkflow rejects each error case', () => {
 });
 
 test('migrated roles give the golden approver roles per request', () => {
-  const state = replay(g.events, bundled);
+  const state = replay(g.events, bundled, {}, 'demo', g.imports);
   const view = deriveAccess(state, g.imports, now);
   const got = Object.fromEntries(view.requests.map(r => [r.key, r.roles.map(x => x.id)]));
   const want = Object.fromEntries(g.view.requests.map(r => [r.key, r.roles]));
@@ -52,7 +52,7 @@ test('grantMatches: workflow, stage and field matches', () => {
 const ev = (id, at, type, payload) => ({ id, at, type, by: 'x', payload });
 
 test('settings_set requiredApprovals/approvalMode override the definition', () => {
-  const s = replay([ev('e1', '2026-01-01T00:00:00Z', 'settings_set', { key: 'requiredApprovals', value: 2 }), ev('e2', '2026-01-02T00:00:00Z', 'settings_set', { key: 'approvalMode', value: 'flow' })], bundled);
+  const s = replay([ev('e1', '2026-01-01T00:00:00Z', 'settings_set', { key: 'requiredApprovals', value: 2 }), ev('e2', '2026-01-02T00:00:00Z', 'settings_set', { key: 'approvalMode', value: 'flow' })], bundled, {}, 'demo');
   const w = s.workflows['access-approvals'];
   assert.equal(w.current.stages[0].required, 2);
   assert.equal(w.current.approvalMode, 'flow');
@@ -65,7 +65,7 @@ test('settings_set requiredApprovals/approvalMode override the definition', () =
 test('workflow_upsert adds a version; invalid ones land in invalid', () => {
   const def = { ...aa(), name: 'Access Approvals v2' };
   const bad = { ...aa(), stages: [] };
-  const s = replay([ev('w1', '2026-02-01T00:00:00Z', 'workflow_upsert', def), ev('w2', '2026-02-02T00:00:00Z', 'workflow_upsert', bad)], bundled);
+  const s = replay([ev('w1', '2026-02-01T00:00:00Z', 'workflow_upsert', def), ev('w2', '2026-02-02T00:00:00Z', 'workflow_upsert', bad)], bundled, {}, 'demo');
   assert.equal(s.workflows['access-approvals'].current.name, 'Access Approvals v2');
   assert.equal(s.workflows['access-approvals'].versions.length, 2);
   assert.equal(s.invalid.length, 1);
@@ -73,25 +73,25 @@ test('workflow_upsert adds a version; invalid ones land in invalid', () => {
 });
 
 test('a workflow_upsert after an import leaves that import on the old defVersion', () => {
-  const state = replay([...g.events, ev('wz', '2099-01-01T00:00:00Z', 'workflow_upsert', { ...aa(), name: 'later' })], bundled);
+  const state = replay([...g.events, ev('wz', '2099-01-01T00:00:00Z', 'workflow_upsert', { ...aa(), name: 'later' })], bundled, {}, 'demo', g.imports);
   const view = deriveAccess(state, g.imports, now);
   assert.equal(state.workflows['access-approvals'].current.name, 'later');
   const items = [...view.rotations, ...view.requests, ...view.access];
   assert.ok(items.length > 0);
   assert.ok(items.every(i => i.defVersion === 1));
-  const early = replay([...g.events, ev('wy', '2000-01-01T00:00:00Z', 'workflow_upsert', { ...aa(), name: 'earlier' })], bundled);
+  const early = replay([...g.events, ev('wy', '2000-01-01T00:00:00Z', 'workflow_upsert', { ...aa(), name: 'earlier' })], bundled, {}, 'demo', g.imports);
   assert.ok(deriveAccess(early, g.imports, now).requests.every(i => i.defVersion === 2));
 });
 
 test('required approvals reach the derived local state', () => {
-  const s = replay([...g.events, ev('rq', '2000-01-01T00:00:00Z', 'settings_set', { key: 'requiredApprovals', value: 2 })], bundled);
+  const s = replay([...g.events, ev('rq', '2000-01-01T00:00:00Z', 'settings_set', { key: 'requiredApprovals', value: 2 })], bundled, {}, 'demo', g.imports);
   assert.ok(deriveAccess(s, g.imports, now).requests.every(r => r.local.need === 2));
 });
 
 test('a requiredApprovals change after an import does not touch that import (pinning)', () => {
-  const base = replay(g.events, bundled), before = deriveAccess(base, g.imports, now);
+  const base = replay(g.events, bundled, {}, 'demo', g.imports), before = deriveAccess(base, g.imports, now);
   const maxAt = g.imports.reduce((m, i) => (i.importedAt > m ? i.importedAt : m), '');
-  const later = replay([...g.events, ev('rl', '2099-01-01T00:00:00Z', 'settings_set', { key: 'requiredApprovals', value: 2 })], bundled);
+  const later = replay([...g.events, ev('rl', '2099-01-01T00:00:00Z', 'settings_set', { key: 'requiredApprovals', value: 2 })], bundled, {}, 'demo', g.imports);
   assert.ok(maxAt < '2099');
   const after = deriveAccess(later, g.imports, now);
   assert.equal(later.workflows['access-approvals'].current.stages[0].required, 2);

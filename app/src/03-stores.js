@@ -172,7 +172,7 @@ class ListStore {
       if (!it.EventType || !payload || typeof payload !== 'object') { this.unexpected++; continue; }
       const id = it.Title || 'sp-' + it.Id;
       this.seen.add(id);
-      events.push({ id, type: it.EventType, at: it.EventAt || it.Created, by: it.EventBy || (it.Author && it.Author.Title) || 'unknown', payload, account: it.Author ? it.Author.EMail || it.Author.Title || '' : '' });
+      events.push({ id, type: it.EventType, at: it.EventAt || it.Created, by: it.EventBy || (it.Author && it.Author.Title) || 'unknown', payload, account: it.Author ? it.Author.EMail || '' : '' });  // the sign-in is the e-mail only: no e-mail = not verified
     }
     // Imports: item first, attachment second. An item without attachment is still being written: wait for it (up to 10 min).
     const rows = await this.items('imports', '$select=Id,Title,Created,Attachments', this.last.imports);
@@ -201,7 +201,7 @@ class ListStore {
     if (payload.length > 60000) throw new Error('Entry too large for a list item');
     this.seen.add(e.id);
     try {
-      e.account = this.user ? this.user.Email || this.user.Title || '' : '';
+      e.account = this.user ? this.user.Email || '' : '';
       await this.add('events', { Title: e.id, EventType: e.type, ItemKey: String((e.payload && (e.payload.itemKey || e.payload.id)) || '').slice(0, 255), EventAt: e.at, EventBy: e.by, Payload: payload });
     } catch (err) { this.seen.delete(e.id); throw err; }
   }

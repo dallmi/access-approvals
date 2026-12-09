@@ -393,6 +393,20 @@ function defVersionAt(c, id, at) {
   w.versions.forEach(x => { if (x.at <= at) v = x.version; });
   return v;
 }
+// Separation-of-duty switches of the item's pinned definition; a switch is on unless the definition turns it off.
+function sodOf(c, workflowId, version) {
+  const d = defAt(c, workflowId, version);
+  const s = (d && d.sod) || {};
+  return { noSelfDecision: s.noSelfDecision !== false, onePersonOneStage: s.onePersonOneStage !== false, distinctApprovers: s.distinctApprovers !== false };
+}
+
+// Counted decisions (tool and flow) of one item and stage: c.counted[key] = [{ byId, decision, stage, via, eventId }].
+function stageTally(c, workflowId, stageId, key, version) {
+  const ds = ((c.counted || {})[key] || []).filter(d => d.stage === stageId);
+  const appr = ds.filter(d => d.decision === 'approved').map(d => d.byId);
+  const approvals = sodOf(c, workflowId, version).distinctApprovers ? new Set(appr).size : appr.length;
+  return { approvals, rejected: ds.some(d => d.decision === 'rejected'), need: requiredOf(c, workflowId, stageId, version) };
+}
 
 // Who really acted. mode "stamp": a Power Automate flow stamps every event file with the SharePoint sign-in
 // (stamps/<eventId>.json). mode "author": the lists adapter supplies event.account. mode "demo": no sign-in.
@@ -425,8 +439,9 @@ function resolveIdentity(state, event, stamp, mode) {
     if (stamp.fileName !== event._file) return { ...out, status: 'conflict' };
     email = mail(stamp.createdBy);
     out.email = email || null;
-    if (!email || mail(stamp.modifiedBy) !== email || String(stamp.versionLabel) !== '1.0') return { ...out, status: 'tampered' };
-    out.time = stamp.created || event.at;
+    // without the server's `created` the event could only be timed by the client clock: not trusted
+    if (!email || mail(stamp.modifiedBy) !== email || String(stamp.versionLabel) !== '1.0' || !stamp.created) return { ...out, status: 'tampered' };
+    out.time = stamp.created;
   }
   const person = personByEmail(state, email);
   out.status = 'verified';
@@ -434,49 +449,6 @@ function resolveIdentity(state, event, stamp, mode) {
   out.personId = person ? person.id : null;
   if (person) { const named = namedPerson(state, event); out.labelMismatch = !named || named.id !== person.id; }
   return out;
-}
-
-// events -> State (configuration). `workflows` = bundled definitions (version 1 each); workflow_upsert and
-// the legacy settings requiredApprovals/approvalMode add versions on top.
-// `stamps`: eventId -> stamp file (Power Automate identity stamps); `mode`: "demo" | "stamp" | "author" (see identity.js).
-function replay(events, workflows, stamps = {}, mode = 'demo') {
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: {}, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {} };
-  const addVersion = (def, e) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at: e.at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
-  (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { at: \'', by: 'bundled', id: null }); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
-  const override = (key, value, e) => {
-    const w = c.workflows['access-approvals'];
-    if (!w) return;
-    const def = JSON.parse(JSON.stringify(w.current));
-    if (key === 'approvalMode') def.approvalMode = value; else { const st = def.stages.find(x => x.id === 'decide'); if (st) st.required = Number(value); }
-    const r = defineWorkflow(def);
-    if (r.ok) addVersion(def, e); else c.invalid.push({ eventId: e.id, type: e.type, errors: r.errors });
-  };
-  const seen = {}, dup = new Set();
-  events.forEach(e => { if (seen[e.id]) dup.add(e.id); seen[e.id] = true; });
-  [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)).forEach(e => {
-    const p = e.payload || {};
-    switch (e.type) {
-      case 'settings_set': c.settings[p.key] = p.value; if (p.key === 'requiredApprovals' || p.key === 'approvalMode') override(p.key, p.value, e); break;
-      case 'workflow_upsert': { const r = defineWorkflow(p); if (r.ok) addVersion(p, e); else c.invalid.push({ eventId: e.id, type: e.type, errors: r.errors }); break; }
-      case 'source_upsert': c.sources[p.id] = p; break;
-      case 'source_remove': delete c.sources[p.id]; break;
-      case 'person_upsert': c.people[p.id] = p; break;
-      case 'person_remove': delete c.people[p.id]; break;
-      case 'role_upsert': c.roles[p.id] = migrateRole(p); break;
-      case 'role_remove': delete c.roles[p.id]; break;
-      case 'alias_set': c.aliases[norm(p.alias)] = { alias: p.alias, canonical: p.canonical }; break;
-      case 'alias_remove': delete c.aliases[norm(p.alias)]; break;
-      case 'note_added': (c.notes[p.itemKey] = c.notes[p.itemKey] || []).push({ text: p.text, by: e.by, at: e.at }); break;
-      case 'item_assigned': c.assign[p.itemKey] = { personId: p.personId, by: e.by, at: e.at }; break;
-      case 'decision_recorded': (c.decisions[p.itemKey] = c.decisions[p.itemKey] || []).push({ decision: p.decision, comment: p.comment, by: e.by, byId: p.byId, at: e.at }); break;
-      case 'approval_requested': (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).requested = { at: e.at, by: e.by, approverEmails: p.approverEmails || [], eventId: e.id }; break;
-      case 'approval_completed': (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).completed = { at: e.at, outcome: p.outcome, responses: p.responses || [] }; break;
-    }
-    // people as of this event's position in the (at, id) order, so later e-mail changes never re-attribute it;
-    // an id shared by several events is never trusted, whatever the arrival order
-    c.identity[e.id] = dup.has(e.id) && mode !== 'demo' ? { status: 'conflict', email: null, personId: null, labelMismatch: false, time: e.at } : resolveIdentity(c, e, (stamps || {})[e.id], mode);
-  });
-  return c;
 }
 
 const canonical = (c, account) => { const a = String(account || \'').trim(); const al = c.aliases[norm(a)]; return al ? al.canonical : a; };
@@ -525,15 +497,17 @@ function deriveAccess(c, imports, now) {
       } else if (src.kind === 'request') {
         it.age = r.requestedAt ? -daysUntil(r.requestedAt, now) : null;
         it.roles = approverRoles(c, 'access-approvals', 'decide', r, it.defVersion);
+        // only counted decisions (valid, verified or demo) decide the state: tool decisions and flow responses alike.
+        // local.list and local.approvals show the counted tool decisions; it.uncounted the others with their reason.
         const ds = c.decisions[key] || [];
         const appr = new Set(ds.filter(d => d.decision === 'approved').map(d => d.byId)).size;
-        const need = requiredOf(c, 'access-approvals', 'decide', it.defVersion);
+        const t = stageTally(c, 'access-approvals', 'decide', key, it.defVersion);
         const fl = c.flow[key] || {};
         it.flow = fl;
-        it.local = { list: ds, approvals: appr, need, via: fl.completed ? 'flow' : 'tool',
-          state: fl.completed ? (fl.completed.outcome === 'approved' ? 'approved' : 'rejected')
-            : ds.some(d => d.decision === 'rejected') ? 'rejected' : appr >= need ? 'approved'
-            : fl.requested ? 'sent' : appr > 0 ? 'partial' : 'none' };
+        it.uncounted = (c.uncounted || {})[key] || [];
+        it.local = { list: ds, approvals: appr, need: t.need, via: fl.completed ? 'flow' : 'tool',
+          state: t.rejected ? 'rejected' : t.approvals >= t.need ? 'approved'
+            : fl.requested && !fl.completed ? 'sent' : t.approvals > 0 ? 'partial' : 'none' };
       } else {
         it.daysLeft = daysUntil(r.expiresAt, now);
         it.bucket = r.expiresAt ? (it.daysLeft < 0 ? 'expired' : dueBucket(it.daysLeft, c)) : 'none';
@@ -553,6 +527,168 @@ function deriveAccess(c, imports, now) {
     }
   }
   return out;
+}
+
+// Decision rules (spec 5.4). Pure: the caller passes the state as of the decision time and the item as the
+// import latest at that time. Replay uses this to validate recorded decisions; the UI uses it to offer the buttons.
+const lowerMail = s => String(s == null ? \'' : s).trim().toLowerCase();
+
+// May `personId` decide on `item` at stage `stageId` at time `at`? Checks in this order: the person and
+// their e-mail, self-decision, an earlier decision by the same person, the item still open, a matching role.
+function canDecide(c, workflowId, stageId, item, personId, at) {
+  const it = item || {};
+  const person = personId ? (c.people || {})[personId] : null;
+  if (!person) return { ok: false, reason: 'no-role' };
+  if (!lowerMail(person.email)) return { ok: false, reason: 'no-email' };
+  const version = it.defVersion || defVersionAt(c, workflowId, at);
+  const sod = sodOf(c, workflowId, version);
+  const isSelf = n => !!n && (norm(n) === norm(person.name) || lowerMail(n) === lowerMail(person.email));
+  if (sod.noSelfDecision && [it.requestedFor, it.requestedBy, it.submittedBy].some(isSelf)) return { ok: false, reason: 'self' };
+  const mine = ((c.counted || {})[it.key] || []).filter(d => d.byId === person.id);
+  if (sod.distinctApprovers && mine.some(d => d.stage === stageId)) return { ok: false, reason: 'already-decided' };
+  if (sod.onePersonOneStage && mine.some(d => d.stage !== stageId && d.decision === 'approved')) return { ok: false, reason: 'already-decided' };
+  if (it.status && it.status !== 'pending') return { ok: false, reason: 'item-closed' };
+  const t = stageTally(c, workflowId, stageId, it.key, version);
+  if (t.rejected || t.approvals >= t.need) return { ok: false, reason: 'item-closed' };
+  if (!approverRoles(c, workflowId, stageId, it, version).some(r => (person.roles || []).includes(r.id))) return { ok: false, reason: 'no-role' };
+  return { ok: true };
+}
+
+const CONFIG_TYPES = ['workspace_initialized', 'settings_set', 'workflow_upsert', 'source_upsert', 'source_remove', 'person_upsert', 'person_remove', 'role_upsert', 'role_remove', 'alias_set', 'alias_remove'];
+
+// Timestamps from different clocks (client `at`, stamp `created`, import `importedAt`) in one comparable form.
+const lowerFlowMail = s => String(s == null ? \'' : s).trim().toLowerCase();
+const isoTime = s => { const t = Date.parse(s); return isNaN(t) ? String(s == null ? \'' : s) : new Date(t).toISOString(); };
+
+// Validity from the sign-in alone; null = the sign-in is good (verified or demo), the rules decide the rest.
+function signinValidity(id) {
+  if (id.status === 'pending') return { status: 'pending' };
+  if (id.status === 'tampered') return { status: 'tampered' };
+  if (id.status === 'conflict') return { status: 'invalid', reason: 'conflict' };
+  return null;
+}
+
+// The record behind `key` in its source's import latest at `at` (decisions are judged against what the
+// decider saw, not against later imports). null when no such import or record exists.
+function itemAt(c, importsBySource, key, at) {
+  const srcId = String(key || \'').split(':')[1];
+  const src = c.sources[srcId];
+  if (!src) return null;
+  let latest = null;
+  (importsBySource[srcId] || []).forEach(i => { if (isoTime(i.importedAt) <= at) latest = i; });
+  if (!latest) return null;
+  const r = (latest.records || []).find(x => itemKey(c, src, x) === key);
+  if (!r) return null;
+  const workflowId = src.workflow || 'access-approvals';
+  return { ...r, key, workflowId, defVersion: defVersionAt(c, workflowId, latest.importedAt) };
+}
+
+// events -> State. `workflows` = bundled definitions (version 1 each); workflow_upsert and the legacy settings
+// requiredApprovals/approvalMode add versions on top. `stamps`: eventId -> stamp file; `mode`: "stamp" (default,
+// fails closed: no stamp = not counted) | "author" | "demo" (see identity.js). `imports`: the decisions are
+// judged against the import latest at their time.
+// Two passes: (1) identity, in (at, id) order with people as of that position (Task 5); (2) configuration and
+// rules in (rule time, id) order, where rule time = stamp `created` (server clock) for verified events, else `at`.
+function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
+  mode = mode || 'stamp';
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: {}, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {} };
+  const addVersion = (def, e, at) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
+  (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { by: 'bundled', id: null }, \''); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
+  function badDefinition(e, errors) { mark(e, { status: 'invalid', reason: 'bad-definition' }, errors); }
+  const override = (key, value, e, at) => {
+    const w = c.workflows['access-approvals'];
+    if (!w) return;
+    const def = JSON.parse(JSON.stringify(w.current));
+    if (key === 'approvalMode') def.approvalMode = value; else { const st = def.stages.find(x => x.id === 'decide'); if (st) st.required = Number(value); }
+    const r = defineWorkflow(def);
+    if (r.ok) addVersion(def, e, at); else badDefinition(e, r.errors);
+  };
+  const seen = new Set(), dup = new Set();
+  events.forEach(e => { if (seen.has(e.id)) dup.add(e.id); seen.add(e.id); });
+  // a total order: copies of a duplicate id (all "conflict") are ordered by content, never by arrival
+  const tie = (a, b) => a.id.localeCompare(b.id) || (dup.has(a.id) ? JSON.stringify(a).localeCompare(JSON.stringify(b)) : 0);
+
+  // pass 1: who signed in, with people as of the event's (at, id) position, so later e-mail changes never
+  // re-attribute it; an id shared by several events is never trusted, whatever the arrival order
+  const people = {};
+  [...events].sort((a, b) => a.at.localeCompare(b.at) || tie(a, b)).forEach(e => {
+    const p = e.payload || {};
+    if (e.type === 'person_upsert') people[p.id] = p; else if (e.type === 'person_remove') delete people[p.id];
+    c.identity[e.id] = dup.has(e.id) && mode !== 'demo' ? { status: 'conflict', email: null, personId: null, labelMismatch: false, time: e.at } : resolveIdentity({ people }, e, (stamps || {})[e.id], mode);
+  });
+
+  // pass 2: state and rules at rule time
+  const importsBySource = {};
+  (imports || []).forEach(i => (importsBySource[i.sourceId] = importsBySource[i.sourceId] || []).push(i));
+  Object.values(importsBySource).forEach(a => a.sort((x, y) => isoTime(x.importedAt).localeCompare(isoTime(y.importedAt))));
+  const ruleTime = e => { const id = c.identity[e.id]; return isoTime(id && id.status === 'verified' ? id.time : e.at); };
+  const mark = (e, v, errors) => {
+    c.validity[e.id] = v;
+    c.invalid = c.invalid.filter(x => x.eventId !== e.id || x.type !== e.type);
+    if (v.status !== 'valid') c.invalid.push({ eventId: e.id, type: e.type, status: v.status, reason: v.reason, errors: errors || [v.reason || v.status] });
+  };
+  const count = (key, d) => (c.counted[key] = c.counted[key] || []).push(d);
+  const timed = events.map(e => ({ e, t: ruleTime(e) }));
+  timed.sort((a, b) => a.t.localeCompare(b.t) || tie(a.e, b.e)).forEach(({ e, t }) => {
+    const p = e.payload || {};
+    const id = c.identity[e.id];
+    // configuration applies regardless of its sign-in for now; who may change it is Task 7 (admin rights)
+    if (CONFIG_TYPES.includes(e.type)) mark(e, signinValidity(id) || { status: 'valid' });
+    switch (e.type) {
+      case 'settings_set': c.settings[p.key] = p.value; if (p.key === 'requiredApprovals' || p.key === 'approvalMode') override(p.key, p.value, e, t); break;
+      case 'workflow_upsert': { const r = defineWorkflow(p); if (r.ok) addVersion(p, e, t); else badDefinition(e, r.errors); break; }
+      case 'source_upsert': c.sources[p.id] = p; break;
+      case 'source_remove': delete c.sources[p.id]; break;
+      case 'person_upsert': c.people[p.id] = p; break;
+      case 'person_remove': delete c.people[p.id]; break;
+      case 'role_upsert': c.roles[p.id] = migrateRole(p); break;
+      case 'role_remove': delete c.roles[p.id]; break;
+      case 'alias_set': c.aliases[norm(p.alias)] = { alias: p.alias, canonical: p.canonical }; break;
+      case 'alias_remove': delete c.aliases[norm(p.alias)]; break;
+      case 'note_added': (c.notes[p.itemKey] = c.notes[p.itemKey] || []).push({ text: p.text, by: e.by, at: e.at }); break;
+      case 'item_assigned': c.assign[p.itemKey] = { personId: p.personId, by: e.by, at: e.at }; break;
+      case 'decision_recorded': {
+        // counted for the signed-in person (demo: the label); the label never becomes the approver
+        const personId = id.status === 'demo' ? p.byId : id.personId;
+        const stage = p.stage || 'decide';
+        let v = signinValidity(id);
+        if (!v && !personId) v = { status: 'invalid', reason: 'unknown-person' };
+        if (!v && p.decision !== 'approved' && p.decision !== 'rejected') v = { status: 'invalid', reason: 'unknown-decision' };
+        const item = v ? null : itemAt(c, importsBySource, p.itemKey, t);
+        if (!v && !item) v = { status: 'invalid', reason: 'unknown-item' };
+        if (!v) { const r = canDecide(c, item.workflowId, stage, item, personId, t); v = r.ok ? { status: 'valid' } : { status: 'invalid', reason: r.reason }; }
+        mark(e, v);
+        const signed = id.labelMismatch && c.people[personId];
+        const entry = { decision: p.decision, comment: p.comment, by: signed ? signed.name : e.by, byId: v.status === 'valid' ? personId : p.byId, at: e.at, ...(signed ? { label: e.by } : {}) };
+        if (v.status === 'valid') { (c.decisions[p.itemKey] = c.decisions[p.itemKey] || []).push(entry); count(p.itemKey, { byId: personId, decision: p.decision, stage, via: 'tool', eventId: e.id }); }
+        else (c.uncounted[p.itemKey] = c.uncounted[p.itemKey] || []).push({ ...entry, eventId: e.id, ...v });
+        break;
+      }
+      // a marker that a flow was started; it decides nothing, so it shows whatever its sign-in says
+      case 'approval_requested': mark(e, signinValidity(id) || { status: 'valid' }); (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).requested = { at: e.at, by: e.by, approverEmails: p.approverEmails || [], eventId: e.id }; break;
+      // the flow is not a decider: its file must come from a flow account, then each response counts as the
+      // responder's own decision (matched by e-mail, checked like a decision made at the result's time)
+      case 'approval_completed': {
+        let v = signinValidity(id);
+        if (!v && id.status !== 'demo' && !list(c.settings.flowAccounts).map(lowerFlowMail).includes(id.email)) v = { status: 'invalid', reason: 'not-flow-account' };
+        mark(e, v || { status: 'valid' });
+        if (v) break;
+        const item = itemAt(c, importsBySource, p.itemKey, t);
+        const checked = (p.responses || []).map(r => {
+          const email = lowerFlowMail(r.email);
+          const decision = /^approve/i.test(String(r.response || \'')) ? 'approved' : /^reject/i.test(String(r.response || \'')) ? 'rejected' : null;
+          const who = email ? Object.values(c.people).find(x => lowerFlowMail(x.email) === email) : null;
+          let res = !decision ? { status: 'invalid', reason: 'unknown-decision' } : !who ? { status: 'invalid', reason: 'unknown-person' } : !item ? { status: 'invalid', reason: 'unknown-item' } : null;
+          if (!res) { const ok = canDecide(c, item.workflowId, p.stage || 'decide', item, who.id, t); res = ok.ok ? { status: 'valid' } : { status: 'invalid', reason: ok.reason }; }
+          if (res.status === 'valid') count(p.itemKey, { byId: who.id, decision, stage: p.stage || 'decide', via: 'flow', eventId: e.id });
+          return { email, personId: who ? who.id : null, ...res };
+        });
+        (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).completed = { at: e.at, outcome: p.outcome, responses: p.responses || [], eventId: e.id, checked };
+        break;
+      }
+    }
+  });
+  return c;
 }
 
 function approverEmailsFor(c, req) {
@@ -951,7 +1087,7 @@ class ListStore {
       if (!it.EventType || !payload || typeof payload !== 'object') { this.unexpected++; continue; }
       const id = it.Title || 'sp-' + it.Id;
       this.seen.add(id);
-      events.push({ id, type: it.EventType, at: it.EventAt || it.Created, by: it.EventBy || (it.Author && it.Author.Title) || 'unknown', payload, account: it.Author ? it.Author.EMail || it.Author.Title || \'' : \'' });
+      events.push({ id, type: it.EventType, at: it.EventAt || it.Created, by: it.EventBy || (it.Author && it.Author.Title) || 'unknown', payload, account: it.Author ? it.Author.EMail || \'' : \'' });  // the sign-in is the e-mail only: no e-mail = not verified
     }
     // Imports: item first, attachment second. An item without attachment is still being written: wait for it (up to 10 min).
     const rows = await this.items('imports', '$select=Id,Title,Created,Attachments', this.last.imports);
@@ -980,7 +1116,7 @@ class ListStore {
     if (payload.length > 60000) throw new Error('Entry too large for a list item');
     this.seen.add(e.id);
     try {
-      e.account = this.user ? this.user.Email || this.user.Title || \'' : \'';
+      e.account = this.user ? this.user.Email || \'' : \'';
       await this.add('events', { Title: e.id, EventType: e.type, ItemKey: String((e.payload && (e.payload.itemKey || e.payload.id)) || \'').slice(0, 255), EventAt: e.at, EventBy: e.by, Payload: payload });
     } catch (err) { this.seen.delete(e.id); throw err; }
   }
@@ -1043,15 +1179,18 @@ const BUNDLED_WORKFLOWS = [
 const ui = { tab: 'overview', f: {}, sort: {}, drawer: null, showAll: false, sheet: 0 };
 
 const me = () => cfg && cfg.people[localStorage.getItem('aa_me') || \''] || null;
-function canDecide(req, person) {
-  if (!person || flowMode() || req.status !== 'pending' || ['approved', 'rejected', 'sent'].includes(req.local.state)) return false;
-  if ([req.requestedFor, req.requestedBy].some(n => n && norm(n) === norm(person.name))) return false;
-  if (req.local.list.some(d => d.byId === person.id)) return false;
-  return approverRoles(cfg, 'access-approvals', 'decide', req).some(r => (person.roles || []).includes(r.id));
+// The rules are core canDecide (judged now, against the current import); the UI adds what only the UI knows:
+// flow mode and a sent request take decisions out of the tool, and a decision awaiting its stamp blocks a second one.
+function decideCheck(req, person) {
+  if (!person) return { ok: false, reason: 'no-person' };
+  if (flowMode() || ['approved', 'rejected', 'sent'].includes(req.local.state)) return { ok: false, reason: 'item-closed' };
+  if ((req.uncounted || []).some(d => d.byId === person.id && d.status === 'pending')) return { ok: false, reason: 'awaiting' };
+  return canDecide(cfg, 'access-approvals', 'decide', req, person.id, new Date().toISOString());
 }
+const mayDecide = (req, person) => decideCheck(req, person).ok;
 
 function derive() {
-  cfg = replay(data.events, BUNDLED_WORKFLOWS, data.stamps, store ? store.identity : 'demo');
+  cfg = replay(data.events, BUNDLED_WORKFLOWS, data.stamps, store ? store.identity : 'demo', data.imports);
   view = deriveAccess(cfg, data.imports, new Date());
   return view;
 }
@@ -1090,6 +1229,7 @@ const localPill = l => l.state === 'none' ? \''
   : l.state === 'sent' ? '<span class="pill p-blue">Sent to approvers</span>'
   : `<span class="pill p-bronze">${l.approvals}/${l.need} approvals</span>`;
 const flowMode = () => approvalModeOf(cfg, 'access-approvals') === 'flow';
+const UNCOUNTED_LABEL = { pending: 'awaiting confirmation', invalid: 'invalid', tampered: 'changed after creation' };
 const tags = arr => arr.map(x => `<span class="tag">${esc(x)}</span>`).join(\'');
 
 function refresh() {
@@ -1190,7 +1330,7 @@ function vOverview() {
   const v = view, s = cfg.settings, person = me();
   if (!v.sources.length) return `<div class="card"><h2>Welcome</h2><p>No data yet. Start in <button class="btn link" data-action="tab" data-tab="import">Import</button>: drop the export of a source tool. Then add your team and roles in <button class="btn link" data-action="tab" data-tab="settings">Settings</button>.</p></div>`;
   const rot = v.rotations, req = v.requests.filter(r => r.status === 'pending'), acc = v.access;
-  const mine = person ? req.filter(r => canDecide(r, person)) : [];
+  const mine = person ? req.filter(r => mayDecide(r, person)) : [];
   const k = (cls, l, val, sub, tab, preset) => `<button class="kpi ${cls}" data-action="goto" data-tab="${tab}" data-preset="${esc(preset || \'')}"><div class="l">${l}</div><div class="v">${val}</div><div class="s">${sub}</div></button>`;
   const kpis = [
     k('red', 'Overdue rotations', rot.filter(r => r.bucket === 'overdue').length, 'past their due date', 'rotations', 'b:overdue'),
@@ -1255,7 +1395,7 @@ const REQ_COLS = [
 function vRequests() {
   const t = 'requests', q = fval(t, 'q'), pl = fval(t, 'platform'), mine = fval(t, 'mine') === '1', notsent = fval(t, 'notsent') === '1', person = me(), fm = flowMode();
   if (!ui.sort[t]) ui.sort[t] = { k: 'age', d: -1 };
-  const items = sortItems(t, view.requests.filter(i => (ui.showAll || i.status === 'pending') && textMatch(q, i.requestId, i.accountName, i.requestedFor, i.requestedBy, i.requestType) && (!pl || i.platform === pl) && (fm ? !notsent || i.local.state === 'none' : !mine || canDecide(i, person))), REQ_COLS);
+  const items = sortItems(t, view.requests.filter(i => (ui.showAll || i.status === 'pending') && textMatch(q, i.requestId, i.accountName, i.requestedFor, i.requestedBy, i.requestType) && (!pl || i.platform === pl) && (fm ? !notsent || i.local.state === 'none' : !mine || mayDecide(i, person))), REQ_COLS);
   return `<div class="card"><h2>Access approvals <small>${items.length} shown</small></h2>
     <div class="toolbar">${searchBox(t, 'Request, account, person\u2026')}
       ${selectFilter(t, 'platform', 'Platform', platforms(view.requests))}
@@ -1427,18 +1567,19 @@ function renderDrawer(key) {
     let decision = \'';
     if (k === 'request') {
       const eligible = peopleWithRoles(cfg, it.roles);
-      const can = canDecide(it, person);
-      let why = \'';
-      if (!can && !flowMode() && it.status === 'pending' && !['approved', 'rejected', 'sent'].includes(it.local.state)) {
-        why = !person ? 'Choose who you are (top right) to record a decision.'
-          : [it.requestedFor, it.requestedBy].some(n => n && norm(n) === norm(person.name)) ? 'You cannot approve a request that concerns yourself.'
-          : it.local.list.some(d => d.byId === person.id) ? 'You already recorded your decision.'
-          : 'None of your roles may approve this request.';
-      }
+      const chk = decideCheck(it, person), can = chk.ok;
+      const why = can ? \'' : ({
+        'no-person': 'Choose who you are (top right) to record a decision.',
+        self: 'You cannot approve a request that concerns yourself.',
+        'already-decided': 'You already recorded your decision.',
+        awaiting: 'Your decision is awaiting confirmation of your sign-in.',
+        'no-email': 'Add your e-mail address in Settings \u203a People to record decisions.',
+        'no-role': 'None of your roles may approve this request.'
+      })[chk.reason] || \'';
       const fl = it.flow || {}, emails = approverEmailsFor(cfg, it);
       const flowBlock = fl.completed
-        ? `<div class="note"><b>${fl.completed.outcome === 'approved' ? 'Approved' : 'Rejected'} via Power Automate</b> \u00b7 ${fmtTs(fl.completed.at)}<div class="meta">Responders signed in with Microsoft 365</div></div>`
-          + (fl.completed.responses || []).map(r => `<div class="note">${esc(r.name || r.email)} <span class="muted small">${esc(r.email || \'')}</span> \u2014 <b>${esc(r.response)}</b>${r.comments ? ': ' + esc(r.comments) : \''}<div class="meta">${fmtTs(r.at)}</div></div>`).join(\'')
+        ? `<div class="note"><b>${{ approved: 'Approved', rejected: 'Rejected' }[it.local.state] || 'Result not counted'} via Power Automate</b> \u00b7 ${fmtTs(fl.completed.at)}<div class="meta">Responders signed in with Microsoft 365</div></div>`
+          + (fl.completed.responses || []).map((r, i) => { const ck = (fl.completed.checked || [])[i]; return `<div class="note">${esc(r.name || r.email)} <span class="muted small">${esc(r.email || \'')}</span> \u2014 <b>${esc(r.response)}</b>${r.comments ? ': ' + esc(r.comments) : \''}${ck && ck.status !== 'valid' ? ` <span class="pill p-grey">not counted \u00b7 ${esc(ck.reason || ck.status)}</span>` : \''}<div class="meta">${fmtTs(r.at)}</div></div>`; }).join(\'')
         : fl.requested
           ? `<div class="note"><b>Sent to approvers</b> by ${esc(fl.requested.by)} \u00b7 ${fmtTs(fl.requested.at)}<div class="meta">Waiting for a response in Teams/Outlook: ${esc(fl.requested.approverEmails.join(', '))}</div></div>`
           : it.status === 'pending' && flowMode()
@@ -1448,7 +1589,8 @@ function renderDrawer(key) {
             : \'';
       decision = `<h4>Approval</h4>${kv2([['Approver roles', it.roles.length ? tags(it.roles.map(r => r.name)) : '<span class="pill p-red">No role matches \u2014 check Settings \u203a Roles</span>'], ['Who can approve', eligible.length ? esc(eligible.map(p => p.name).join(', ')) : '<span class="muted">nobody yet</span>'], ['Recorded here', localPill(it.local) || '<span class="muted">nothing yet</span>']])}
         ${flowBlock}
-        ${it.local.list.map(dc => `<div class="note"><b>${dc.decision === 'approved' ? 'Approved' : 'Rejected'}</b> by ${esc(dc.by)}${dc.comment ? ': ' + esc(dc.comment) : \''}<div class="meta">${fmtTs(dc.at)}</div></div>`).join(\'')}
+        ${it.local.list.map(dc => `<div class="note"><b>${dc.decision === 'approved' ? 'Approved' : 'Rejected'}</b> by ${esc(dc.by)}${dc.label ? ` <span class="muted small">(name \u2260 sign-in: ${esc(dc.label)})</span>` : \''}${dc.comment ? ': ' + esc(dc.comment) : \''}<div class="meta">${fmtTs(dc.at)}</div></div>`).join(\'')}
+        ${(it.uncounted || []).map(dc => `<div class="note"><b>${dc.decision === 'approved' ? 'Approved' : 'Rejected'}</b> by ${esc(dc.by)}${dc.comment ? ': ' + esc(dc.comment) : \''} <span class="pill p-grey">${esc(UNCOUNTED_LABEL[dc.status] || dc.status)}${dc.reason ? ' \u00b7 ' + esc(dc.reason) : \''}</span><div class="meta">${fmtTs(dc.at)} \u00b7 not counted</div></div>`).join(\'')}
         ${can ? `<textarea id="decComment" placeholder="Comment (optional)"></textarea><div class="toolbar" style="margin-top:.4rem"><button class="btn primary" data-action="decide" data-decision="approved">Approve</button><button class="btn" data-action="decide" data-decision="rejected">Reject</button></div><p class="hint">After deciding here, also complete it in the source tool.</p>` : why ? `<p class="hint">${esc(why)}</p>` : \''}`;
     }
     const hist = data.events.filter(e => e.payload && e.payload.itemKey === key).sort((a, b) => b.at.localeCompare(a.at));
@@ -1761,7 +1903,7 @@ document.addEventListener('click', async e => {
       }
       case 'decide': {
         const p = me(), it = view.byKey.get(ui.drawer);
-        if (!p || !it || !canDecide(it, p)) { toast('You cannot decide on this request'); break; }
+        if (!p || !it || !mayDecide(it, p)) { toast('You cannot decide on this request'); break; }
         await emit('decision_recorded', { itemKey: ui.drawer, decision: a.dataset.decision, comment: ($('#decComment') || {}).value || \'', byId: p.id });
         toast(a.dataset.decision === 'approved' ? 'Approval recorded \u2014 complete it in the source tool too' : 'Rejection recorded'); break;
       }
@@ -1952,7 +2094,7 @@ function buildDemo() {
 }
 
 /* ---------- start ---------- */
-if (location.hash === '#golden') window.__aa = { replay: events => replay(events, BUNDLED_WORKFLOWS), derive, stores: { FolderStore, DemoStore, ListStore }, buildDigest: () => buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown'), data };  // test hook: golden reference
+if (location.hash === '#golden') window.__aa = { replay: (events, imports) => replay(events, BUNDLED_WORKFLOWS, {}, 'demo', imports || data.imports), derive, stores: { FolderStore, DemoStore, ListStore }, buildDigest: () => buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown'), data };  // test hook: golden reference
 derive(); renderView(); checkRemembered();
 })();
 </script>
@@ -2843,7 +2985,7 @@ The tool **never stores passwords or secrets**. It tracks metadata only: who has
 |---|---|
 | **Person** | `id`, `name`, `email`, `roles[]` (role ids) |
 | **Role** | `id`, `name`, `description`, `requestTypes[]` (`*` = all), `platforms[]` (`*` = all) \u2014 the role may approve requests that match both lists |
-| **Settings** | `defaultRotationDays` (90), `platformRotationDays` (map), `dueSoonDays` (30), `warnDays` (7), `staleAfterDays` (7), `requiredApprovals` (1 or 2) |
+| **Settings** | `defaultRotationDays` (90), `platformRotationDays` (map), `dueSoonDays` (30), `warnDays` (7), `staleAfterDays` (7), `requiredApprovals` (1 or 2), `flowAccounts` (e-mails of the account(s) the Power Automate flows run under; only result files created by them count) |
 | **Alias** | `alias` \u2192 `canonical` account name (joins the same account across tools) |
 | **Source** | `id`, `name`, `kind` (rotation/request/access), `headers[]`, `mapping` (field \u2192 column), `dateFormat`, `statusMap` (raw \u2192 normalized), `staleAfterDays` |
 
@@ -2888,13 +3030,21 @@ How the core uses it: `replay(events, workflows, stamps, mode)` computes `State.
 
 | status | when |
 |---|---|
-| `verified` | stamp present for this very event file (`stamp.fileName`), `modifiedBy` equals `createdBy`, `versionLabel` is `1.0` (`author` mode: `event.account` present) |
+| `verified` | stamp present for this very event file (`stamp.fileName`), `modifiedBy` equals `createdBy`, `versionLabel` is `1.0`, `created` present (`author` mode: `event.account` present) |
 | `pending` | no stamp yet |
 | `tampered` | `modifiedBy` differs from `createdBy`, or `versionLabel` is not `1.0` |
 | `conflict` | the stamp was made for a different file than the one the event was read from, or the event id appears in more than one event file (all copies) |
 | `demo` | demo mode, no sign-in |
 
 An identity holds `email` (trimmed, lower-cased), `personId` (the person whose e-mail matches, using the people as of the event's position in the log, else `null`), `labelMismatch` (the person found by e-mail is not the one the event names, by `payload.byId` or else `by`) and `time` (`stamp.created` when verified, else the event's own `at`). E-mail matching ignores case and spaces. The result depends only on the full sets of events and stamps, so the order in which files arrive does not matter. Identity is computed and shown; which actions count is decided by the rules for decisions and admin rights.
+
+### Validity \u2014 which actions count
+
+`replay(events, workflows, stamps, mode, imports)` \u2014 `mode` defaults to `stamp` (no stamp = not counted). Two passes: identity in `(at, id)` order, then configuration and rules in `(rule time, id)` order, where rule time is the stamp's `created` (server clock) for verified events and `at` otherwise, so a backdated `at` changes nothing. `State.validity[eventId] = { status: "valid" | "pending" | "invalid" | "tampered", reason? }` for decisions, `approval_requested`, `approval_completed` and configuration events; `State.invalid` lists the non-valid ones.
+
+- A decision (`decision_recorded`) counts only when valid: sign-in `verified` (or `demo`), counted for the signed-in person (never the label), and `canDecide` (`core/rules.js`) allows it at its rule time, against the people and roles of that time and the import latest at that time. Reasons: `conflict`, `unknown-person`, `unknown-decision`, `unknown-item`, `no-email`, `self`, `already-decided`, `item-closed`, `no-role`. Separation-of-duty switches come from the item's pinned definition (`sod`).
+- A flow result (`approval_completed`) counts only when its file was created by an account in `settings.flowAccounts` (else `invalid/not-flow-account`); each response then counts as the responder's own decision, matched by e-mail and checked like a decision.
+- Configuration events get a validity from their sign-in but are still applied; admin rights decide that (Task 7).
 
 ## Storage in SharePoint lists (Option A)
 

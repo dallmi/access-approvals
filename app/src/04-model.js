@@ -8,15 +8,18 @@ const BUNDLED_WORKFLOWS = [];  // filled by scripts/build_app.py from workflows/
 const ui = { tab: 'overview', f: {}, sort: {}, drawer: null, showAll: false, sheet: 0 };
 
 const me = () => cfg && cfg.people[localStorage.getItem('aa_me') || ''] || null;
-function canDecide(req, person) {
-  if (!person || flowMode() || req.status !== 'pending' || ['approved', 'rejected', 'sent'].includes(req.local.state)) return false;
-  if ([req.requestedFor, req.requestedBy].some(n => n && norm(n) === norm(person.name))) return false;
-  if (req.local.list.some(d => d.byId === person.id)) return false;
-  return approverRoles(cfg, 'access-approvals', 'decide', req).some(r => (person.roles || []).includes(r.id));
+// The rules are core canDecide (judged now, against the current import); the UI adds what only the UI knows:
+// flow mode and a sent request take decisions out of the tool, and a decision awaiting its stamp blocks a second one.
+function decideCheck(req, person) {
+  if (!person) return { ok: false, reason: 'no-person' };
+  if (flowMode() || ['approved', 'rejected', 'sent'].includes(req.local.state)) return { ok: false, reason: 'item-closed' };
+  if ((req.uncounted || []).some(d => d.byId === person.id && d.status === 'pending')) return { ok: false, reason: 'awaiting' };
+  return canDecide(cfg, 'access-approvals', 'decide', req, person.id, new Date().toISOString());
 }
+const mayDecide = (req, person) => decideCheck(req, person).ok;
 
 function derive() {
-  cfg = replay(data.events, BUNDLED_WORKFLOWS, data.stamps, store ? store.identity : 'demo');
+  cfg = replay(data.events, BUNDLED_WORKFLOWS, data.stamps, store ? store.identity : 'demo', data.imports);
   view = deriveAccess(cfg, data.imports, new Date());
   return view;
 }
