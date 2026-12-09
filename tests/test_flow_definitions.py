@@ -83,6 +83,11 @@ ap = json.loads((DEFS / "approval.json").read_text())
 ap_acts = walk_actions(ap["definition"]["actions"], {})
 ok(ap_acts["Start_and_wait_for_an_approval"]["type"] == "OpenApiConnectionWebhook", "approval waits as a webhook action")
 
+# the factory's filter (copy file) must compare connector ids with their closing quote:
+# shared_office365 is the start of shared_office365users (real failure, 2026-12-09)
+flt = (ROOT / "diagnostics/automation/flows/COPY-7-filter-one-per-connector-v2.txt").read_text()
+ok(flt.count("concat(item()?['properties']?['apiId'], '\"')") == 3, "filter compares connector ids with the closing quote")
+
 # filling and address parsing
 host = "https://contoso.sharepoint.com"
 cases = [

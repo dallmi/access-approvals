@@ -1,1 +1,0 @@
-@and(contains(string(json(triggerBody()['text'])?['connectionReferences']), concat(item()?['properties']?['apiId'], '"')), greater(indexOf(string(outputs('Meine_Verbindungen_auflisten')?['body/value']), item()?['properties']?['apiId']), indexOf(string(outputs('Meine_Verbindungen_auflisten')?['body/value']), concat('"name":"', item()?['name'], '"'))))

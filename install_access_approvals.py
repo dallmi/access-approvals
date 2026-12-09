@@ -2846,7 +2846,7 @@ How the factory "ZZ Flow factory" is built (manual trigger with a text input `de
 | # | Action (German UI) | Setting |
 |---|---|---|
 | 1 | *Power Automate Management -> Meine Verbindungen auflisten* | Umgebung: the maker environment |
-| 2 | *Datenvorgang -> Array filtern* | Von: `body/value` of step 1; condition in advanced mode: `flows/COPY-7-filter-one-per-connector.txt` (keeps the connectors the definition names, and of several connections of one connector only the first) |
+| 2 | *Datenvorgang -> Array filtern* | Von: `body/value` of step 1; condition in advanced mode: `flows/COPY-7-filter-one-per-connector-v2.txt` (keeps the connectors the definition names, and of several connections of one connector only the first; compares the connector id including its closing quote, because `shared_office365` is the start of `shared_office365users`) |
 | 3 | *Datenvorgang -> Auswaehlen* | Von: **Body of step 2** (not the list of step 1); Zuordnen in text mode, via fx: `flows/COPY-6-select-map.txt` |
 | 4 | *Power Automate Management -> Flow erstellen* | Anzeigename, Flussdefinition: `json(triggerBody()['text'])?['definition']`, Flowstatus: Stopped, Umgebung; Erweiterte Parameter -> `Flow/properties/connectionReferences`: whole-array mode, *Ausgabe* of step 3 |
 
@@ -3173,7 +3173,7 @@ FILES['diagnostics/automation/flows/COPY-3-connection-test-v5.txt'] = '''{"displ
 
 FILES['diagnostics/automation/flows/COPY-6-select-map.txt'] = '''json(concat('{"id":"', item()?['properties']?['apiId'], '","connectionName":"', item()?['name'], '","source":"Embedded"}'))'''
 
-FILES['diagnostics/automation/flows/COPY-7-filter-one-per-connector.txt'] = '''@and(contains(string(json(triggerBody()['text'])?['connectionReferences']), concat(item()?['properties']?['apiId'], '"')), greater(indexOf(string(outputs('Meine_Verbindungen_auflisten')?['body/value']), item()?['properties']?['apiId']), indexOf(string(outputs('Meine_Verbindungen_auflisten')?['body/value']), concat('"name":"', item()?['name'], '"'))))'''
+FILES['diagnostics/automation/flows/COPY-7-filter-one-per-connector-v2.txt'] = '''@and(contains(string(json(triggerBody()['text'])?['connectionReferences']), concat(item()?['properties']?['apiId'], '"')), greater(indexOf(string(outputs('Meine_Verbindungen_auflisten')?['body/value']), concat(item()?['properties']?['apiId'], '"')), indexOf(string(outputs('Meine_Verbindungen_auflisten')?['body/value']), concat('"name":"', item()?['name'], '"'))))'''
 
 FILES['diagnostics/automation/flows/probe-connection.json'] = '''{
   "displayName": "ZZ Connection probe",
