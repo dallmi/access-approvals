@@ -43,6 +43,27 @@ class InstallerTest(unittest.TestCase):
             self.assertEqual((target / "events" / "keep.json").read_text(), "{}")
             self.assertEqual((target / "workspace.json").read_text(), '{"app":"access-approvals"}')
 
+    def test_default_target_is_own_folder(self):
+        texts, bins = build_installer.bundled()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Approval Desk"
+            folder.mkdir()
+            copy = folder / INSTALLER.name
+            copy.write_bytes(INSTALLER.read_bytes())
+            r = subprocess.run([sys.executable, str(copy)], capture_output=True, text=True, cwd=tmp)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            written = sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
+            self.assertEqual(written, sorted([*texts, *bins, INSTALLER.name]))
+
+    def test_foreign_readme_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)
+            (target / "README.md").write_text("# Project notes\n")
+            for _ in range(2):
+                subprocess.run([sys.executable, str(INSTALLER), str(target)], check=True, capture_output=True)
+            self.assertEqual((target / "README.md").read_text(), "# Project notes\n")
+            self.assertEqual((target / "README-access-approvals.md").read_bytes(), (ROOT / "README.md").read_bytes())
+
     def test_tricky_text_round_trips(self):
         sample = "a\\b ''' x' y'' — ä \U0001F600 end'"
         src = "FILES = {}\n" + build_installer.embed_text("t", sample)

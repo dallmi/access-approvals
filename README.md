@@ -11,15 +11,10 @@ Status: prototype, 2026-12-08. The diagnostic in the real environment is still t
 No git, no downloads: everything travels as **one file**, `install_access_approvals.py` (pure ASCII, Python standard library only, any Python 3.8+).
 
 1. On GitHub, open [`install_access_approvals.py`](install_access_approvals.py) and click **Copy raw file** (the copy icon above the code).
-2. On the work machine, paste it into an empty text file and save it as `install_access_approvals.py`, e.g. in `Documents`.
-3. Open the Anaconda Prompt (or any prompt with Python) and run:
+2. On the work machine, paste it into an empty text file and save it as `install_access_approvals.py` **in the folder that should hold the tool** (check it is not saved as `.py.txt`).
+3. Double-click the file. If double-clicking does not start Python, open the Anaconda Prompt, type `python `, drag the file into the window and press Enter.
 
-   ```bat
-   cd /d %USERPROFILE%\Documents
-   python install_access_approvals.py --open
-   ```
-
-   It writes everything into `access-approvals\` next to the file and opens the diagnostic in the browser. To install somewhere else: `python install_access_approvals.py "C:\path\to\folder"`.
+   It creates `app\`, `diagnostics\`, `docs\`, `power-automate\`, `fallback-lists\` and `samples\` in that same folder - no paths to type. Add `--open` to also open the diagnostic in the browser; give a folder (`python install_access_approvals.py "C:\path\to\folder"`) to install somewhere else. An existing `README.md` that is not the tool's own is left alone; the tool's then goes to `README-access-approvals.md`.
 
 Re-run it the same way to update. It never touches the tool's data (`events`, `imports`, `state`, `workspace.json`, `_diagnostics`).
 
