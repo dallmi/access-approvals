@@ -2852,8 +2852,9 @@ How the factory "ZZ Flow factory" is built (manual trigger with a text input `de
 
 What a definition file must contain (learned from the errors on the way):
 - `connectionReferences` as a **list** of `{"id": "/providers/Microsoft.PowerApps/apis/<connector>", "source": "Embedded"}`; the factory adds the user's own connection for each connector. The user needs one existing connection per connector used.
-- Each connector action: `"type": "OpenApiConnection"`, `host` with `connectionReferenceName` (and `connectionName`) equal to the connector name, `operationId`, `apiId`; **no** `authentication` property.
+- Each connector action: `"type": "OpenApiConnection"` (`OpenApiConnectionWebhook` for actions that wait for a reply, e.g. *Start and wait for an approval*), `host` with `connectionReferenceName` (and `connectionName`) equal to the connector name, `operationId`, `apiId`; **no** `authentication` property.
 - Several connections of one connector: the filter keeps the first one listed (the user had two SharePoint connections).
+- Libraries by **id**, not by name: with the displayed name the factory reported *List not found*.
 
 Lessons for the next guided run: the portal is in German, so the steps need the German labels; pasting a report into the console window answered later questions (the run now drops such input); the address bar shows sharing links and the Web API endpoint, which the run now accepts. Repeat a single step with `--redo dataverse` (or `local`, `sharepoint`, `package`, `factory`, a question id like `M5`).
 
@@ -7047,7 +7048,7 @@ FILES['fallback-lists/provision-lists.js'] = '''/*
 
 FILES['power-automate/FLOWS-AUS-DER-FABRIK.md'] = '''# Die vier Flows aus der Flow-Fabrik anlegen
 
-Stand: 09.12.2026. Noch nicht in der echten Umgebung ausgef\u00fchrt.
+Stand: 09.12.2026. In der echten Umgebung erzeugt: beide Stempel-Flows (noch ausgeschaltet, noch nicht getestet). Der Freigabe-Flow scheiterte zuerst am Aktionstyp (korrigiert: `OpenApiConnectionWebhook`).
 
 Statt jeden Flow nach den Anleitungen in diesem Ordner von Hand zu bauen, erzeugt die Flow-Fabrik (\u201eZZ Flow factory\u201c, siehe `diagnostics/automation/README.md`) sie aus fertigen Definitionen. Pro Flow: einmal einf\u00fcgen.
 
@@ -7338,7 +7339,7 @@ FILES['power-automate/definitions/approval.json'] = '''{
         },
         "actions": {
           "Start_and_wait_for_an_approval": {
-            "type": "OpenApiConnection",
+            "type": "OpenApiConnectionWebhook",
             "inputs": {
               "host": {
                 "connectionReferenceName": "shared_approvals",

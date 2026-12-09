@@ -6,8 +6,9 @@ __LIBRARY__ and __FOLDER__; power-automate/scripts/prepare_flows.py fills them o
 work machine, so no address of the tenant is in the repository.
 
 Rules for definitions the factory accepts (learned in the real environment, 2026-12-09):
-connector actions are OpenApiConnection with host.connectionReferenceName, no
-"authentication" property; connectionReferences is a list of {id, source}.
+connector actions are OpenApiConnection (OpenApiConnectionWebhook for actions that
+wait, such as approvals) with host.connectionReferenceName, no "authentication"
+property; connectionReferences is a list of {id, source}; the library is given by id.
 
 Run: python3 scripts/build_flow_definitions.py           write the files
      python3 scripts/build_flow_definitions.py --check   exit 1 if they are outdated
@@ -24,8 +25,10 @@ SCHEMA = "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/
 ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
 
 
-def conn(api, operation, parameters, run_after=None):
-    return {"type": "OpenApiConnection",
+def conn(api, operation, parameters, run_after=None, kind="OpenApiConnection"):
+    """kind: OpenApiConnectionWebhook for operations that wait for a callback (the factory
+    refused StartAndWaitForAnApproval as OpenApiConnection, 2026-12-09)."""
+    return {"type": kind,
             "inputs": {"host": {"connectionReferenceName": api, "connectionName": api,
                                 "operationId": operation, "apiId": API + api},
                        "parameters": parameters},
@@ -187,7 +190,7 @@ def approval():
             "WebhookApprovalCreationInput/details": details,
             "WebhookApprovalCreationInput/enableNotifications": True,
             "WebhookApprovalCreationInput/enableReassignment": True,
-        }),
+        }, kind="OpenApiConnectionWebhook"),
         "Responses": {"type": "Select", "runAfter": after("Start_and_wait_for_an_approval"),
                       "inputs": {"from": "@body('Start_and_wait_for_an_approval')?['responses']",
                                  "select": {"name": "@item()?['responder']?['displayName']",

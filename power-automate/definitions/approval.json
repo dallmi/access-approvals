@@ -87,7 +87,7 @@
         },
         "actions": {
           "Start_and_wait_for_an_approval": {
-            "type": "OpenApiConnection",
+            "type": "OpenApiConnectionWebhook",
             "inputs": {
               "host": {
                 "connectionReferenceName": "shared_approvals",

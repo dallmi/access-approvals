@@ -1,6 +1,6 @@
 # Die vier Flows aus der Flow-Fabrik anlegen
 
-Stand: 09.12.2026. Noch nicht in der echten Umgebung ausgeführt.
+Stand: 09.12.2026. In der echten Umgebung erzeugt: beide Stempel-Flows (noch ausgeschaltet, noch nicht getestet). Der Freigabe-Flow scheiterte zuerst am Aktionstyp (korrigiert: `OpenApiConnectionWebhook`).
 
 Statt jeden Flow nach den Anleitungen in diesem Ordner von Hand zu bauen, erzeugt die Flow-Fabrik („ZZ Flow factory“, siehe `diagnostics/automation/README.md`) sie aus fertigen Definitionen. Pro Flow: einmal einfügen.
 

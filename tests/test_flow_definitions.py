@@ -58,7 +58,7 @@ for path in sorted(DEFS.glob("*.json")):
     ok(set(re.findall(r"__[A-Z_]+__", text)) <= {"__SITE_URL__", "__LIBRARY__", "__FOLDER__"}, f"{n}: only known placeholders")
     defn = d["definition"]
     acts = walk_actions(defn["actions"], {})
-    ops = [a for a in list(acts.values()) + list(defn["triggers"].values()) if a.get("type") == "OpenApiConnection"]
+    ops = [a for a in list(acts.values()) + list(defn["triggers"].values()) if a.get("type") in ("OpenApiConnection", "OpenApiConnectionWebhook")]
     ok(all("authentication" not in a["inputs"] for a in ops), f"{n}: no authentication property")
     ok(all(a["inputs"]["host"].get("connectionReferenceName") == a["inputs"]["host"]["apiId"].split("/")[-1] for a in ops),
        f"{n}: connectionReferenceName names the connector")
@@ -79,6 +79,9 @@ ok("__FOLDER__/events" in evt and "__FOLDER__/imports" in imt, "stamp flows watc
 ok('"event": "@outputs(\'Event\')"' in evt and '"import": "@outputs(\'Event\')"' in imt, "stamp carries the content as an object")
 ok("concat('import-'" in imt and "concat('', " in evt, "import stamps are named import-<id>.json")
 ok("GetOnUpdatedFileItems" in evt and "UpdateFile" in evt, "created-or-modified trigger, update branch present")
+ap = json.loads((DEFS / "approval.json").read_text())
+ap_acts = walk_actions(ap["definition"]["actions"], {})
+ok(ap_acts["Start_and_wait_for_an_approval"]["type"] == "OpenApiConnectionWebhook", "approval waits as a webhook action")
 
 # filling and address parsing
 host = "https://contoso.sharepoint.com"
