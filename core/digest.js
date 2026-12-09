@@ -1,5 +1,6 @@
 import { norm } from './util.js';
 import { peopleWithRoles } from './access.js';
+import { metrics } from './metrics.js';
 
 export function approverEmailsFor(c, req) {
   const exclude = new Set([req.requestedFor, req.requestedBy].filter(Boolean).map(norm));
@@ -19,6 +20,8 @@ export function buildDigest(c, v, now, by) {
     expiringAccess: v.access.filter(a => a.daysLeft != null && a.daysLeft <= s.dueSoonDays).sort((a, b) => a.daysLeft - b.daysLeft)
       .map(a => ({ person: a.person, account: a.accountName, platform: a.platform || '', accessRole: a.accessRole || '', expiresAt: a.expiresAt, daysLeft: a.daysLeft, bucket: a.bucket })),
     staleSources: v.sources.filter(x => x.stale).map(x => ({ name: x.src.name, lastImport: x.latest ? x.latest.importedAt : '', ageDays: x.ageDays })),
-    teamEmails: Object.values(c.people).map(p => p.email).filter(Boolean)
+    teamEmails: Object.values(c.people).map(p => p.email).filter(Boolean),
+    // spec 5.11: new data goes into a new key, every field above stays as it was
+    metrics: metrics(c, v, now)
   };
 }

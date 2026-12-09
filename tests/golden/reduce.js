@@ -35,6 +35,8 @@ function reduceView(view) {
   };
 }
 
+// The whole digest is compared. `metrics` (spec 5.11, plan 2 task 3) came after the capture: it is the only key the
+// golden digest gained, added to demo.json from core/metrics.js on the golden events; every earlier field is unchanged.
 function reduceDigest(digest) { return JSON.parse(JSON.stringify(digest)); }
 
 module.exports = { reduceView, reduceDigest, reduceItem };

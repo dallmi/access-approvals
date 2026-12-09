@@ -314,7 +314,7 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.76rem;background:var
 'use strict';
 // Pure helpers: no DOM, no clock. Time comes in as `now: Date`.
 const DAY = 864e5;
-const DEFAULT_SETTINGS = { defaultRotationDays: 90, platformRotationDays: {}, dueSoonDays: 30, warnDays: 7, staleAfterDays: 7, requiredApprovals: 1, oldRequestDays: 7, approvalMode: 'tool' };
+const DEFAULT_SETTINGS = { defaultRotationDays: 90, platformRotationDays: {}, dueSoonDays: 30, warnDays: 7, staleAfterDays: 7, requiredApprovals: 1, oldRequestDays: 7, approvalMode: 'tool', baselineDaysToDecision: null };
 // Checked in this order: "awaiting approval" must count as pending, not approved.
 const STATUS_RULES = [
   ['pending', /\\b(pending|awaiting|waiting|wartet|in (progress|review|bearbeitung|pr\u00fcfung)|open|offen|requested|submitted|new|neu|draft|on hold)\\b/],
@@ -729,7 +729,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   mode = mode || 'stamp';
   stamps = stamps || {};
   const enforced = mode !== 'demo';
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, touch: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
   const addVersion = (def, e, at) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
   (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { by: 'bundled', id: null }, \''); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
   function badDefinition(e, errors) { mark(e, { status: 'invalid', reason: 'bad-definition' }, errors); }
@@ -924,7 +924,17 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
     if (v.status === 'invalid' && IMPORT_REASONS.includes(v.reason) && unstampedSources.has(String(key || \'').split(':')[1])) v = { status: 'pending' };
     return v;
   };
-  const count = (key, d) => (c.counted[key] = c.counted[key] || []).push(d);
+  // counted entries carry their rule time `at` (the close time for the metrics)
+  const count = (key, d, t) => (c.counted[key] = c.counted[key] || []).push({ ...d, at: t });
+  // who took part in an item (metrics, people involved): the verified signer's person id (its e-mail when no person
+  // carries it); demo: the named person (payload.byId, else the person named by the label), else the label
+  const actorOf = (e, id, p) => {
+    if (id.status !== 'demo') return id.personId || id.email;
+    const ppl = Object.values(c.people);
+    const named = (p.byId && ppl.find(x => x.id === p.byId)) || ppl.find(x => norm(x.name) === norm(e.by));
+    return named ? named.id : e.by;
+  };
+  const touch = (key, personId, t) => { if (key && personId) (c.touch[key] = c.touch[key] || []).push({ personId, at: t }); };
   c.ignoredImports = [];
   const admitImport = ({ i, s }, t) => {
     if (isImporter(c, s.email, t)) return addTrusted(i, s);
@@ -955,8 +965,8 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
       // replaced, not mutated: recordsOf notices the change by identity
       case 'alias_set': c.aliases = { ...c.aliases, [norm(p.alias)]: { alias: p.alias, canonical: p.canonical } }; break;
       case 'alias_remove': { const a = { ...c.aliases }; delete a[norm(p.alias)]; c.aliases = a; break; }
-      case 'note_added': (c.notes[p.itemKey] = c.notes[p.itemKey] || []).push({ text: p.text, by: e.by, at: e.at }); break;
-      case 'item_assigned': c.assign[p.itemKey] = { personId: p.personId, by: e.by, at: e.at }; break;
+      case 'note_added': (c.notes[p.itemKey] = c.notes[p.itemKey] || []).push({ text: p.text, by: e.by, at: e.at }); if (!signinValidity(id)) touch(p.itemKey, actorOf(e, id, p), t); break;
+      case 'item_assigned': c.assign[p.itemKey] = { personId: p.personId, by: e.by, at: e.at }; if (!signinValidity(id)) touch(p.itemKey, actorOf(e, id, p), t); break;
       case 'decision_recorded': {
         // counted for the signed-in person (demo: the label); the label never becomes the approver
         const personId = id.status === 'demo' ? p.byId : id.personId;
@@ -968,7 +978,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
         mark(e, v);
         const signed = id.labelMismatch && c.people[personId];
         const entry = { decision: p.decision, comment: p.comment, by: signed ? signed.name : e.by, byId: v.status === 'valid' ? personId : p.byId, at: e.at, ...(signed ? { label: e.by } : {}) };
-        if (v.status === 'valid') { (c.decisions[p.itemKey] = c.decisions[p.itemKey] || []).push(entry); count(p.itemKey, { byId: personId, decision: p.decision, stage, via: 'tool', eventId: e.id }); }
+        if (v.status === 'valid') { (c.decisions[p.itemKey] = c.decisions[p.itemKey] || []).push(entry); count(p.itemKey, { byId: personId, decision: p.decision, stage, via: 'tool', eventId: e.id }, t); touch(p.itemKey, personId, t); }
         else (c.uncounted[p.itemKey] = c.uncounted[p.itemKey] || []).push({ ...entry, eventId: e.id, ...v });
         break;
       }
@@ -978,6 +988,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
       case 'approval_requested': {
         const v = signinValidity(id) || { status: 'valid' };
         mark(e, v);
+        if (v.status === 'valid') touch(p.itemKey, actorOf(e, id, p), t);
         const fl = c.flow[p.itemKey] = c.flow[p.itemKey] || {};
         const held = fl.requested && (c.validity[fl.requested.eventId] || {}).status === 'valid';
         if (!fl.requested || (!held && v.status === 'valid')) fl.requested = { at: e.at, by: e.by, approverEmails: p.approverEmails || [], eventId: e.id };
@@ -995,7 +1006,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
           const decision = /^approve/i.test(String(r.response || \'')) ? 'approved' : /^reject/i.test(String(r.response || \'')) ? 'rejected' : null;
           const who = email ? Object.values(c.people).find(x => lowerFlowMail(x.email) === email) : null;
           const res = !decision ? { status: 'invalid', reason: 'unknown-decision' } : !who ? { status: 'invalid', reason: 'unknown-person' } : judge(p.itemKey, p.stage || 'decide', who.id, t);
-          if (res.status === 'valid') count(p.itemKey, { byId: who.id, decision, stage: p.stage || 'decide', via: 'flow', eventId: e.id });
+          if (res.status === 'valid') { count(p.itemKey, { byId: who.id, decision, stage: p.stage || 'decide', via: 'flow', eventId: e.id }, t); touch(p.itemKey, who.id, t); }
           return { email, personId: who ? who.id : null, ...res };
         });
         (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).completed = { at: e.at, outcome: p.outcome, responses: p.responses || [], eventId: e.id, checked };
@@ -1018,6 +1029,80 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   return c;
 }
 
+// Metrics for Access Approvals (spec 5.11): measures that show the tool's value. Pure: `now` comes in.
+// A request is closed by the counted decision that made its tally reach `need`, or by the first counted rejection
+// (the tally of stageTally, replayed entry by entry); that entry's rule time `at` is the close time and its `via`
+// says whether the tool or the flow decided. Days and months are UTC calendar dates.
+// Days to decision = whole days from `requestedAt` (a date) to the close date, never negative; a request without a
+// readable `requestedAt` counts as decided but has no duration. Median and p90: nearest rank over sorted values.
+
+const metricDay = s => { const m = /^(\\d{4})-(\\d{2})-(\\d{2})/.exec(String(s == null ? \'' : s).trim()); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : null; };
+const metricYmd = ms => new Date(ms).toISOString().slice(0, 10);
+// nearest-rank percentile; null without values
+const nearestRank = (values, p) => { if (!values.length) return null; const v = [...values].sort((a, b) => a - b); return v[Math.max(1, Math.ceil(p * v.length)) - 1]; };
+
+// The counted entry that closed request `r`, or null while it is open
+function closingEntry(c, r) {
+  const counted = (c.counted || {})[r.key] || [];
+  for (let i = 0; i < counted.length; i++) {
+    const t = stageTally({ ...c, counted: { [r.key]: counted.slice(0, i + 1) } }, 'access-approvals', 'decide', r.key, r.defVersion);
+    if (t.rejected) return { ...counted[i], decision: 'rejected' };
+    if (t.approvals >= t.need) return { ...counted[i], decision: 'approved' };
+  }
+  return null;
+}
+
+function metrics(c, view, now, { days = 90, months = 6 } = {}) {
+  const end = now.getTime(), start = end - days * DAY;
+  const closed = (view.requests || []).map(r => {
+    const d = closingEntry(c, r);
+    const time = d && Date.parse(isoTime(d.at));
+    if (!d || isNaN(time)) return null;
+    const from = metricDay(r.requestedAt), to = metricDay(new Date(time).toISOString());
+    const people = new Set(((c.touch || {})[r.key] || []).map(x => x.personId)).size;
+    return { r, d, time, month: metricYmd(time).slice(0, 7), days: from == null ? null : Math.max(0, Math.round((to - from) / DAY)), people };
+  }).filter(Boolean);
+  const inPeriod = closed.filter(x => x.time >= start && x.time <= end);
+  const durations = xs => xs.map(x => x.days).filter(x => x != null);
+
+  const openByAge = { '0-2': 0, '3-7': 0, '8-14': 0, '15+': 0 };
+  (view.requests || []).filter(r => r.status === 'pending' && r.local.state !== 'approved' && r.local.state !== 'rejected').forEach(r => {
+    const a = typeof r.age === 'number' && !isNaN(r.age) ? r.age : 0;
+    openByAge[a <= 2 ? '0-2' : a <= 7 ? '3-7' : a <= 14 ? '8-14' : '15+']++;
+  });
+
+  const dueRotations = (view.rotations || []).filter(r => r.due);
+  const overdue = dueRotations.filter(r => r.bucket === 'overdue').length;
+
+  const b = (c.settings || {}).baselineDaysToDecision;
+  const baseline = b == null || b === \'' || !isFinite(Number(b)) ? null : Number(b);
+
+  const nowDate = new Date(end);
+  const monthList = [];
+  for (let i = months - 1; i >= 0; i--) {
+    const month = metricYmd(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth() - i, 1)).slice(0, 7);
+    const these = closed.filter(x => x.month === month);
+    monthList.push({ month, decided: these.length, medianDaysToDecision: nearestRank(durations(these), 0.5) });
+  }
+
+  return {
+    workflow: 'access-approvals',
+    period: { from: metricYmd(start), to: metricYmd(end), days },
+    decided: {
+      total: inPeriod.length,
+      approved: inPeriod.filter(x => x.d.decision === 'approved').length,
+      rejected: inPeriod.filter(x => x.d.decision === 'rejected').length,
+      viaFlow: inPeriod.filter(x => x.d.via === 'flow').length,
+      viaTool: inPeriod.filter(x => x.d.via === 'tool').length
+    },
+    daysToDecision: { median: nearestRank(durations(inPeriod), 0.5), p90: nearestRank(durations(inPeriod), 0.9), baseline },
+    openByAge,
+    peopleInvolved: { median: nearestRank(inPeriod.map(x => x.people), 0.5) },
+    rotations: { total: dueRotations.length, overdue, onTimeShare: dueRotations.length ? 1 - overdue / dueRotations.length : null },
+    months: monthList
+  };
+}
+
 function approverEmailsFor(c, req) {
   const exclude = new Set([req.requestedFor, req.requestedBy].filter(Boolean).map(norm));
   return [...new Set(peopleWithRoles(c, req.roles).filter(p => !exclude.has(norm(p.name))).map(p => p.email).filter(Boolean))];
@@ -1036,7 +1121,9 @@ function buildDigest(c, v, now, by) {
     expiringAccess: v.access.filter(a => a.daysLeft != null && a.daysLeft <= s.dueSoonDays).sort((a, b) => a.daysLeft - b.daysLeft)
       .map(a => ({ person: a.person, account: a.accountName, platform: a.platform || \'', accessRole: a.accessRole || \'', expiresAt: a.expiresAt, daysLeft: a.daysLeft, bucket: a.bucket })),
     staleSources: v.sources.filter(x => x.stale).map(x => ({ name: x.src.name, lastImport: x.latest ? x.latest.importedAt : \'', ageDays: x.ageDays })),
-    teamEmails: Object.values(c.people).map(p => p.email).filter(Boolean)
+    teamEmails: Object.values(c.people).map(p => p.email).filter(Boolean),
+    // spec 5.11: new data goes into a new key, every field above stays as it was
+    metrics: metrics(c, v, now)
   };
 }
 

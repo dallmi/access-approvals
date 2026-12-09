@@ -3340,6 +3340,72 @@
    "lea.brunner@example.com",
    "tom.fischer@example.com",
    "marc.weber@example.com"
-  ]
+  ],
+  "metrics": {
+   "workflow": "access-approvals",
+   "period": {
+    "from": "2026-09-10",
+    "to": "2026-12-09",
+    "days": 90
+   },
+   "decided": {
+    "total": 3,
+    "approved": 3,
+    "rejected": 0,
+    "viaFlow": 1,
+    "viaTool": 2
+   },
+   "daysToDecision": {
+    "median": 4,
+    "p90": 20,
+    "baseline": null
+   },
+   "openByAge": {
+    "0-2": 2,
+    "3-7": 1,
+    "8-14": 2,
+    "15+": 0
+   },
+   "peopleInvolved": {
+    "median": 1
+   },
+   "rotations": {
+    "total": 30,
+    "overdue": 3,
+    "onTimeShare": 0.9
+   },
+   "months": [
+    {
+     "month": "2026-07",
+     "decided": 0,
+     "medianDaysToDecision": null
+    },
+    {
+     "month": "2026-08",
+     "decided": 0,
+     "medianDaysToDecision": null
+    },
+    {
+     "month": "2026-09",
+     "decided": 0,
+     "medianDaysToDecision": null
+    },
+    {
+     "month": "2026-10",
+     "decided": 0,
+     "medianDaysToDecision": null
+    },
+    {
+     "month": "2026-11",
+     "decided": 0,
+     "medianDaysToDecision": null
+    },
+    {
+     "month": "2026-12",
+     "decided": 3,
+     "medianDaysToDecision": 4
+    }
+   ]
+  }
  }
 }

@@ -81,7 +81,7 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
   mode = mode || 'stamp';
   stamps = stamps || {};
   const enforced = mode !== 'demo';
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, touch: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
   const addVersion = (def, e, at) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
   (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { by: 'bundled', id: null }, ''); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
   function badDefinition(e, errors) { mark(e, { status: 'invalid', reason: 'bad-definition' }, errors); }
@@ -276,7 +276,17 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
     if (v.status === 'invalid' && IMPORT_REASONS.includes(v.reason) && unstampedSources.has(String(key || '').split(':')[1])) v = { status: 'pending' };
     return v;
   };
-  const count = (key, d) => (c.counted[key] = c.counted[key] || []).push(d);
+  // counted entries carry their rule time `at` (the close time for the metrics)
+  const count = (key, d, t) => (c.counted[key] = c.counted[key] || []).push({ ...d, at: t });
+  // who took part in an item (metrics, people involved): the verified signer's person id (its e-mail when no person
+  // carries it); demo: the named person (payload.byId, else the person named by the label), else the label
+  const actorOf = (e, id, p) => {
+    if (id.status !== 'demo') return id.personId || id.email;
+    const ppl = Object.values(c.people);
+    const named = (p.byId && ppl.find(x => x.id === p.byId)) || ppl.find(x => norm(x.name) === norm(e.by));
+    return named ? named.id : e.by;
+  };
+  const touch = (key, personId, t) => { if (key && personId) (c.touch[key] = c.touch[key] || []).push({ personId, at: t }); };
   c.ignoredImports = [];
   const admitImport = ({ i, s }, t) => {
     if (isImporter(c, s.email, t)) return addTrusted(i, s);
@@ -307,8 +317,8 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
       // replaced, not mutated: recordsOf notices the change by identity
       case 'alias_set': c.aliases = { ...c.aliases, [norm(p.alias)]: { alias: p.alias, canonical: p.canonical } }; break;
       case 'alias_remove': { const a = { ...c.aliases }; delete a[norm(p.alias)]; c.aliases = a; break; }
-      case 'note_added': (c.notes[p.itemKey] = c.notes[p.itemKey] || []).push({ text: p.text, by: e.by, at: e.at }); break;
-      case 'item_assigned': c.assign[p.itemKey] = { personId: p.personId, by: e.by, at: e.at }; break;
+      case 'note_added': (c.notes[p.itemKey] = c.notes[p.itemKey] || []).push({ text: p.text, by: e.by, at: e.at }); if (!signinValidity(id)) touch(p.itemKey, actorOf(e, id, p), t); break;
+      case 'item_assigned': c.assign[p.itemKey] = { personId: p.personId, by: e.by, at: e.at }; if (!signinValidity(id)) touch(p.itemKey, actorOf(e, id, p), t); break;
       case 'decision_recorded': {
         // counted for the signed-in person (demo: the label); the label never becomes the approver
         const personId = id.status === 'demo' ? p.byId : id.personId;
@@ -320,7 +330,7 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
         mark(e, v);
         const signed = id.labelMismatch && c.people[personId];
         const entry = { decision: p.decision, comment: p.comment, by: signed ? signed.name : e.by, byId: v.status === 'valid' ? personId : p.byId, at: e.at, ...(signed ? { label: e.by } : {}) };
-        if (v.status === 'valid') { (c.decisions[p.itemKey] = c.decisions[p.itemKey] || []).push(entry); count(p.itemKey, { byId: personId, decision: p.decision, stage, via: 'tool', eventId: e.id }); }
+        if (v.status === 'valid') { (c.decisions[p.itemKey] = c.decisions[p.itemKey] || []).push(entry); count(p.itemKey, { byId: personId, decision: p.decision, stage, via: 'tool', eventId: e.id }, t); touch(p.itemKey, personId, t); }
         else (c.uncounted[p.itemKey] = c.uncounted[p.itemKey] || []).push({ ...entry, eventId: e.id, ...v });
         break;
       }
@@ -330,6 +340,7 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
       case 'approval_requested': {
         const v = signinValidity(id) || { status: 'valid' };
         mark(e, v);
+        if (v.status === 'valid') touch(p.itemKey, actorOf(e, id, p), t);
         const fl = c.flow[p.itemKey] = c.flow[p.itemKey] || {};
         const held = fl.requested && (c.validity[fl.requested.eventId] || {}).status === 'valid';
         if (!fl.requested || (!held && v.status === 'valid')) fl.requested = { at: e.at, by: e.by, approverEmails: p.approverEmails || [], eventId: e.id };
@@ -347,7 +358,7 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
           const decision = /^approve/i.test(String(r.response || '')) ? 'approved' : /^reject/i.test(String(r.response || '')) ? 'rejected' : null;
           const who = email ? Object.values(c.people).find(x => lowerFlowMail(x.email) === email) : null;
           const res = !decision ? { status: 'invalid', reason: 'unknown-decision' } : !who ? { status: 'invalid', reason: 'unknown-person' } : judge(p.itemKey, p.stage || 'decide', who.id, t);
-          if (res.status === 'valid') count(p.itemKey, { byId: who.id, decision, stage: p.stage || 'decide', via: 'flow', eventId: e.id });
+          if (res.status === 'valid') { count(p.itemKey, { byId: who.id, decision, stage: p.stage || 'decide', via: 'flow', eventId: e.id }, t); touch(p.itemKey, who.id, t); }
           return { email, personId: who ? who.id : null, ...res };
         });
         (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).completed = { at: e.at, outcome: p.outcome, responses: p.responses || [], eventId: e.id, checked };
