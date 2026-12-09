@@ -105,6 +105,8 @@ The folder in these tests was simulated with the browser's internal storage, Sha
 | Sync between two machines, both directions | works; delay 68 to 147 s (median 113 s). OneDrive delivers in batches: several events arrive at the same moment. No conflict copies |
 | SharePoint preview (click on the file in SharePoint) | view only: sandboxed frame without its own origin, no storage, no folder access, no SharePoint data. Lists mode (option A) cannot run from there |
 | Exports from the real source tools | still open: none available yet |
+| Automation check: flows from files | works: a hand-built "flow factory" (standard connector *Power Automate Management*) creates flows from a definition; package import and solutions also available. See `diagnostics/automation/README.md` |
+| Automation check: lists by script | works from the browser console with the user's own session (create list, column, item, update) |
 
 ## Open questions
 

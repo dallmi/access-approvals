@@ -1,6 +1,29 @@
 # Automation check: SharePoint lists and Power Automate by script
 
-Status: written 2026-12-09, guided run added the same day. Not yet run in the real environment.
+Status: run in the real environment on 2026-12-09. Results below.
+
+## Results in the real environment (2026-12-09)
+
+**Proven: lists L1, flows F2.** Flows can be created from a definition file without IT and without a premium licence; lists can be created by console script.
+
+| Rung | Result |
+|---|---|
+| L1 console script | works: list, text column, item, read, update. The user is site collection admin of the team site |
+| L2 site script | failed with HTTP 400; cause not found. Not needed while L1 works |
+| L3 / F4 headless | open, not tried: PowerShell runs unsigned local scripts (RemoteSigned, FullLanguage), Azure CLI and PowerShell 7 are installed, sign-in, Graph and the PowerShell Gallery answer. Needs an app registration, or a check whether the installed Azure CLI may sign in |
+| F1a paste actions | works (designer copies actions as JSON) |
+| F1b package import | works; the patched package pre-selects *Create as new* in this tenant |
+| F1c solutions | available: Solutions, New solution, Import solution, Connect to Git |
+| **F2 flow factory** | **works**: *Power Automate Management -> Create Flow* is a standard connector, not blocked; a flow created from `flows/probe-minimal.json` |
+| F3 Dataverse Web API | not tried; the environment has Dataverse (Web API endpoint shown under Developer resources) |
+
+Also found:
+- The selected environment is a dedicated maker environment, not the tenant's default (`Default-` is not in its id). Two more environments of the team allow creating flows (a DEV and a PROD one).
+- SharePoint lists offer **Workflows** (templates, build from scratch, AI workflows) and built-in **Approvals**.
+- The team site allows data up to *Internal* only.
+- Three write-test steps failed and are fixed or explained: the choice column (wrong content type sent by the probe, fixed), moving the list to the recycle bin (HTTP 500, the probe now says which list to delete by hand), the site script (see L2).
+
+Lessons for the next guided run: the portal is in German, so the steps need the German labels; pasting a report into the console window answered later questions (the run now drops such input); the address bar shows sharing links and the Web API endpoint, which the run now accepts. Repeat a single step with `--redo dataverse` (or `local`, `sharepoint`, `package`, `factory`, a question id like `M5`).
 
 **Question:** If the team has to work with Power Automate, how much of it can be created by script, and how much has to be clicked together by hand? The same question applies to SharePoint lists.
 

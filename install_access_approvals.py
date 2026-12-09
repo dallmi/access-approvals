@@ -132,6 +132,8 @@ The folder in these tests was simulated with the browser's internal storage, Sha
 | Sync between two machines, both directions | works; delay 68 to 147 s (median 113 s). OneDrive delivers in batches: several events arrive at the same moment. No conflict copies |
 | SharePoint preview (click on the file in SharePoint) | view only: sandboxed frame without its own origin, no storage, no folder access, no SharePoint data. Lists mode (option A) cannot run from there |
 | Exports from the real source tools | still open: none available yet |
+| Automation check: flows from files | works: a hand-built "flow factory" (standard connector *Power Automate Management*) creates flows from a definition; package import and solutions also available. See `diagnostics/automation/README.md` |
+| Automation check: lists by script | works from the browser console with the user's own session (create list, column, item, update) |
 
 ## Open questions
 
@@ -1783,7 +1785,30 @@ derive(); renderView(); checkRemembered();
 
 FILES['diagnostics/automation/README.md'] = '''# Automation check: SharePoint lists and Power Automate by script
 
-Status: written 2026-12-09, guided run added the same day. Not yet run in the real environment.
+Status: run in the real environment on 2026-12-09. Results below.
+
+## Results in the real environment (2026-12-09)
+
+**Proven: lists L1, flows F2.** Flows can be created from a definition file without IT and without a premium licence; lists can be created by console script.
+
+| Rung | Result |
+|---|---|
+| L1 console script | works: list, text column, item, read, update. The user is site collection admin of the team site |
+| L2 site script | failed with HTTP 400; cause not found. Not needed while L1 works |
+| L3 / F4 headless | open, not tried: PowerShell runs unsigned local scripts (RemoteSigned, FullLanguage), Azure CLI and PowerShell 7 are installed, sign-in, Graph and the PowerShell Gallery answer. Needs an app registration, or a check whether the installed Azure CLI may sign in |
+| F1a paste actions | works (designer copies actions as JSON) |
+| F1b package import | works; the patched package pre-selects *Create as new* in this tenant |
+| F1c solutions | available: Solutions, New solution, Import solution, Connect to Git |
+| **F2 flow factory** | **works**: *Power Automate Management -> Create Flow* is a standard connector, not blocked; a flow created from `flows/probe-minimal.json` |
+| F3 Dataverse Web API | not tried; the environment has Dataverse (Web API endpoint shown under Developer resources) |
+
+Also found:
+- The selected environment is a dedicated maker environment, not the tenant's default (`Default-` is not in its id). Two more environments of the team allow creating flows (a DEV and a PROD one).
+- SharePoint lists offer **Workflows** (templates, build from scratch, AI workflows) and built-in **Approvals**.
+- The team site allows data up to *Internal* only.
+- Three write-test steps failed and are fixed or explained: the choice column (wrong content type sent by the probe, fixed), moving the list to the recycle bin (HTTP 500, the probe now says which list to delete by hand), the site script (see L2).
+
+Lessons for the next guided run: the portal is in German, so the steps need the German labels; pasting a report into the console window answered later questions (the run now drops such input); the address bar shows sharing links and the Web API endpoint, which the run now accepts. Repeat a single step with `--redo dataverse` (or `local`, `sharepoint`, `package`, `factory`, a question id like `M5`).
 
 **Question:** If the team has to work with Power Automate, how much of it can be created by script, and how much has to be clicked together by hand? The same question applies to SharePoint lists.
 
@@ -2596,6 +2621,7 @@ def ask(prompt, choices=None, default=None):
     hint = ""
     if choices:
         hint = " [" + "/".join(c.upper() if c == default else c for c in choices) + "]"
+    drain_input()
     while True:
         ans = input(prompt + hint + " ").strip()
         if not choices:
@@ -2605,6 +2631,23 @@ def ask(prompt, choices=None, default=None):
         if ans[:1].lower() in choices:
             return ans[:1].lower()
         print("   Please answer with one of: " + ", ".join(choices))
+
+
+def drain_input():
+    """Drop anything typed or pasted into the console before the question was shown, so that
+    pasted text cannot answer later questions by accident."""
+    if os.name != "nt":
+        return
+    try:
+        import msvcrt
+        dropped = 0
+        while msvcrt.kbhit():
+            msvcrt.getwch()
+            dropped += 1
+        if dropped:
+            print(f"   (ignored {dropped} characters typed or pasted before this question - nothing needs pasting here)")
+    except (ImportError, OSError):
+        pass
 
 
 def clipboard_set(text):
@@ -2904,27 +2947,28 @@ def rungs(s):
     lists = [("L0", "by hand", True),
              ("L1", "console script (REST)", passed(sp, "Create a list via REST")),
              ("L2", "site script", passed(sp, "Apply a site script")),
-             ("L3", "headless - possible only with an app registration (IT)", bool(local_ok))]
+             ("L3", "headless (PnP/Graph)", "open - needs an app registration (IT)" if local_ok else False)]
     flows = [("F0", "by hand from a guide", True),
              ("F1a", "paste actions as JSON", str(s.get("M3", "")).startswith("y")),
              ("F1b", "import package with own definition", str(s.get("package", "")).startswith("y")),
              ("F1c", "solutions", str(s.get("M2", "")).startswith("y")),
              ("F2", "flow factory", str(s.get("factory", "")).startswith("y")),
              ("F3", "Dataverse Web API", passed(dv, "Create a cloud flow by script")),
-             ("F4", "headless - possible only with an app registration (IT)", bool(local_ok and v.get("dataverse_reachable")))]
+             ("F4", "headless (pac/Dataverse SDK)", "open - needs an app registration (IT)" if local_ok and v.get("dataverse_reachable") else False)]
     return lists, flows
 
 
 def write_result(run):
     s = run.state
     lists, flows = rungs(s)
-    best = lambda rows: [r for r in rows if r[2]][-1]  # noqa: E731
+    best = lambda rows: [r for r in rows if r[2] is True][-1]  # noqa: E731 - proven routes only
     lines = [f"# Automation check - results {dt.date.today().isoformat()}", "",
              "No addresses, names or ids in this file: only yes/no, counts and status codes.", "",
-             f"**Lists:** highest rung {best(lists)[0]} ({best(lists)[1]})  ",
-             f"**Flows:** highest rung {best(flows)[0]} ({best(flows)[1]})", "",
+             f"**Lists:** highest proven rung {best(lists)[0]} ({best(lists)[1]})  ",
+             f"**Flows:** highest proven rung {best(flows)[0]} ({best(flows)[1]})", "",
+             "'open' = the network and machine allow it, but it was not tried: it needs an app registration.", "",
              "| Rung | Route | Works |", "|---|---|---|"]
-    lines += [f"| {k} | {t} | {'yes' if ok else 'no'} |" for k, t, ok in lists + flows]
+    lines += [f"| {k} | {t} | {ok if isinstance(ok, str) else ('yes' if ok else 'no')} |" for k, t, ok in lists + flows]
     lines += ["", "## Portal answers", "", "| Check | Answer |", "|---|---|"]
     lines += [f"| {k} | {s.get(k, '-')} |" for k in ("M1", "M2", "M3", "M4", "M4d", "M5", "M5d", "M6", "M7")]
     lines += ["", "## Package import (F1b)", "", str(s.get("package", "-")),
@@ -2940,17 +2984,31 @@ def write_result(run):
     # Last guard: nothing that looks like an address of the tenant goes into the result.
     text = re.sub(r"https://[A-Za-z0-9.-]+\\.(sharepoint\\.com|dynamics\\.com)\\S*", "<address removed>", text)
     out = run.dir / f"automation-results-{dt.date.today().isoformat()}.md"
+    if out.exists() and out.read_text(encoding="utf-8") != text:
+        keep = out.with_name(out.stem + "-before-" + dt.datetime.now().strftime("%H%M%S") + ".md")
+        out.replace(keep)
+        print(f"   Earlier result kept as {keep.name}")
     out.write_text(text, encoding="utf-8")
     return out, best(lists), best(flows)
 
 
-def main(root=None):
+def main(root=None, redo=None):
     run = Run(root or ROOT)
     print("Automation check - guided run. About 30 minutes; you can stop at any time and continue later.")
+    for key in redo or ():
+        if run.state.pop(key, None) is not None:
+            print(f"   Step '{key}' will run again.")
+        if key == "dataverse" and not str(run.state.get("M5", "")).startswith("y"):
+            run.state["M5"] = "y"  # redoing the Dataverse probe implies there is an instance url
+        run.save()
     if run.state:
         if ask("A run from before was found. Continue where you left off? (n = start over)", "yn", "y") == "n":
-            run.state = {}
-            run.save()
+            if ask("   Starting over clears today's answers (a copy is kept). Type  yes  to confirm:").lower() == "yes":
+                keep = run.progress_file.with_name("automation-progress-before-" + dt.datetime.now().strftime("%H%M%S") + ".json")
+                keep.write_text(json.dumps(run.state, indent=2), encoding="utf-8")
+                print(f"   Earlier answers kept in {keep.name}")
+                run.state = {}
+                run.save()
     if "write_tests" not in run.local:
         run.local["write_tests"] = True
         run.save()
@@ -2967,8 +3025,13 @@ def main(root=None):
 
 
 if __name__ == "__main__":
+    import argparse
+    ap = argparse.ArgumentParser(description="Automation check - guided run")
+    ap.add_argument("--redo", nargs="+", metavar="STEP", default=[],
+                    help="run these steps again: local sharepoint dataverse package factory, or a question id like M5")
+    args = ap.parse_args()
     try:
-        code = main()
+        code = main(redo=args.redo)
     except KeyboardInterrupt:
         print("\\nStopped. Progress is saved - run again to continue.")
         code = 1
@@ -3041,7 +3104,8 @@ FILES['diagnostics/automation/sharepoint-probe.js'] = '''/*
       headers['X-RequestDigest'] = await getDigest();
       if (method !== 'POST') { headers['X-HTTP-Method'] = method; headers['IF-MATCH'] = '*'; }
       if (body !== undefined) {
-        headers['Content-Type'] = body && body.__metadata ? 'application/json;odata=verbose' : 'application/json;odata=nometadata';
+        // verbose as soon as any part of the body carries __metadata (also nested, as in createfieldasxml)
+        headers['Content-Type'] = JSON.stringify(body).indexOf('"__metadata"') >= 0 ? 'application/json;odata=verbose' : 'application/json;odata=nometadata';
         opts.body = JSON.stringify(body);
       }
     }
@@ -3167,7 +3231,8 @@ FILES['diagnostics/automation/sharepoint-probe.js'] = '''/*
       await sp('MERGE', lp(title) + '/items(' + itemId + ')', { __metadata: { type: meta.ListItemEntityTypeFullName }, ProbeText: 'updated' });
     });
     await check('sp.w.recycle', 'Move the probe list to the recycle bin', async () => {
-      await sp('POST', lp(title) + '/recycle');
+      try { await sp('POST', lp(title) + '/recycle'); }
+      catch (e) { e.message = 'HTTP ' + e.status + ' - delete the list ' + title + ' by hand (Site contents)'; e.status = 0; throw e; }
     });
     return report();
   }

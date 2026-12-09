@@ -62,7 +62,8 @@
       headers['X-RequestDigest'] = await getDigest();
       if (method !== 'POST') { headers['X-HTTP-Method'] = method; headers['IF-MATCH'] = '*'; }
       if (body !== undefined) {
-        headers['Content-Type'] = body && body.__metadata ? 'application/json;odata=verbose' : 'application/json;odata=nometadata';
+        // verbose as soon as any part of the body carries __metadata (also nested, as in createfieldasxml)
+        headers['Content-Type'] = JSON.stringify(body).indexOf('"__metadata"') >= 0 ? 'application/json;odata=verbose' : 'application/json;odata=nometadata';
         opts.body = JSON.stringify(body);
       }
     }
@@ -188,7 +189,8 @@
       await sp('MERGE', lp(title) + '/items(' + itemId + ')', { __metadata: { type: meta.ListItemEntityTypeFullName }, ProbeText: 'updated' });
     });
     await check('sp.w.recycle', 'Move the probe list to the recycle bin', async () => {
-      await sp('POST', lp(title) + '/recycle');
+      try { await sp('POST', lp(title) + '/recycle'); }
+      catch (e) { e.message = 'HTTP ' + e.status + ' - delete the list ' + title + ' by hand (Site contents)'; e.status = 0; throw e; }
     });
     return report();
   }

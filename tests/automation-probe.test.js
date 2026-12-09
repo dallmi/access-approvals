@@ -48,7 +48,7 @@ function spServer(port, opts) {
       const L = st.lists[m[1]]; const rest = m[2];
       if (rest === '') return send(r, 200, { ListItemEntityTypeFullName: 'SP.Data.XListItem' });
       if (rest === '/fields') { if (b.__metadata.type !== 'SP.FieldText') return send(r, 400, {}); L.fields.push(b.Title); return send(r, 201, {}); }
-      if (rest === '/fields/createfieldasxml') { const n = b.parameters.SchemaXml.match(/Name="(\w+)"/)[1]; L.fields.push(n); return send(r, 201, {}); }
+      if (rest === '/fields/createfieldasxml') { if (!/odata=verbose/.test(q.headers['content-type'] || '')) return send(r, 400, {}); const n = b.parameters.SchemaXml.match(/Name="(\w+)"/)[1]; L.fields.push(n); return send(r, 201, {}); }
       if (rest === '/items' && method === 'POST') { const it = Object.assign({ Id: L.items.length + 1 }, b); delete it.__metadata; L.items.push(it); return send(r, 201, it); }
       if (rest === '/items' && method === 'GET') return send(r, 200, { value: L.items });
       if (/^\/items\(\d+\)$/.test(rest) && method === 'MERGE') { const id = Number(rest.match(/\d+/)[0]); Object.assign(L.items.find(i => i.Id === id), b); return send(r, 204); }

@@ -56,7 +56,7 @@ def install(fake):
     rac.ask, rac.clipboard_set, rac.clipboard_get = fake.ask, fake.clipboard_set, fake.clipboard_get
     rac.open_browser = fake.opened.append
     rac.local_tooling_check.run_checks = lambda root: ({
-        "verdict": {"signin_endpoint_reachable": True, "unsigned_ps_scripts_allowed": False, "pnp_installed": False,
+        "verdict": {"signin_endpoint_reachable": True, "unsigned_ps_scripts_allowed": True, "pnp_installed": False,
                     "package_install_possible": True, "dataverse_reachable": True},
         "powershell": {"version": "5.1", "language_mode": "FullLanguage", "effective_policy": "AllSigned", "modules": {}},
         "clis": {"pac": None}, "network": [{"endpoint": "Entra ID sign-in", "python": "200", "powershell": "200"}]}, None)
@@ -92,10 +92,11 @@ def main():
             (not fake.answers, "every scripted answer used"),
             (local["site_url"] == SITE and local["instance_url"] == INSTANCE, "addresses kept on the machine, page part cut off"),
             ("contoso" not in res and "org0" not in res, "no address in the result"),
-            ("**Lists:** highest rung L1" in res, "lists rung L1 (site script refused)"),
-            ("**Flows:** highest rung F3" in res, "flows rung F3"),
+            ("**Lists:** highest proven rung L1" in res, "lists rung L1 (site script refused)"),
+            ("**Flows:** highest proven rung F3" in res, "flows rung F3"),
             ("| F2 | flow factory | yes |" in res and "| F1b | import package with own definition | yes |" in res, "package and factory recorded"),
             ("| F1c | solutions | no |" in res, "solutions answer recorded"),
+            ("| L3 | headless (PnP/Graph) | open - needs an app registration (IT) |" in res, "headless shown as open, not as proven"),
             (Path(d, "_diagnostics", "probe-package.zip").is_file(), "package built"),
             ('"suggestedCreationType": "New"' in zipfile.ZipFile(Path(d, "_diagnostics", "probe-package.zip")).read("manifest.json").decode(), "package suggests Create as new"),
             ("Compose_probe" in (fake.clip or ""), "factory definition on the clipboard"),
@@ -109,6 +110,39 @@ def main():
         with redirect_stdout(io.StringIO()):
             rac.main(d)
         checks.append((not fake2.answers and len(fake2.asked) == 1, "second run resumes without asking again"))
+        diag = Path(d, "_diagnostics")
+        checks.append((not list(diag.glob("automation-results-*-before-*.md")), "unchanged result is not duplicated"))
+
+        # --redo dataverse: only that probe runs again; the earlier result is kept, not overwritten
+        global DV_REPORT
+        DV_REPORT = DV_REPORT.replace("| PASS | created", "| FAIL | HTTP 403")
+        fake3 = Fake(["y", "y", "y", ""])   # continue, saved address still right, console opened, Enter after DONE
+        install(fake3)
+        with redirect_stdout(io.StringIO()):
+            rac.main(d, redo=["dataverse"])
+        before = list(diag.glob("automation-results-*-before-*.md"))
+        new = next(diag.glob("automation-results-????-??-??.md")).read_text()
+        checks += [
+            (not fake3.answers, "redo asks only for the Dataverse step"),
+            (len(before) == 1 and "highest proven rung F3" in before[0].read_text(), "earlier result kept as -before- copy"),
+            ("highest proven rung F2" in new, "new result reflects the redone step"),
+        ]
+
+        # starting over needs a typed 'yes' and keeps a copy of the answers
+        fake4 = Fake(["n", "no"])
+        install(fake4)
+        names = ("step_local", "step_sharepoint", "step_manual", "step_dataverse", "step_package", "step_factory")
+        saved = {n: getattr(rac, n) for n in names}
+        for n in names:
+            setattr(rac, n, lambda run: None)
+        try:
+            with redirect_stdout(io.StringIO()):
+                rac.main(d)
+        finally:
+            for n, f in saved.items():
+                setattr(rac, n, f)
+        state = json.loads(Path(diag, "automation-progress.json").read_text())
+        checks.append(("factory" in state and not list(diag.glob("automation-progress-before-*.json")), "start over without 'yes' keeps everything"))
 
     # package step refuses anything but the throwaway flow
     with tempfile.TemporaryDirectory() as d:
