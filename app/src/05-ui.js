@@ -37,7 +37,9 @@ const STAMP_NOTE = 'it counts once your sign-in is confirmed (usually 5–8 minu
 const stampMode = () => !!store && store.identity === 'stamp';
 const savedMsg = what => (stampMode() ? `${what} — ${STAMP_NOTE}` : what);
 // [[class, text]] for one event: how its sign-in and its rules came out. Demo: only what does not count.
-function eventBadges(eventId) {
+// `file`: the file name the row shows; a file reusing a stamped id under another name is a copy (R13): no effect.
+function eventBadges(eventId, file) {
+  if (file && (cfg.copies || []).some(x => x.kind === 'event' && x.id === String(eventId) && x.file === file)) return [['p-red', 'Invalid: ' + reasonText('conflict')]];
   const id = cfg.identity[eventId], v = cfg.validity[eventId];
   if (!id) return [];
   const status = v ? v.status : id.status === 'verified' || id.status === 'demo' ? 'valid' : id.status === 'conflict' ? 'invalid' : id.status;
@@ -47,15 +49,19 @@ function eventBadges(eventId) {
   else if (status === 'tampered') out.push(['p-red', 'Changed after creation']);
   else if (status === 'invalid') out.push(['p-red', 'Invalid: ' + reasonText(reason)]);
   else if (!demoMode() && id.email) out.push(['p-green', 'Confirmed · ' + id.email]);
+  // the stamp keeps the original content: a later change to the file is shown, the original still counts (R13)
+  if (id.changed) out.push(['p-bronze', 'File changed after creation · original counts']);
   if (id.labelMismatch) out.push(['p-bronze', 'Name ≠ sign-in']);
   return out;
 }
 // the same for an import (State.importTrust)
-function importBadges(importId) {
+function importBadges(importId, file) {
+  if (file && (cfg.copies || []).some(x => x.kind === 'import' && x.id === String(importId) && x.file === file)) return [['p-red', 'Invalid: ' + reasonText('conflict')]];
   const t = cfg.importTrust[importId];
   if (!t || t.status === 'demo') return [];
   return [{ verified: ['p-green', 'Confirmed · ' + t.email], pending: ['p-amber', 'Awaiting confirmation'], tampered: ['p-red', 'Changed after creation'],
-    conflict: ['p-red', 'Invalid: ' + reasonText('conflict')], 'bad-id': ['p-red', 'Invalid: ' + reasonText('bad-id')] }[t.status] || ['p-grey', t.status]];
+    conflict: ['p-red', 'Invalid: ' + reasonText('conflict')], 'bad-id': ['p-red', 'Invalid: ' + reasonText('bad-id')] }[t.status] || ['p-grey', t.status],
+    ...(t.changed ? [['p-bronze', 'File changed after creation · original counts']] : [])];
 }
 // who counts for a decision: the signed-in person when the sign-in names someone else than the label (never the label)
 function decider(e) {
@@ -297,7 +303,7 @@ function vImport() {
       <td class="num">${x.latest ? x.latest.rowCount : '—'}</td>
       <td>${!x.latest ? '<span class="pill p-grey">No data</span>' : x.stale ? '<span class="pill p-amber">Stale</span>' : '<span class="pill p-green">Fresh</span>'}</td>
       <td><button class="btn sm" data-action="removeSource" data-id="${esc(x.src.id)}">Remove</button></td></tr>`).join('');
-  const hist = [...data.imports].sort((a, b) => b.importedAt.localeCompare(a.importedAt)).slice(0, 15).map(i => `<tr><td>${fmtTs(i.importedAt)}</td><td>${esc(i.sourceName)}</td><td>${esc(i.fileName)}</td><td class="num">${i.rowCount}</td><td>${esc(i.importedBy)}</td>${demoMode() ? '' : `<td>${pills(importBadges(i.id))}</td>`}</tr>`).join('');
+  const hist = [...data.imports].sort((a, b) => b.importedAt.localeCompare(a.importedAt)).slice(0, 15).map(i => `<tr><td>${fmtTs(i.importedAt)}</td><td>${esc(i.sourceName)}</td><td>${esc(i.fileName)}</td><td class="num">${i.rowCount}</td><td>${esc(i.importedBy)}</td>${demoMode() ? '' : `<td>${pills(importBadges(i.id, i._file))}</td>`}</tr>`).join('');
   return `<div class="card"><h2>Import an export <small>CSV, TSV, XLSX or JSON from a source tool</small></h2>
       <div class="drop" id="drop"><p><b>Drop an export file here</b> or <label class="btn link" style="cursor:pointer">choose a file<input type="file" id="fileIn" accept=".csv,.tsv,.txt,.xlsx,.json" hidden></label></p>
       <p class="hint">The file is read in this browser only. Only the columns you map are saved; everything else is dropped.</p></div></div>
@@ -330,15 +336,23 @@ function describeEvent(e) {
   }
 }
 // Every event and import with how its sign-in came out; stamps whose file is missing (R9) are listed softly, since
-// OneDrive can deliver a stamp before the file it belongs to.
+// OneDrive can deliver a stamp before the file it belongs to. When the stamp carries the content (R13), the row
+// describes that content (what counts), not the file, and a missing file still counts.
 function activityRows() {
   const missing = (cfg.invalid || []).filter(x => x.type === 'deleted' || x.type === 'deleted-import').map(x => {
-    const st = data.stamps[(x.type === 'deleted-import' ? 'import-' : '') + x.eventId] || {};
-    return { at: String(st.created || ''), by: st.createdBy || '—', text: `${x.type === 'deleted' ? 'event' : 'import'} file missing — it may still be syncing; if it stays, someone deleted it (${x.eventId})`, badges: [['p-grey', 'File missing']] };
+    const imp = x.type === 'deleted-import', st = data.stamps[(imp ? 'import-' : '') + x.eventId] || {};
+    const body = !imp && x.stillCounts && cfg.bodies[x.eventId];
+    const what = body ? describeEvent(body) + ' — ' : '';
+    const tail = x.stillCounts ? 'the confirmed original still counts' : 'it may still be syncing; if it stays, someone deleted it';
+    return { at: String(st.created || ''), by: body ? body.by : st.createdBy || '—', text: `${what}${imp ? 'import' : 'event'} file missing — ${tail} (${x.eventId})`, key: body && body.payload && body.payload.itemKey, badges: [...(body ? eventBadges(x.eventId) : []), ['p-grey', 'File missing']] };
   });
   return [
-    ...data.events.map(e => ({ at: String(e.at || ''), by: e.by, account: e.account || '', text: describeEvent(e), key: e.payload && e.payload.itemKey, badges: eventBadges(e.id) })),
-    ...data.imports.map(i => ({ at: String(i.importedAt || ''), by: i.importedBy, text: `imported ${i.rowCount} rows into ${i.sourceName} from ${i.fileName}`, badges: importBadges(i.id) })),
+    ...data.events.map(e => {
+      const copy = (cfg.copies || []).some(x => x.kind === 'event' && x.id === String(e.id) && x.file === e._file);
+      const shown = (!copy && cfg.bodies && cfg.bodies[e.id]) || e;
+      return { at: String(shown.at || ''), by: shown.by, account: e.account || '', text: describeEvent(shown), key: shown.payload && shown.payload.itemKey, badges: eventBadges(e.id, e._file) };
+    }),
+    ...data.imports.map(i => ({ at: String(i.importedAt || ''), by: i.importedBy, text: `imported ${i.rowCount} rows into ${i.sourceName} from ${i.fileName}`, badges: importBadges(i.id, i._file) })),
     ...missing
   ].sort((a, b) => b.at.localeCompare(a.at));
 }
@@ -796,13 +810,14 @@ async function openFolder(handle) {
   // only a folder without any event file is new: an unreadable workspace.json (not synced yet) must not re-initialise
   const fresh = !ws && !(await fsStore.hasEvents());
   if (!ws) {
-    const ok = await confirmModal('Set up this folder?', `“${esc(handle.name)}” is not an Access Approvals workspace yet. The tool will create the subfolders <code>events</code>, <code>imports</code> and <code>state</code> and a file <code>workspace.json</code>. Existing files are not touched.`, 'Set up folder');
+    const ok = await confirmModal('Set up this folder?', `“${esc(handle.name)}” is not an Access Approvals workspace yet. The tool will create any missing subfolders (<code>events</code>, <code>imports</code>, <code>stamps</code>, <code>state</code>) and a file <code>workspace.json</code>. Existing files are not touched. Shared folder: the site owner creates these folders, the identity stamp flow and <code>stamps/_bootstrap.json</code> first (power-automate/identity-stamp-flow.md, <i>Setup order</i>).`, 'Set up folder');
     if (!ok) return;
     await fsStore.initWorkspace();
   }
   try { await kv.set('dir', handle); } catch {}
   await useStore(fsStore);
-  // the first event of a new workspace: its verified sign-in becomes the first admin (spec 5.5)
+  // the first events of a new workspace: a marker and the default roles. In folder mode they grant nothing and count
+  // only if the signer is listed in stamps/_bootstrap.json (spec 5.5, R4/R8); the first admins come from that file
   if (fresh) { await runAll([{ type: 'workspace_initialized' }, ...DEFAULT_ROLES.map(r => ({ ...r, type: 'role_upsert' }))], { setup: true }); refresh(); }
   if (!Object.keys(cfg.people).length) { ui.tab = 'settings'; refresh(); toast('Add your team first — then choose who you are at the top right'); }
 }

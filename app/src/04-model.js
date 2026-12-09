@@ -18,7 +18,8 @@ const mayDecide = (req, person) => decideCheck(req, person).ok;
 
 function derive() {
   cfg = replay(data.events, BUNDLED_WORKFLOWS, data.stamps, store ? store.identity : 'demo', data.imports);
-  view = deriveAccess(cfg, data.imports, new Date());
+  // the display uses State.imports: in folder mode the content the stamp carries (R13) instead of a changed file
+  view = deriveAccess(cfg, cfg.imports, new Date());
   return view;
 }
 

@@ -84,8 +84,9 @@ class FolderStore {
     for await (const [, h] of dh.entries()) if (h.kind === 'file') return true;
     return false;
   }
-  // Creates the folders and workspace.json. For a truly new workspace (no event files) the caller (openFolder) then
-  // emits `workspace_initialized` as its first event: the stamped sign-in on that file makes its author the first admin.
+  // Creates the folders that are still missing and workspace.json. For a truly new workspace (no event files; the
+  // site owner may already have created the empty folders) the caller (openFolder) then emits `workspace_initialized`
+  // as its first event. It is a marker only: in folder mode the first admins come from stamps/_bootstrap.json (R8).
   async initWorkspace() {
     for (const p of ['events', 'imports', 'state', 'stamps']) await this.dir(p);
     const w = await (await this.root.getFileHandle('workspace.json', { create: true })).createWritable();

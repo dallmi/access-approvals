@@ -1,12 +1,18 @@
-import { DEFAULT_SETTINGS, norm, list, isoTime } from './util.js';
+import { DEFAULT_SETTINGS, norm, list, isoTime, codeOrder } from './util.js';
 import { defineWorkflow, migrateRole, defVersionAt, approvalModeOf } from './workflows.js';
 import { resolveIdentity } from './identity.js';
-import { itemKey, importOrder } from './access.js';
+import { itemKey, importOrder, recordList } from './access.js';
 import { canDecide, isAdmin, adminCount, bootstrapAdminsAt, ADMIN_ROLE, builtInAdminRole } from './rules.js';
 
 export const CONFIG_TYPES = ['workspace_initialized', 'settings_set', 'workflow_upsert', 'source_upsert', 'source_remove', 'person_upsert', 'person_remove', 'role_upsert', 'role_remove', 'alias_set', 'alias_remove'];
 
 const lowerFlowMail = s => String(s == null ? '' : s).trim().toLowerCase();
+// Event and import ids: the flow stamps only these, and a stamp file is named after them (I2)
+const FILE_ID = /^[a-z0-9]+$/;
+const idText = x => (x && (typeof x.id === 'string' || typeof x.id === 'number') ? String(x.id) : '');
+// The content a stamp carries (ruling R13): `stamp.event` / `stamp.import` as the flow read the file at creation.
+// Only an object whose id equals the stamp's key counts; anything else is a bad stamp and its body is ignored.
+const stampBody = (stamp, field, id) => { const b = stamp && typeof stamp === 'object' ? stamp[field] : null; return b && typeof b === 'object' && !Array.isArray(b) && idText(b) === id ? b : null; };
 
 // Validity from the sign-in alone; null = the sign-in is good (verified or demo), the rules decide the rest.
 function signinValidity(id) {
@@ -22,12 +28,17 @@ function signinValidity(id) {
 // can never erase the self relation (`union`: stamp and author modes; demo keeps the latest import only, because the
 // golden demo data changes requestedBy between imports). `importer` = the e-mail that signed the import judged
 // against (null in demo). { item, importer } or { reason: 'unknown-item' | 'untrusted-item' }.
-function itemAt(c, trusted, key, at, strict, union) {
+// `blocked[srcId]` (and `blocked['*']`, any source) = rule times of imports that exist but cannot be trusted
+// (conflict, changed without a stamp body, file missing without a stamp body): when one is newer than the latest
+// trusted import and at or before `at`, the decision is never judged against the older import (R13), it is
+// untrusted-item. Otherwise deleting or spoiling a closing import would reopen the request.
+function itemAt(c, trusted, blocked, key, at, strict, union) {
   const srcId = String(key || '').split(':')[1];
   const src = c.sources[srcId];
   if (!src) return { reason: 'unknown-item' };
   const upTo = (trusted[srcId] || []).filter(x => x.t <= at);
   const latest = upTo[upTo.length - 1];
+  if ([...(blocked[srcId] || []), ...(blocked['*'] || [])].some(b => b <= at && (!latest || b >= latest.t))) return { reason: 'untrusted-item' };
   if (!latest) return { reason: strict ? 'untrusted-item' : 'unknown-item' };
   const r = recordsOf(c, src, latest).get(key);
   if (!r) return { reason: 'unknown-item' };
@@ -43,14 +54,13 @@ function recordsOf(c, src, entry) {
   const m = entry.map;
   if (m && m.src === src && m.aliases === c.aliases) return m.byKey;
   const byKey = new Map();
-  (entry.i.records || []).forEach(x => { const k = itemKey(c, src, x); if (!byKey.has(k)) byKey.set(k, x); });
+  recordList(entry.i).forEach(x => { const k = itemKey(c, src, x); if (!byKey.has(k)) byKey.set(k, x); });
   entry.map = { src, aliases: c.aliases, byKey };
   return byKey;
 }
 
 // A rule result that an import still awaiting its stamp could change (it may turn out to precede the decision)
 const IMPORT_REASONS = ['unknown-item', 'untrusted-item', 'no-role', 'item-closed', 'own-import'];
-const IMPORT_ID = /^[a-z0-9]+$/;
 
 // events -> State. `workflows` = bundled definitions (version 1 each); workflow_upsert and the legacy settings
 // requiredApprovals/approvalMode add versions on top. `stamps`: eventId -> stamp file; `mode`: "stamp" (default,
@@ -59,6 +69,10 @@ const IMPORT_ID = /^[a-z0-9]+$/;
 // stamp `stamps["import-<importId>"]` verifies for their file (`_file`, set by FolderStore), timed by the stamp's
 // `created` (State.importTrust). A stamp whose event or import file is missing is listed in State.invalid as
 // `deleted` / `deleted-import` (stamps are protected, so deletions become visible).
+// Ruling R13: a stamp that carries the content (`event` / `import`, copied by the flow at creation) is the event
+// or import; the file is only shown. State.bodies[eventId] = the event taken from its stamp, State.copies =
+// [{ kind, id, file }] files that carry a stamped id under another file name (conflict, no effect), State.imports
+// = the imports the display should use.
 // One pass in (rule time, id) order, where rule time = stamp `created` (server clock) for verified events, else
 // `at`. Rule time needs no people (only the sign-in), so identity, admin rights, people and the rules evolve
 // together without circularity: each event's sign-in is resolved against the people applied before it, and
@@ -79,16 +93,51 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
     const r = defineWorkflow(def);
     if (r.ok) addVersion(def, e, at); else badDefinition(e, r.errors);
   };
-  const seen = new Set(), dup = new Set();
-  events.forEach(e => { if (seen.has(e.id)) dup.add(e.id); seen.add(e.id); });
-  // a total order: copies of a duplicate id (all "conflict") are ordered by content, never by arrival
-  const tie = (a, b) => a.id.localeCompare(b.id) || (dup.has(a.id) ? JSON.stringify(a).localeCompare(JSON.stringify(b)) : 0);
-  // an id shared by several events is never trusted, whatever the arrival order
+  const mark = (e, v, errors) => {
+    c.validity[e.id] = v;
+    c.invalid = c.invalid.filter(x => x.eventId !== e.id || x.type !== e.type);
+    if (v.status !== 'valid') c.invalid.push({ eventId: e.id, type: e.type, status: v.status, reason: v.reason, errors: errors || [v.reason || v.status] });
+  };
   const conflictOf = e => ({ status: 'conflict', email: null, personId: null, labelMismatch: false, time: e.at });
-  // the sign-in without people: status, e-mail and server time do not depend on who is configured
-  // keys starting with "_" (stamps._bootstrap is the admin list) or "import-" (import stamps) are never an event's stamp
-  const stampOf = e => (/^(_|import-)/.test(String(e.id)) ? undefined : stamps[e.id]);
-  const signin = e => (dup.has(e.id) && enforced ? conflictOf(e) : resolveIdentity({ people: {} }, e, stampOf(e), mode));
+
+  // Which events take part (ruling R13, I2). `entries` = [{ e, bodied?, conflict? }], one per event id (demo: one
+  // per file). An id that is not ^[a-z0-9]+$ is invalid/bad-id and never counts (the flow never stamps it).
+  // Stamp mode: when the stamp carries the content (`stamp.event`), that content IS the event: the file is only
+  // shown, so editing, replacing, copying or deleting it changes nothing; a stamp whose file is missing still counts.
+  // Files carrying the same id under another file name than the stamp's `fileName` are copies: conflict, no effect.
+  // Without a body (older stamps) the file is the event as before, and of several files with one id only the file
+  // the stamp names resolves; with no such file (or no stamp, or author mode) the id is conflict as a whole.
+  const files = (events || []).filter(e => e && typeof e === 'object');
+  const groups = new Map(), dup = new Set(), entries = [];
+  c.copies = []; c.bodies = {};
+  files.forEach(e => {
+    const id = idText(e);
+    if (FILE_ID.test(id)) { if (!groups.has(id)) groups.set(id, []); groups.get(id).push(e); return; }
+    c.identity[id] = { status: 'bad-id', email: null, personId: null, labelMismatch: false, time: e.at };
+    mark({ id, type: e.type }, { status: 'invalid', reason: 'bad-id' });
+  });
+  const asId = (e, id) => (e.id === id ? e : { ...e, id });
+  const copy = (id, f) => c.copies.push({ kind: 'event', id, file: f._file });
+  const fromStamp = (id, body) => { const e = { ...body, id, _file: stamps[id].fileName }; c.bodies[id] = e; entries.push({ e, bodied: true }); };
+  groups.forEach((fs, id) => {
+    if (!enforced) { if (fs.length > 1) dup.add(id); fs.forEach(e => entries.push({ e: asId(e, id) })); return; }
+    const st = mode === 'stamp' ? stamps[id] : undefined;
+    const body = mode === 'stamp' ? stampBody(st, 'event', id) : null;
+    if (body) { fromStamp(id, body); fs.forEach(f => { if (f._file !== st.fileName) copy(id, f); }); return; }
+    if (fs.length === 1) { entries.push({ e: asId(fs[0], id) }); return; }
+    const own = st ? fs.filter(f => f._file === st.fileName) : [];
+    if (own.length === 1) { entries.push({ e: asId(own[0], id) }); fs.forEach(f => { if (f !== own[0]) copy(id, f); }); return; }
+    // one representative (by content, never by arrival) carries the conflict; it decides and configures nothing
+    fs.forEach(f => copy(id, f));
+    entries.push({ e: fs.map(f => asId(f, id)).sort((a, b) => codeOrder(JSON.stringify(a), JSON.stringify(b)))[0], conflict: true });
+  });
+  if (mode === 'stamp') Object.keys(stamps).sort(codeOrder).forEach(k => { if (FILE_ID.test(k) && !groups.has(k)) { const body = stampBody(stamps[k], 'event', k); if (body) fromStamp(k, body); } });
+  // a total order: demo copies of a duplicate id are ordered by content, never by arrival
+  const tie = (a, b) => codeOrder(a.e.id, b.e.id) || (dup.has(a.e.id) ? codeOrder(JSON.stringify(a.e), JSON.stringify(b.e)) : 0);
+  // the sign-in without people: status, e-mail and server time do not depend on who is configured.
+  // Ids are ^[a-z0-9]+$, so "_bootstrap" (the admin list) and "import-…" (import stamps) are never an event's stamp.
+  const identityOf = (x, state) => (x.conflict ? conflictOf(x.e) : resolveIdentity(state, x.e, mode === 'stamp' ? stamps[x.e.id] : undefined, mode, !!x.bodied));
+  const signin = x => identityOf(x, { people: {} });
 
   // Bootstrap (spec 5.5, rulings R8, R10). Members can edit, delete and copy files in events/, so in stamp mode the
   // first admins never come from there: they are listed in the protected file stamps/_bootstrap.json, written by
@@ -110,10 +159,10 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
     }).filter(Boolean);
     c.admin = entries.length ? { ...c.admin, via: 'bootstrap', bootstrap: entries } : { ...c.admin, via: 'no-bootstrap' };
   } else if (mode === 'author') {
-    const first = events.filter(e => (e.type === 'workspace_initialized' || e.type === 'person_upsert') && e.account)
-      .sort((x, y) => isoTime(x.at).localeCompare(isoTime(y.at)) || tie(x, y))[0];
+    const first = entries.filter(x => (x.e.type === 'workspace_initialized' || x.e.type === 'person_upsert') && x.e.account)
+      .sort((x, y) => codeOrder(isoTime(x.e.at), isoTime(y.e.at)) || tie(x, y))[0];
     const id = first && signin(first);
-    if (id && id.status === 'verified') c.admin = { ...c.admin, email: id.email, eventId: first.id, via: first.type === 'workspace_initialized' ? 'workspace_initialized' : 'first-person' };
+    if (id && id.status === 'verified') c.admin = { ...c.admin, email: id.email, eventId: first.e.id, via: first.e.type === 'workspace_initialized' ? 'workspace_initialized' : 'first-person' };
   }
   const isBootstrap = (email, t) => !!email && bootstrapAdminsAt(c, t).includes(lowerFlowMail(email));
   // a configuration event counts only from a verified admin at its rule time: a person holding admin, a bootstrap
@@ -148,29 +197,67 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
   // rule time is the stamp's `created`. Author mode trusts an import at its `importedAt` when it carries the list
   // author's e-mail (`account`, set by ListStore), else it is pending; demo trusts every import, as before.
   // Each trusted entry keeps the importer's e-mail for the own-import rule (R12).
+  // Stamp mode applies the event rules of R13 to imports: a stamp carrying the content (`stamp.import`) is the
+  // import (the file is only shown; copies under another file name are conflict), and a source whose newer import
+  // exists but cannot be trusted never falls back to an older one (`blocked`, see itemAt).
+  // `State.imports` = what the display uses: the stamp's content where there is one, else the files as before.
   const strict = mode === 'stamp';
-  const impSeen = new Set(), impDup = new Set();
-  (imports || []).forEach(i => { const id = String(i.id); if (impSeen.has(id)) impDup.add(id); impSeen.add(id); });
-  const trusted = {}, unstampedSources = new Set();
-  (imports || []).forEach(i => {
-    const id = String(i.id);
-    let s;
-    if (!enforced) s = { status: 'demo', email: null, time: i.importedAt };
-    else if (!strict) { const email = lowerFlowMail(i.account); s = { status: email ? 'verified' : 'pending', email: email || null, time: i.importedAt }; }
-    else if (impDup.has(id)) s = { status: 'conflict', email: null, time: i.importedAt };
-    else if (!IMPORT_ID.test(id)) s = { status: 'bad-id', email: null, time: i.importedAt };
-    else { const r = resolveIdentity({ people: {} }, { at: i.importedAt, _file: i._file }, stamps['import-' + id], 'stamp'); s = { status: r.status, email: r.email, time: r.time }; }
+  const impFiles = (imports || []).filter(i => i && typeof i === 'object');
+  const trusted = {}, unstampedSources = new Set(), blocked = {};
+  const addTrusted = (i, s) => (trusted[i.sourceId] = trusted[i.sourceId] || []).push({ i, t: isoTime(s.time), email: s.email });
+  const block = (srcId, time) => (blocked[srcId] = blocked[srcId] || []).push(isoTime(time));
+  const serverTime = (st, fallback) => (st && st.created && !isNaN(Date.parse(st.created)) ? st.created : fallback);
+  c.imports = strict ? [] : impFiles;
+  if (!strict) impFiles.forEach(i => {
+    const id = idText(i);
+    const email = enforced ? lowerFlowMail(i.account) : '';
+    const s = !enforced ? { status: 'demo', email: null, time: i.importedAt } : { status: email ? 'verified' : 'pending', email: email || null, time: i.importedAt };
     c.importTrust[id] = s;
     if (s.status === 'pending') unstampedSources.add(i.sourceId);
-    if (s.status === 'verified' || s.status === 'demo') (trusted[i.sourceId] = trusted[i.sourceId] || []).push({ i, t: isoTime(s.time), email: s.email });
+    else addTrusted(i, s);
   });
-  Object.values(trusted).forEach(a => a.sort((x, y) => x.t.localeCompare(y.t) || importOrder(x.i, y.i)));
+  else {
+    const impGroups = new Map();
+    impFiles.forEach(i => { const id = idText(i); if (!impGroups.has(id)) impGroups.set(id, []); impGroups.get(id).push(i); });
+    Object.keys(stamps).sort(codeOrder).forEach(k => { const id = k.slice(7); if (k.startsWith('import-') && !impGroups.has(id) && stampBody(stamps[k], 'import', id)) impGroups.set(id, []); });
+    impGroups.forEach((fs, id) => {
+      const st = stamps['import-' + id];
+      const body = FILE_ID.test(id) ? stampBody(st, 'import', id) : null;
+      let s, eff = null;
+      if (!FILE_ID.test(id)) { s = { status: 'bad-id', email: null, time: fs[0].importedAt }; c.imports.push(...fs); }
+      else if (body) {
+        eff = { ...body, id, _file: st.fileName };
+        const r = resolveIdentity({ people: {} }, { at: eff.importedAt, _file: eff._file }, st, 'stamp', true);
+        s = { status: r.status, email: r.email, time: r.time, ...(r.changed ? { changed: true } : {}) };
+        fs.forEach(i => { if (i._file !== st.fileName) c.copies.push({ kind: 'import', id, file: i._file }); });
+        c.imports.push(eff);
+      } else {
+        const own = st ? fs.filter(i => i._file === st.fileName) : [];
+        if (fs.length > 1 && own.length !== 1) { s = { status: 'conflict', email: null, time: fs[0].importedAt }; fs.forEach(i => c.copies.push({ kind: 'import', id, file: i._file })); }
+        else {
+          eff = fs.length > 1 ? own[0] : fs[0];
+          fs.forEach(i => { if (i !== eff) c.copies.push({ kind: 'import', id, file: i._file }); });
+          const r = resolveIdentity({ people: {} }, { at: eff.importedAt, _file: eff._file }, st, 'stamp');
+          s = { status: r.status, email: r.email, time: r.time };
+        }
+        c.imports.push(...fs);
+      }
+      c.importTrust[id] = s;
+      if (s.status === 'pending') fs.forEach(i => unstampedSources.add(i.sourceId));
+      else if (s.status === 'verified') addTrusted(eff, s);
+      // exists but cannot be trusted: never fall back past it (bad ids are anyone's junk, the flow never stamps them)
+      else if (s.status !== 'bad-id') (eff ? [eff] : fs).forEach(i => block(i.sourceId, serverTime(st, i.importedAt)));
+    });
+    // an import file deleted while its stamp has no body: the source it closed is unknown, so every source fails closed
+    Object.keys(stamps).forEach(k => { const id = k.slice(7); if (k.startsWith('import-') && !impGroups.has(id)) block('*', serverTime(stamps[k], '')); });
+  }
+  Object.values(trusted).forEach(a => a.sort((x, y) => codeOrder(x.t, y.t) || importOrder(x.i, y.i)));
   // May `personId` decide on `key` at rule time t? Against the trusted import latest at t. If the decider signed that
   // import themselves, only an admin may (R12: otherwise a member could route, reopen or invent an item with their
   // own import and then decide it): invalid/own-import. A result an unstamped import of that source could still
   // change is pending (never counted) until that import's stamp arrives.
   const judge = (key, stage, personId, t, viaTool) => {
-    const found = itemAt(c, trusted, key, t, strict, enforced);
+    const found = itemAt(c, trusted, blocked, key, t, strict, enforced);
     const person = c.people[personId];
     let v;
     if (found.item && found.importer && person && lowerFlowMail(person.email) === found.importer && !isAdmin(c, personId, t)) v = { status: 'invalid', reason: 'own-import' };
@@ -184,17 +271,13 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
     if (v.status === 'invalid' && IMPORT_REASONS.includes(v.reason) && unstampedSources.has(String(key || '').split(':')[1])) v = { status: 'pending' };
     return v;
   };
-  const mark = (e, v, errors) => {
-    c.validity[e.id] = v;
-    c.invalid = c.invalid.filter(x => x.eventId !== e.id || x.type !== e.type);
-    if (v.status !== 'valid') c.invalid.push({ eventId: e.id, type: e.type, status: v.status, reason: v.reason, errors: errors || [v.reason || v.status] });
-  };
   const count = (key, d) => (c.counted[key] = c.counted[key] || []).push(d);
-  const timed = events.map(e => { const s = signin(e); return { e, t: isoTime(s.status === 'verified' ? s.time : e.at) }; });
-  timed.sort((a, b) => a.t.localeCompare(b.t) || tie(a.e, b.e)).forEach(({ e, t }) => {
-    const p = e.payload || {};
+  const timed = entries.map(x => { const s = signin(x); return { x, t: isoTime(s.status === 'verified' ? s.time : x.e.at) }; });
+  timed.sort((a, b) => codeOrder(a.t, b.t) || tie(a.x, b.x)).forEach(({ x, t }) => {
+    const e = x.e;
+    const p = e.payload && typeof e.payload === 'object' ? e.payload : {};
     // who signed in, with the people applied up to this rule time, so later e-mail changes never re-attribute it
-    const id = c.identity[e.id] = dup.has(e.id) && enforced ? conflictOf(e) : resolveIdentity(c, e, stampOf(e), mode);
+    const id = c.identity[e.id] = identityOf(x, c);
     // configuration that is pending, tampered, in conflict or not from an admin is kept and marked, never applied
     if (CONFIG_TYPES.includes(e.type)) { const v = configValidity(e, id, t); mark(e, v || { status: 'valid' }); if (v) return; }
     switch (e.type) {
@@ -256,13 +339,16 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
       }
     }
   });
-  // Deletions (R9): stamps/ is protected, so a stamp whose event or import file is gone shows that someone deleted it
+  // Deletions (R9): stamps/ is protected, so a stamp whose event or import file is gone shows that someone deleted
+  // it: no file of that id carries the stamp's `fileName`. With a body (R13) the stamp's content still counts.
   if (strict) {
-    const evIds = new Set(events.map(e => String(e.id)));
-    Object.keys(stamps).sort().forEach(k => {
+    const have = new Set([...files.map(e => 'e:' + idText(e) + ':' + e._file), ...impFiles.map(i => 'i:' + idText(i) + ':' + i._file)]);
+    Object.keys(stamps).sort(codeOrder).forEach(k => {
       if (k.startsWith('_')) return;
-      if (k.startsWith('import-')) { if (!impSeen.has(k.slice(7))) c.invalid.push({ eventId: k.slice(7), type: 'deleted-import', errors: ['import file missing'] }); }
-      else if (!evIds.has(k)) c.invalid.push({ eventId: k, type: 'deleted', errors: ['event file missing'] });
+      const st = stamps[k] || {}, imp = k.startsWith('import-'), id = imp ? k.slice(7) : k;
+      if (have.has((imp ? 'i:' : 'e:') + id + ':' + st.fileName)) return;
+      const counts = !!stampBody(st, imp ? 'import' : 'event', id) && FILE_ID.test(id);
+      c.invalid.push({ eventId: id, type: imp ? 'deleted-import' : 'deleted', errors: [imp ? 'import file missing' : 'event file missing'], ...(counts ? { stillCounts: true } : {}) });
     });
   }
   return c;

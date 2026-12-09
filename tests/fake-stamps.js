@@ -1,6 +1,7 @@
 // Stands in for the identity stamp flow in browser tests: writes stamps/<eventId>.json for every event file and
 // stamps/import-<importId>.json for every import file (imports/<source>/) in the OPFS folder `folder` that has no
-// stamp yet, signed in as `email` (created = the event's `at` / the import's `importedAt`), then makes the
+// stamp yet, signed in as `email` (created = the event's `at` / the import's `importedAt`), carrying the parsed
+// file as `event` / `import` like the real flow (ruling R13), then makes the
 // page read them at once (window.__aa.poll, page opened with #golden). Configuration counts only when an admin's
 // verified sign-in is on it, so it also writes stamps/_bootstrap.json naming `email` as first admin (in reality the
 // site owner writes that file), and tests that set up a folder workspace stamp it as that person.
@@ -18,7 +19,8 @@ async function stampAll(page, folder, email) {
         const x = JSON.parse(await (await h.getFile()).text());
         if (have.has(prefix + x.id + '.json')) continue;
         const at = timeOf(x);
-        await put(prefix + x.id + '.json', { eventId: x.id, fileName: name, createdBy: email, modifiedBy: email, created: at, modified: at, versionLabel: '1.0', stampedAt: at });
+        // like the flow on create (R13): the parsed file as `event` / `import`, and the SharePoint item id
+        await put(prefix + x.id + '.json', { eventId: x.id, fileName: name, itemId: 'item-' + prefix + x.id, createdBy: email, modifiedBy: email, created: at, modified: at, versionLabel: '1.0', stampedAt: at, [prefix ? 'import' : 'event']: x });
         n++;
       }
     };

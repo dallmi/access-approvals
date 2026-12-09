@@ -111,11 +111,31 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   dr = await drawer();
   assert.ok(dr.includes('Changed after creation'), 'R-3 tampered');
   assert.ok(!dr.includes('Approved here'), 'R-3 does not count');
+  // 4b. R13: the flow's stamp carries the content; Anna then edits Lea's R-1 file (the flow records the change but
+  // keeps the original body): shown as changed, the original still counts
+  await a.evaluate(async ({ folder, ticket, editor }) => {
+    const root = await (await navigator.storage.getDirectory()).getDirectoryHandle(folder);
+    const events = await root.getDirectoryHandle('events'), stamps = await root.getDirectoryHandle('stamps');
+    for await (const [name, h] of events.entries()) {
+      const e = JSON.parse(await (await h.getFile()).text());
+      if (e.type !== 'decision_recorded' || !e.payload.itemKey.endsWith(':' + ticket)) continue;
+      const sh = await stamps.getFileHandle(e.id + '.json');
+      const st = JSON.parse(await (await sh.getFile()).text());
+      const forged = { ...e, payload: { ...e.payload, decision: 'rejected' } };
+      let w = await h.createWritable(); await w.write(JSON.stringify(forged)); await w.close();
+      w = await sh.createWritable(); await w.write(JSON.stringify({ ...st, fileName: name, event: e, modifiedBy: editor, versionLabel: '2.0' })); await w.close();
+    }
+    await window.__aa.poll();
+  }, { folder: FOLDER, ticket: 'R-1', editor: ANNA });
+  await open('R-1');
+  dr = await drawer();
+  assert.ok(dr.includes('File changed after creation · original counts'), 'R-1 changed: ' + dr);
+  assert.ok(dr.includes('Approved here'), 'R-1 still counts from the stamp body');
   await a.click('[data-action=closeDrawer]');
   // the same badges in Activity
   await a.click('nav [data-tab=activity]'); await a.waitForTimeout(300);
   const act = await text(a, '#view');
-  for (const b of ['Confirmed · ' + LEA, 'Name ≠ sign-in', 'Changed after creation']) assert.ok(act.includes(b), 'activity: ' + b);
+  for (const b of ['Confirmed · ' + LEA, 'Name ≠ sign-in', 'Changed after creation', 'File changed after creation · original counts']) assert.ok(act.includes(b), 'activity: ' + b);
   await a.screenshot({ path: 'id-activity.png', fullPage: true });
 
   // 5. a non-admin sees the workflow configuration read-only

@@ -16,7 +16,7 @@ const MAIL = { anna: 'anna.keller@example.com', marc: 'marc.weber@example.com', 
 const ev = (id, at, type, payload, signer, by = 'Someone') => ({ id, at, type, by, payload, _file: id + '.json', signer });
 const stampOf = (e, email, created = e.at, o = {}) => ({ eventId: e.id, fileName: e._file, createdBy: email, modifiedBy: email, created, modified: created, versionLabel: '1.0', stampedAt: created, ...o });
 const T = (h, m = 0) => `2026-03-01T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00.000Z`;
-const person = (id, name, roles, at, signer = 'anna', extra = {}) => ev('p-' + id + '-' + at.slice(11, 16).replace(':', ''), at, 'person_upsert', { id, name, email: MAIL[id], roles, ...extra }, signer);
+const person = (id, name, roles, at, signer = 'anna', extra = {}) => ev('p' + id + at.slice(11, 16).replace(':', ''), at, 'person_upsert', { id, name, email: MAIL[id], roles, ...extra }, signer);
 const init = (signer = 'anna', at = T(7)) => ev('ws', at, 'workspace_initialized', {}, signer);
 // Anna is listed in stamps/_bootstrap.json (run's default); workspace_initialized is only a marker in stamp mode
 const setup = () => [
@@ -54,7 +54,7 @@ test('bootstrap: the e-mails in stamps/_bootstrap.json are admin; Anna\'s own fi
   const { state } = run([]);
   assert.equal(state.admin.via, 'bootstrap');
   assert.deepEqual(state.admin.bootstrap, [{ email: MAIL.anna, from: null, until: null }]);
-  assert.deepEqual(state.validity['p-anna-0730'], { status: 'valid' });
+  assert.deepEqual(state.validity.panna0730, { status: 'valid' });
   assert.ok(state.people.anna);
   assert.equal(isAdmin(state, 'anna', T(12)), true);
   assert.equal(isAdmin(state, 'jon', T(12)), false);
@@ -204,10 +204,10 @@ test('stamp mode without the bootstrap file: no admin, every configuration inval
 });
 
 test('Anna is admin regardless of any workspace_initialized: a member\'s earlier stamped one grants nothing', () => {
-  const jonInit = init('jon', T(6)); jonInit.id = 'ws-j'; jonInit._file = 'ws-j.json';
+  const jonInit = init('jon', T(6)); jonInit.id = 'wsj'; jonInit._file = 'wsj.json';
   const fa = ev('fa', T(10), 'settings_set', { key: 'flowAccounts', value: [MAIL.jon] }, 'jon');
   const { state } = run([jonInit, fa], { unstamped: ['ws'] });
-  assert.deepEqual(state.validity['ws-j'], { status: 'invalid', reason: 'not-admin' });
+  assert.deepEqual(state.validity['wsj'], { status: 'invalid', reason: 'not-admin' });
   assert.deepEqual(state.validity.fa, { status: 'invalid', reason: 'not-admin' });
   assert.equal(state.settings.flowAccounts, undefined);
   assert.equal(isAdmin(state, 'anna', T(12)), true);
@@ -215,7 +215,7 @@ test('Anna is admin regardless of any workspace_initialized: a member\'s earlier
 });
 
 test('R8: tamper, conflict and delete takeovers of workspace_initialized leave Jon without admin', () => {
-  const jonInit = init('jon', T(11)); jonInit.id = 'ws-j'; jonInit._file = 'ws-j.json';
+  const jonInit = init('jon', T(11)); jonInit.id = 'wsj'; jonInit._file = 'wsj.json';
   const fa = ev('fa', T(11, 5), 'settings_set', { key: 'flowAccounts', value: [MAIL.jon] }, 'jon');
   const check = (state, what) => {
     assert.equal(isAdmin(state, 'jon', T(12)), false, what);
@@ -238,7 +238,7 @@ test('R10: dated bootstrap: Anna until T, Jon from T keeps Anna\'s earlier confi
   const late = role('late', T(12), 'anna');                                          // Anna after her `until`
   const boot = [{ email: MAIL.anna, until: T(11) }, { email: MAIL.jon, from: T(11) }];
   const { state } = run([grant, jonSelf, late], { bootstrap: boot });
-  assert.deepEqual(state.validity['p-anna-0730'], { status: 'valid' });
+  assert.deepEqual(state.validity.panna0730, { status: 'valid' });
   assert.deepEqual(state.validity.r1, { status: 'valid' });
   assert.deepEqual(state.validity[grant.id], { status: 'valid' });
   assert.ok(state.people.anna && state.people.marc && state.roles['r-lead']);
@@ -270,10 +270,11 @@ test('R10: plain strings still work; invalid entries are ignored; no valid entry
   assert.deepEqual(none.state.validity.r1, { status: 'invalid', reason: 'no-bootstrap' });
 });
 
-test('R10: an event with id "_bootstrap" never uses the bootstrap file as its stamp', () => {
+test('R10: an event with id "_bootstrap" never uses the bootstrap file as its stamp (I2: it is invalid/bad-id)', () => {
   const e = ev('_bootstrap', T(10), 'role_upsert', { id: 'r-u', name: 'U', requestTypes: ['*'], platforms: ['*'] }, null);
   const { state } = run([e]);
-  assert.equal(state.identity._bootstrap.status, 'pending');
+  assert.equal(state.identity._bootstrap.status, 'bad-id');
+  assert.deepEqual(state.validity._bootstrap, { status: 'invalid', reason: 'bad-id' });
   assert.equal(state.roles['r-u'], undefined);
 });
 
@@ -329,15 +330,21 @@ test('R6d: a pending configuration event never changes who is admin', () => {
   assert.deepEqual(state.validity.j, { status: 'invalid', reason: 'not-admin' });
 });
 
-test('tampered or conflicting configuration is not applied', () => {
+test('tampered configuration is not applied (stamp without body); a copy under another file name has no effect (R13)', () => {
   const t = role('t', T(10), 'anna');
   const tampered = run([t], { stamps: { t: stampOf(t, MAIL.anna, t.at, { modifiedBy: MAIL.jon }) } });
   assert.deepEqual(tampered.state.validity.t, { status: 'tampered' });
   assert.equal(tampered.state.roles['r-t'], undefined);
   const copy = { ...t, _file: 'copy.json', payload: { ...t.payload, name: 'Other' } };
-  const conflict = run([t, copy]);
-  assert.deepEqual(conflict.state.validity.t, { status: 'invalid', reason: 'conflict' });
-  assert.equal(conflict.state.roles['r-t'], undefined);
+  // the stamp names t.json: that file resolves normally, the copy is conflict and changes nothing
+  const conflict = run([t, copy], { stamps: { t: stampOf(t, MAIL.anna) } });
+  assert.deepEqual(conflict.state.validity.t, { status: 'valid' });
+  assert.equal(conflict.state.roles['r-t'].name, t.payload.name);
+  assert.deepEqual(conflict.state.copies, [{ kind: 'event', id: 't', file: 'copy.json' }]);
+  // no stamp names either file: the id is conflict as a whole, nothing applied
+  const unstamped = run([t, copy], { unstamped: ['t'] });
+  assert.deepEqual(unstamped.state.validity.t, { status: 'invalid', reason: 'conflict' });
+  assert.equal(unstamped.state.roles['r-t'], undefined);
 });
 
 test('identity uses only applied people, in rule-time order, independent of arrival order', () => {

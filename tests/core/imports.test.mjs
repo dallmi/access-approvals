@@ -14,7 +14,7 @@ const MAIL = { anna: 'anna.keller@example.com', marc: 'marc.weber@example.com', 
 
 const ev = (id, at, type, payload, by = 'Admin') => ({ id, at, type, by, payload, _file: id + '.json' });
 const stampOf = (x, email, created, o = {}) => ({ eventId: x.id, fileName: x._file, createdBy: email, modifiedBy: email, created, modified: created, versionLabel: '1.0', stampedAt: created, ...o });
-const person = (id, name, roles) => ev('p-' + id, '2026-03-01T08:10:00.000Z', 'person_upsert', { id, name, email: MAIL[id], roles });
+const person = (id, name, roles) => ev('p' + id, '2026-03-01T08:10:00.000Z', 'person_upsert', { id, name, email: MAIL[id], roles });
 const setup = () => [
   ev('r1', '2026-03-01T08:00:00.000Z', 'role_upsert', { id: 'r-lead', name: 'Lead', requestTypes: ['*'], platforms: ['*'] }),
   ev('r2', '2026-03-01T08:00:01.000Z', 'role_upsert', { id: 'r-comms', name: 'Comms', requestTypes: ['New access'], platforms: ['*'] }),
@@ -81,14 +81,20 @@ test('(c) an import stamp made for another file name: the import is not trusted'
   assert.equal(item.local.state, 'none');
 });
 
-test('(d) a duplicate import id: both copies untrusted', () => {
+test('(d) a duplicate import id: the file the stamp names is trusted, the copy is conflict (R13); no matching file: untrusted', () => {
   const i1 = imp('i1', '2026-03-01T09:00:00.000Z', [rec()]);
   const copy = imp('i1', '2026-03-01T09:30:00.000Z', [rec({ requestType: 'Rotation' })], 'copy.json');
   for (const imports of [[i1, copy], [copy, i1]]) {
     const { state } = run([decide('d1', D_AT, 'anna')], { imports, stamps: { 'import-i1': stampOf(i1, MAIL.admin, i1.importedAt) } });
-    assert.equal(state.importTrust.i1.status, 'conflict');
-    assert.deepEqual(state.validity.d1, { status: 'invalid', reason: 'untrusted-item' });
+    assert.equal(state.importTrust.i1.status, 'verified');
+    assert.deepEqual(state.copies, [{ kind: 'import', id: 'i1', file: 'copy.json' }]);
+    assert.deepEqual(state.validity.d1, { status: 'valid' });
   }
+  // two files under the same name (two source folders) and a stamp without body: neither can be told apart
+  const twin = { ...i1, sourceId: 'other' };
+  const { state } = run([decide('d1', D_AT, 'anna')], { imports: [i1, twin], stamps: { 'import-i1': stampOf(i1, MAIL.admin, i1.importedAt) } });
+  assert.equal(state.importTrust.i1.status, 'conflict');
+  assert.deepEqual(state.validity.d1, { status: 'invalid', reason: 'untrusted-item' });
 });
 
 test('(e) no trusted import at or before the decision\'s rule time: invalid/untrusted-item; pending while an import is unstamped', () => {
@@ -130,7 +136,9 @@ test('(f) a stamp without its event file is listed as a deleted event; an import
     { eventId: 'zz9', type: 'deleted', errors: ['event file missing'] }
   ]);
   assert.ok(!state.invalid.some(x => x.eventId === '_bootstrap'));
-  assert.deepEqual(state.validity.d1, { status: 'valid' });
+  // R13: the deleted import (its stamp has no body, so its source is unknown) is newer than the trusted i1 and
+  // before the decision: no fall back to i1, every source fails closed
+  assert.deepEqual(state.validity.d1, { status: 'invalid', reason: 'untrusted-item' });
   // demo mode has no stamps to compare with
   assert.ok(!run([], { mode: 'demo', stamps: { zz9: stampOf(gone, MAIL.anna, gone.at) } }).state.invalid.some(x => x.type === 'deleted'));
 });
@@ -139,7 +147,8 @@ test('an event cannot borrow an import stamp', () => {
   const i1 = imp('i1', '2026-03-01T09:00:00.000Z', [rec()]);
   const d = { ...decide('import-i1', D_AT, 'anna'), _file: 'i1.json' };
   const st = run([d], { imports: [i1], stamps: { 'import-i1': stampOf(i1, MAIL.anna, D_AT) } });
-  assert.equal(st.state.identity['import-i1'].status, 'pending');
+  assert.equal(st.state.identity['import-i1'].status, 'bad-id');
+  assert.deepEqual(st.state.validity['import-i1'], { status: 'invalid', reason: 'bad-id' });
 });
 
 test('(g) a verified stamp whose `created` cannot be parsed is tampered, for events and imports', () => {
@@ -195,7 +204,7 @@ test('R12: a member reopens a rejected request with their own import, then appro
 });
 
 test('R12: an admin may decide on their own import', () => {
-  const adminP = ev('p-adm', '2026-03-01T08:15:00.000Z', 'person_upsert', { id: 'adm', name: 'Ada Admin', email: MAIL.admin, roles: ['r-lead'] });
+  const adminP = ev('padm', '2026-03-01T08:15:00.000Z', 'person_upsert', { id: 'adm', name: 'Ada Admin', email: MAIL.admin, roles: ['r-lead'] });
   const i1 = imp('i1', '2026-03-01T09:00:00.000Z', [rec()]);
   const d = decide('d1', D_AT, 'adm');
   const { state, item } = run([adminP, d], { imports: [i1], stamps: { d1: stampOf(d, MAIL.admin, D_AT) } });

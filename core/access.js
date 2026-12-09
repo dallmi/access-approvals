@@ -1,4 +1,4 @@
-import { norm, hash, addDays, daysUntil, daysSince, isoTime } from './util.js';
+import { norm, hash, addDays, daysUntil, daysSince, isoTime, codeOrder } from './util.js';
 import { grantMatches, stageOf, defVersionAt, stageTally } from './workflows.js';
 
 export const canonical = (c, account) => { const a = String(account || '').trim(); const al = c.aliases[norm(a)]; return al ? al.canonical : a; };
@@ -21,7 +21,10 @@ export const approverRoles = (c, workflowId, stageId, item, version) => (version
 export const peopleWithRoles = (c, roles) => { const ids = new Set(roles.map(r => r.id)); return Object.values(c.people).filter(p => (p.roles || []).some(r => ids.has(r))); };
 
 // Imports of one source in time order (client `importedAt`, normalised); equal times are ordered by id.
-export const importOrder = (x, y) => isoTime(x.importedAt).localeCompare(isoTime(y.importedAt)) || String(x.id || '').localeCompare(String(y.id || ''));
+export const importOrder = (x, y) => codeOrder(isoTime(x.importedAt), isoTime(y.importedAt)) || codeOrder(String(x.id || ''), String(y.id || ''));
+
+// The records of an import as written by anyone: only objects in an array count (a forged file must not crash replay).
+export const recordList = i => (i && Array.isArray(i.records) ? i.records.filter(r => r && typeof r === 'object') : []);
 
 export function deriveAccess(c, imports, now) {
   const out = { rotations: [], requests: [], access: [], sources: [], diffs: {}, byKey: new Map() };
@@ -41,7 +44,7 @@ export function deriveAccess(c, imports, now) {
     const ageDays = latest ? daysSince(latest.importedAt, now) : null;
     out.sources.push({ src, latest, prev, imports: imps, ageDays, stale: latest ? ageDays > Number(src.staleAfterDays || c.settings.staleAfterDays) : true });
     if (!latest) continue;
-    const items = latest.records.map(r => {
+    const items = recordList(latest).map(r => {
       const key = itemKey(c, src, r), it = common(src, r, key, latest);
       if (src.kind === 'rotation') {
         it.computedDue = !r.nextDue && !!r.lastRotated;
@@ -70,7 +73,7 @@ export function deriveAccess(c, imports, now) {
     });
     items.forEach(it => { out[{ rotation: 'rotations', request: 'requests', access: 'access' }[src.kind]].push(it); out.byKey.set(it.key, it); });
     if (prev) {
-      const prevKeys = new Map(prev.records.map(r => [itemKey(c, src, r), r]));
+      const prevKeys = new Map(recordList(prev).map(r => [itemKey(c, src, r), r]));
       const cur = new Set(items.map(i => i.key));
       out.diffs[src.id] = {
         added: items.filter(i => !prevKeys.has(i.key)).length,

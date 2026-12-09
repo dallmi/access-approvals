@@ -14,7 +14,7 @@ const MAIL = { anna: 'anna.keller@example.com', marc: 'marc.weber@example.com', 
 // every event carries the file name it was read from; `signin` = who the stamp says created the file
 const ev = (id, at, type, payload, by = 'Admin') => ({ id, at, type, by, payload, _file: id + '.json' });
 const stampOf = (e, email, created = e.at, o = {}) => ({ eventId: e.id, fileName: e._file, createdBy: email, modifiedBy: email, created, modified: created, versionLabel: '1.0', stampedAt: created, ...o });
-const person = (id, name, roles, at = '2026-03-01T08:10:00.000Z', extra = {}) => ev('p-' + id, at, 'person_upsert', { id, name, email: MAIL[id], roles, ...extra });
+const person = (id, name, roles, at = '2026-03-01T08:10:00.000Z', extra = {}) => ev('p' + id, at, 'person_upsert', { id, name, email: MAIL[id], roles, ...extra });
 // the admin is listed in the site owner's stamps/_bootstrap.json (BOOT), so the admin's configuration counts
 const BOOT = { _bootstrap: { admins: [MAIL.admin] } };
 const setup = () => [
@@ -89,7 +89,7 @@ test('a decision after the item is decided: invalid/item-closed', () => {
 
 test('backdated `at`: judged at the stamp time, after the role was removed -> invalid/no-role', () => {
   const removal = person('marc', 'Marc Weber', [], '2026-03-03T10:00:00.000Z');
-  removal.id = 'p-marc-2'; removal._file = 'p-marc-2.json';
+  removal.id = 'pmarc2'; removal._file = 'pmarc2.json';
   const d = decide('d1', '2026-03-02T10:00:00.000Z', 'marc');   // claims to be before the removal
   const late = run([removal, d], { stamps: { d1: stampOf(d, MAIL.marc, '2026-03-04T09:00:00Z') } });
   assert.deepEqual(late.state.validity.d1, { status: 'invalid', reason: 'no-role' });
@@ -124,15 +124,18 @@ test('replay without a mode fails closed (stamp mode): unstamped decisions are p
   assert.equal(replay(all, bundled).identity.d1.status, 'pending');
 });
 
-test('a tampered stamp: tampered, not counted; a duplicate id: invalid/conflict', () => {
+test('a tampered stamp (no body): tampered, not counted; a copy of the id under another file name: conflict, no effect', () => {
   const d = decide('d1', '2026-03-02T10:00:00.000Z', 'anna');
   const t = run([d], { stamps: { d1: stampOf(d, MAIL.anna, d.at, { versionLabel: '2.0' }) } });
   assert.deepEqual(t.state.validity.d1, { status: 'tampered' });
   assert.equal(t.item.local.state, 'none');
   const copy = { ...d, _file: 'copy.json' };
-  const c = run([d, copy]);
-  assert.deepEqual(c.state.validity.d1, { status: 'invalid', reason: 'conflict' });
-  assert.equal(c.item.local.state, 'none');
+  const c = run([d, copy], { stamps: { d1: stampOf(d, MAIL.anna) } });
+  assert.deepEqual(c.state.validity.d1, { status: 'valid' });
+  assert.deepEqual(c.state.copies, [{ kind: 'event', id: 'd1', file: 'copy.json' }]);
+  const none = run([d, copy], { unstamped: ['d1'] });
+  assert.deepEqual(none.state.validity.d1, { status: 'invalid', reason: 'conflict' });
+  assert.equal(none.item.local.state, 'none');
 });
 
 test('a stamp without `created` is treated as tampered', () => {
@@ -196,7 +199,7 @@ test('a flow response from a person without the role is not counted', () => {
 });
 
 test('the result is independent of arrival order', () => {
-  const removal = person('marc', 'Marc Weber', [], '2026-03-03T10:00:00.000Z'); removal.id = 'p-marc-2'; removal._file = 'p-marc-2.json';
+  const removal = person('marc', 'Marc Weber', [], '2026-03-03T10:00:00.000Z'); removal.id = 'pmarc2'; removal._file = 'pmarc2.json';
   const events = [...setup(), removal, decide('d1', '2026-03-02T10:00:00.000Z', 'anna'), decide('d2', '2026-03-02T11:00:00.000Z', 'anna'), decide('d3', '2026-03-02T09:00:00.000Z', 'marc'), decide('d4', '2026-03-02T12:00:00.000Z', 'jon')];
   const st = { ...BOOT, ...importStamps(IMPORTS) }; events.forEach(e => { st[e.id] = stampOf(e, e.type === 'decision_recorded' ? MAIL[e.payload.byId] : MAIL.admin); });
   st.d3 = stampOf(events.find(e => e.id === 'd3'), MAIL.marc, '2026-03-04T00:00:00Z');
@@ -229,7 +232,7 @@ test('canDecide directly: ok, no-email, item-closed', () => {
   const { state, item } = run([]);
   assert.deepEqual(canDecide(state, 'access-approvals', 'decide', item, 'anna', '2026-03-05T00:00:00.000Z'), { ok: true });
   assert.deepEqual(canDecide(state, 'access-approvals', 'decide', item, 'nobody', '2026-03-05T00:00:00.000Z'), { ok: false, reason: 'no-role' });
-  const jonNoMail = person('jon', 'Jon Meier', ['r-lead'], '2026-03-01T08:15:00.000Z', { email: '' }); jonNoMail.id = 'p-jon-2'; jonNoMail._file = 'p-jon-2.json';
+  const jonNoMail = person('jon', 'Jon Meier', ['r-lead'], '2026-03-01T08:15:00.000Z', { email: '' }); jonNoMail.id = 'pjon2'; jonNoMail._file = 'pjon2.json';
   const noMail = run([jonNoMail]);
   assert.deepEqual(canDecide(noMail.state, 'access-approvals', 'decide', noMail.item, 'jon', '2026-03-05T00:00:00.000Z'), { ok: false, reason: 'no-email' });
   assert.deepEqual(canDecide(state, 'access-approvals', 'decide', { ...item, status: 'approved' }, 'anna', '2026-03-05T00:00:00.000Z'), { ok: false, reason: 'item-closed' });

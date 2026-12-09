@@ -18,7 +18,11 @@ function namedPerson(state, event) {
   return people.find(x => norm(x.name) === norm(event.by)) || null;
 }
 
-export function resolveIdentity(state, event, stamp, mode) {
+// `bodied`: the stamp carries the file's content as the flow read it at creation (ruling R13, `stamp.event` /
+// `stamp.import`); the caller then passes that content as `event`. A later change to the file (other editor,
+// new version, file replaced) cannot touch that content, so it is only flagged (`changed`), not `tampered`.
+// Without a body (older stamps) a changed file is `tampered`, as before.
+export function resolveIdentity(state, event, stamp, mode, bodied = false) {
   const out = { status: 'pending', email: null, personId: null, labelMismatch: false, time: event.at };
   if (mode === 'demo') return { ...out, status: 'demo' };
   let email;
@@ -32,7 +36,10 @@ export function resolveIdentity(state, event, stamp, mode) {
     email = mail(stamp.createdBy);
     out.email = email || null;
     // without a readable server `created` the event could only be timed by the client clock: not trusted
-    if (!email || mail(stamp.modifiedBy) !== email || String(stamp.versionLabel) !== '1.0' || !stamp.created || isNaN(Date.parse(stamp.created))) return { ...out, status: 'tampered' };
+    if (!email || !stamp.created || isNaN(Date.parse(stamp.created))) return { ...out, status: 'tampered' };
+    const changed = mail(stamp.modifiedBy) !== email || String(stamp.versionLabel) !== '1.0' || stamp.replaced === true;
+    if (changed && !bodied) return { ...out, status: 'tampered' };
+    if (changed) out.changed = true;
     out.time = stamp.created;
   }
   const person = personByEmail(state, email);

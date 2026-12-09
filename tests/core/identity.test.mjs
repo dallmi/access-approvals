@@ -112,12 +112,15 @@ test('stamp made for another file is not verified', () => {
   assert.equal(idOf([e], { d1: stamp('d1') }).d1.status, 'conflict');
 });
 
-test('duplicate event id: every copy is a conflict, in either arrival order', () => {
+test('duplicate event id: the file the stamp names resolves, every other copy is conflict, in either arrival order (R13)', () => {
   const real = decide('d1', 'Anna Keller'), forged = { ...decide('d1', 'Anna Keller', { byId: 'anna' }), _file: 'forged-by-lea.json' };
   const s = { d1: stamp('d1') };
   const a = idOf([real, forged], s), b = idOf([forged, real], s);
-  assert.equal(a.d1.status, 'conflict');
+  assert.equal(a.d1.status, 'verified');
   assert.deepEqual(a, b);
+  assert.deepEqual(replay([...people, forged, real], [], s).copies, [{ kind: 'event', id: 'd1', file: 'forged-by-lea.json' }]);
+  // without a stamp naming one of them, every copy is conflict
+  assert.equal(idOf([real, forged], {}).d1.status, 'conflict');
   assert.equal(replay([...people, real, forged], [], {}, 'author').identity.d1.status, 'conflict');
 });
 
