@@ -8,7 +8,7 @@ const people = [
   ev('p1', '2026-01-01T00:00:00Z', 'person_upsert', { id: 'anna', name: 'Anna Keller', email: 'anna.keller@example.com', roles: [] }),
   ev('p2', '2026-01-01T00:00:01Z', 'person_upsert', { id: 'lea', name: 'Lea Brunner', email: 'lea.brunner@example.com', roles: [] })
 ];
-const decide = (id, by, extra = {}) => ev(id, '2026-02-01T10:00:00Z', 'decision_recorded', { itemKey: 'req:x:1', decision: 'approved', ...extra }, by);
+const decide = (id, by, extra = {}) => ({ ...ev(id, '2026-02-01T10:00:00Z', 'decision_recorded', { itemKey: 'req:x:1', decision: 'approved', ...extra }, by), _file: id + '.json' });
 const stamp = (eventId, o = {}) => ({ eventId, fileName: eventId + '.json', createdBy: 'anna.keller@example.com', modifiedBy: 'anna.keller@example.com', created: '2026-02-01T10:03:00Z', modified: '2026-02-01T10:03:00Z', versionLabel: '1.0', stampedAt: '2026-02-01T10:05:00Z', ...o });
 const idOf = (events, stamps, mode = 'stamp') => replay([...people, ...events], [], stamps, mode).identity;
 
@@ -101,4 +101,26 @@ test('resolveIdentity is usable directly on a state', () => {
   const state = replay(people, []);
   const r = resolveIdentity(state, decide('d1', 'Anna Keller'), stamp('d1'), 'stamp');
   assert.equal(r.status, 'verified');
+});
+
+test('stamp made for another file is not verified', () => {
+  const e = { ...decide('d1', 'Anna Keller'), _file: 'copy-by-lea.json' };
+  assert.equal(idOf([e], { d1: stamp('d1') }).d1.status, 'conflict');
+});
+
+test('duplicate event id: every copy is a conflict, in either arrival order', () => {
+  const real = decide('d1', 'Anna Keller'), forged = { ...decide('d1', 'Anna Keller', { byId: 'anna' }), _file: 'forged-by-lea.json' };
+  const s = { d1: stamp('d1') };
+  const a = idOf([real, forged], s), b = idOf([forged, real], s);
+  assert.equal(a.d1.status, 'conflict');
+  assert.deepEqual(a, b);
+  assert.equal(replay([...people, real, forged], [], {}, 'author').identity.d1.status, 'conflict');
+});
+
+test('an e-mail change after the event does not re-attribute it', () => {
+  const e = decide('d1', 'Lea Brunner');
+  const s = { d1: stamp('d1', { createdBy: 'lea.brunner@example.com', modifiedBy: 'lea.brunner@example.com' }) };
+  const later = ev('p9', '2026-03-01T00:00:00Z', 'person_upsert', { id: 'anna', name: 'Anna Keller', email: 'lea.brunner@example.com', roles: [] });
+  assert.equal(idOf([e], s).d1.personId, 'lea');
+  assert.equal(idOf([e, later], s).d1.personId, 'lea');
 });

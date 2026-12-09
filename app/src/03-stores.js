@@ -27,7 +27,7 @@ class FolderStore {
       const key = prefix + name;
       if (this.cache.has(key)) continue;
       if (!NAME_RE.test(name)) { this.cache.set(key, null); this.unexpected++; continue; }
-      try { const j = JSON.parse(await (await h.getFile()).text()); this.cache.set(key, j); out.push(j); }
+      try { const j = JSON.parse(await (await h.getFile()).text()); if (prefix === 'events/' && j && typeof j === 'object') j._file = name; this.cache.set(key, j); out.push(j); }
       catch { /* not fully synced yet; retried on next poll */ }
     }
   }
@@ -63,7 +63,7 @@ class FolderStore {
     await w.write(JSON.stringify(obj, null, 1)); await w.close();
     this.cache.set(path + '/' + name, obj);
   }
-  writeEvent(e) { return this.write('events', this.fileName(e.by, e.id), e); }
+  async writeEvent(e) { const name = this.fileName(e.by, e.id); await this.write('events', name, e); e._file = name; }  // _file after the write: never persisted
   writeImport(i) { return this.write('imports/' + i.sourceId, this.fileName(i.importedBy, i.id), i); }
   async writeDigest(d) {
     const w = await (await (await this.dir('state')).getFileHandle('digest.json', { create: true })).createWritable();

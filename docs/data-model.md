@@ -113,12 +113,13 @@ How the core uses it: `replay(events, workflows, stamps, mode)` computes `State.
 
 | status | when |
 |---|---|
-| `verified` | stamp present, `modifiedBy` equals `createdBy`, `versionLabel` is `1.0` (`author` mode: `event.account` present) |
+| `verified` | stamp present for this very event file (`stamp.fileName`), `modifiedBy` equals `createdBy`, `versionLabel` is `1.0` (`author` mode: `event.account` present) |
 | `pending` | no stamp yet |
 | `tampered` | `modifiedBy` differs from `createdBy`, or `versionLabel` is not `1.0` |
+| `conflict` | the stamp was made for a different file than the one the event was read from, or the event id appears in more than one event file (all copies) |
 | `demo` | demo mode, no sign-in |
 
-An identity holds `email` (trimmed, lower-cased), `personId` (the person whose e-mail matches, else `null`), `labelMismatch` (the person found by e-mail is not the one the event names, by `payload.byId` or else `by`) and `time` (`stamp.created` when verified, else the event's own `at`). E-mail matching ignores case and spaces. The result depends only on the full sets of events and stamps, so the order in which files arrive does not matter. Identity is computed and shown; which actions count is decided by the rules for decisions and admin rights.
+An identity holds `email` (trimmed, lower-cased), `personId` (the person whose e-mail matches, using the people as of the event's position in the log, else `null`), `labelMismatch` (the person found by e-mail is not the one the event names, by `payload.byId` or else `by`) and `time` (`stamp.created` when verified, else the event's own `at`). E-mail matching ignores case and spaces. The result depends only on the full sets of events and stamps, so the order in which files arrive does not matter. Identity is computed and shown; which actions count is decided by the rules for decisions and admin rights.
 
 ## Storage in SharePoint lists (Option A)
 

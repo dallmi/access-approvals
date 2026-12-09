@@ -46,12 +46,15 @@ E-mail addresses are lower-cased. The tool treats an event as untouched only whe
 | 1 | **SharePoint — When a file is created or modified (properties only)** | Site Address: your site. Library: the library of the shared folder. Folder: `/<Folder>/events` |
 | 2 | **SharePoint — Get file content** | File Identifier: `Identifier` from the trigger |
 | 3 | **Compose**, rename to `Event` | `json(base64ToString(body('Get_file_content')?['$content']))` — if that fails with "base64", use `json(body('Get_file_content'))` |
-| 4 | **Condition** | `empty(outputs('Event')?['id'])` is equal to `false`. **No** branch: nothing (a file that is not an event ends here) |
-| 5 | (Yes) **Compose**, rename to `Stamp` | See block A |
-| 6 | (Yes) **SharePoint — Get files (properties only)** | Library: same library. Filter Query: `FileLeafRef eq '@{outputs('Event')?['id']}.json'`. Folder: `/<Folder>/stamps`. Top Count: 1 |
-| 7 | (Yes) **Condition** | `length(body('Get_files_(properties_only)')?['value'])` is greater than `0` |
-| 8 | (Yes, Yes) **SharePoint — Update file** | File Identifier: `body('Get_files_(properties_only)')?['value'][0]?['{Identifier}']`. File Content: `outputs('Stamp')` |
-| 9 | (Yes, No) **SharePoint — Create file** | Folder Path: `/<Library>/<Folder>/stamps`. File Name: `concat(outputs('Event')?['id'], '.json')`. File Content: `outputs('Stamp')` |
+| 4 | **Filter array**, rename to `IdChars` | From: `range(0, length(string(outputs('Event')?['id'])))`. Condition: `contains('abcdefghijklmnopqrstuvwxyz0123456789', substring(string(outputs('Event')?['id']), item(), 1))` is equal to `true` (the id may only contain `a-z` and `0-9`, i.e. `^[a-z0-9]+$`) |
+| 5 | **Condition** | `and(not(empty(string(outputs('Event')?['id']))), equals(length(body('IdChars')), length(string(outputs('Event')?['id']))), equals(string(outputs('Event')?['id']), toLower(string(outputs('Event')?['id']))))` is equal to `true`. **No** branch: nothing (not an event, or an id that could name another file) |
+| 6 | (Yes) **Compose**, rename to `Stamp` | See block A |
+| 7 | (Yes) **SharePoint — Get files (properties only)** | Library: same library. Filter Query: `FileLeafRef eq '@{outputs('Event')?['id']}.json'`. Folder: `/<Folder>/stamps`. Top Count: 1 |
+| 8 | (Yes) **Condition** | `length(body('Get_files_(properties_only)')?['value'])` is greater than `0` |
+| 9 | (Yes, Yes) **Get file content** of the existing stamp, then **Condition** | Existing stamp's `fileName` equals this event file's name (`triggerOutputs()?['body/{FilenameWithExtension}']`)? **Yes**: **SharePoint — Update file** (File Identifier: `body('Get_files_(properties_only)')?['value'][0]?['{Identifier}']`, File Content: `outputs('Stamp')`). **No**: **do nothing** (see below) |
+| 10 | (Yes, No) **SharePoint — Create file** | Folder Path: `/<Library>/<Folder>/stamps`. File Name: `concat(outputs('Event')?['id'], '.json')`. File Content: `outputs('Stamp')` |
+
+**Copied event ids.** The stamp is named after the id inside the event file, and a stamp records the file name it was made for. If a second event file carries an id that already has a stamp for a different file, the flow skips it and writes nothing (it never overwrites the existing stamp). The tool refuses both copies anyway: any id that appears in more than one event file is shown as *conflict* and never counts, and a stamp whose `fileName` differs from the event file it is applied to does not verify.
 
 The trigger watches `events/` only, so writing into `stamps/` does not start the flow again.
 

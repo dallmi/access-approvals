@@ -17,6 +17,8 @@ export function replay(events, workflows, stamps = {}, mode = 'demo') {
     const r = defineWorkflow(def);
     if (r.ok) addVersion(def, e); else c.invalid.push({ eventId: e.id, type: e.type, errors: r.errors });
   };
+  const seen = {}, dup = new Set();
+  events.forEach(e => { if (seen[e.id]) dup.add(e.id); seen[e.id] = true; });
   [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)).forEach(e => {
     const p = e.payload || {};
     switch (e.type) {
@@ -36,8 +38,9 @@ export function replay(events, workflows, stamps = {}, mode = 'demo') {
       case 'approval_requested': (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).requested = { at: e.at, by: e.by, approverEmails: p.approverEmails || [], eventId: e.id }; break;
       case 'approval_completed': (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).completed = { at: e.at, outcome: p.outcome, responses: p.responses || [] }; break;
     }
+    // people as of this event's position in the (at, id) order, so later e-mail changes never re-attribute it;
+    // an id shared by several events is never trusted, whatever the arrival order
+    c.identity[e.id] = dup.has(e.id) && mode !== 'demo' ? { status: 'conflict', email: null, personId: null, labelMismatch: false, time: e.at } : resolveIdentity(c, e, (stamps || {})[e.id], mode);
   });
-  // after the full pass, so people are as configured at the end of the log
-  events.forEach(e => { c.identity[e.id] = resolveIdentity(c, e, (stamps || {})[e.id], mode); });
   return c;
 }

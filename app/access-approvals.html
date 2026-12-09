@@ -244,7 +244,7 @@ function defVersionAt(c, id, at) {
 
 // Who really acted. mode "stamp": a Power Automate flow stamps every event file with the SharePoint sign-in
 // (stamps/<eventId>.json). mode "author": the lists adapter supplies event.account. mode "demo": no sign-in.
-// Computes only; which actions count is decided elsewhere (decision validation, admin rights).
+// event._file (set by FolderStore, never persisted) is the file name the event was read from. Computes only; which actions count is decided elsewhere (decision validation, admin rights).
 const mail = s => String(s == null ? '' : s).trim().toLowerCase();
 
 function personByEmail(state, email) {
@@ -269,6 +269,8 @@ function resolveIdentity(state, event, stamp, mode) {
     if (!email) return out;
   } else {
     if (!stamp) return out;
+    // a stamp names the file it was made for; an event copied under another file name must not inherit it
+    if (stamp.fileName !== event._file) return { ...out, status: 'conflict' };
     email = mail(stamp.createdBy);
     out.email = email || null;
     if (!email || mail(stamp.modifiedBy) !== email || String(stamp.versionLabel) !== '1.0') return { ...out, status: 'tampered' };
@@ -297,6 +299,8 @@ function replay(events, workflows, stamps = {}, mode = 'demo') {
     const r = defineWorkflow(def);
     if (r.ok) addVersion(def, e); else c.invalid.push({ eventId: e.id, type: e.type, errors: r.errors });
   };
+  const seen = {}, dup = new Set();
+  events.forEach(e => { if (seen[e.id]) dup.add(e.id); seen[e.id] = true; });
   [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)).forEach(e => {
     const p = e.payload || {};
     switch (e.type) {
@@ -316,9 +320,10 @@ function replay(events, workflows, stamps = {}, mode = 'demo') {
       case 'approval_requested': (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).requested = { at: e.at, by: e.by, approverEmails: p.approverEmails || [], eventId: e.id }; break;
       case 'approval_completed': (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).completed = { at: e.at, outcome: p.outcome, responses: p.responses || [] }; break;
     }
+    // people as of this event's position in the (at, id) order, so later e-mail changes never re-attribute it;
+    // an id shared by several events is never trusted, whatever the arrival order
+    c.identity[e.id] = dup.has(e.id) && mode !== 'demo' ? { status: 'conflict', email: null, personId: null, labelMismatch: false, time: e.at } : resolveIdentity(c, e, (stamps || {})[e.id], mode);
   });
-  // after the full pass, so people are as configured at the end of the log
-  events.forEach(e => { c.identity[e.id] = resolveIdentity(c, e, (stamps || {})[e.id], mode); });
   return c;
 }
 
@@ -649,7 +654,7 @@ class FolderStore {
       const key = prefix + name;
       if (this.cache.has(key)) continue;
       if (!NAME_RE.test(name)) { this.cache.set(key, null); this.unexpected++; continue; }
-      try { const j = JSON.parse(await (await h.getFile()).text()); this.cache.set(key, j); out.push(j); }
+      try { const j = JSON.parse(await (await h.getFile()).text()); if (prefix === 'events/' && j && typeof j === 'object') j._file = name; this.cache.set(key, j); out.push(j); }
       catch { /* not fully synced yet; retried on next poll */ }
     }
   }
@@ -685,7 +690,7 @@ class FolderStore {
     await w.write(JSON.stringify(obj, null, 1)); await w.close();
     this.cache.set(path + '/' + name, obj);
   }
-  writeEvent(e) { return this.write('events', this.fileName(e.by, e.id), e); }
+  async writeEvent(e) { const name = this.fileName(e.by, e.id); await this.write('events', name, e); e._file = name; }  // _file after the write: never persisted
   writeImport(i) { return this.write('imports/' + i.sourceId, this.fileName(i.importedBy, i.id), i); }
   async writeDigest(d) {
     const w = await (await (await this.dir('state')).getFileHandle('digest.json', { create: true })).createWritable();

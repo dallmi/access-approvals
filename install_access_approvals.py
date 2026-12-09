@@ -396,7 +396,7 @@ function defVersionAt(c, id, at) {
 
 // Who really acted. mode "stamp": a Power Automate flow stamps every event file with the SharePoint sign-in
 // (stamps/<eventId>.json). mode "author": the lists adapter supplies event.account. mode "demo": no sign-in.
-// Computes only; which actions count is decided elsewhere (decision validation, admin rights).
+// event._file (set by FolderStore, never persisted) is the file name the event was read from. Computes only; which actions count is decided elsewhere (decision validation, admin rights).
 const mail = s => String(s == null ? \'' : s).trim().toLowerCase();
 
 function personByEmail(state, email) {
@@ -421,6 +421,8 @@ function resolveIdentity(state, event, stamp, mode) {
     if (!email) return out;
   } else {
     if (!stamp) return out;
+    // a stamp names the file it was made for; an event copied under another file name must not inherit it
+    if (stamp.fileName !== event._file) return { ...out, status: 'conflict' };
     email = mail(stamp.createdBy);
     out.email = email || null;
     if (!email || mail(stamp.modifiedBy) !== email || String(stamp.versionLabel) !== '1.0') return { ...out, status: 'tampered' };
@@ -449,6 +451,8 @@ function replay(events, workflows, stamps = {}, mode = 'demo') {
     const r = defineWorkflow(def);
     if (r.ok) addVersion(def, e); else c.invalid.push({ eventId: e.id, type: e.type, errors: r.errors });
   };
+  const seen = {}, dup = new Set();
+  events.forEach(e => { if (seen[e.id]) dup.add(e.id); seen[e.id] = true; });
   [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)).forEach(e => {
     const p = e.payload || {};
     switch (e.type) {
@@ -468,9 +472,10 @@ function replay(events, workflows, stamps = {}, mode = 'demo') {
       case 'approval_requested': (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).requested = { at: e.at, by: e.by, approverEmails: p.approverEmails || [], eventId: e.id }; break;
       case 'approval_completed': (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).completed = { at: e.at, outcome: p.outcome, responses: p.responses || [] }; break;
     }
+    // people as of this event's position in the (at, id) order, so later e-mail changes never re-attribute it;
+    // an id shared by several events is never trusted, whatever the arrival order
+    c.identity[e.id] = dup.has(e.id) && mode !== 'demo' ? { status: 'conflict', email: null, personId: null, labelMismatch: false, time: e.at } : resolveIdentity(c, e, (stamps || {})[e.id], mode);
   });
-  // after the full pass, so people are as configured at the end of the log
-  events.forEach(e => { c.identity[e.id] = resolveIdentity(c, e, (stamps || {})[e.id], mode); });
   return c;
 }
 
@@ -801,7 +806,7 @@ class FolderStore {
       const key = prefix + name;
       if (this.cache.has(key)) continue;
       if (!NAME_RE.test(name)) { this.cache.set(key, null); this.unexpected++; continue; }
-      try { const j = JSON.parse(await (await h.getFile()).text()); this.cache.set(key, j); out.push(j); }
+      try { const j = JSON.parse(await (await h.getFile()).text()); if (prefix === 'events/' && j && typeof j === 'object') j._file = name; this.cache.set(key, j); out.push(j); }
       catch { /* not fully synced yet; retried on next poll */ }
     }
   }
@@ -837,7 +842,7 @@ class FolderStore {
     await w.write(JSON.stringify(obj, null, 1)); await w.close();
     this.cache.set(path + '/' + name, obj);
   }
-  writeEvent(e) { return this.write('events', this.fileName(e.by, e.id), e); }
+  async writeEvent(e) { const name = this.fileName(e.by, e.id); await this.write('events', name, e); e._file = name; }  // _file after the write: never persisted
   writeImport(i) { return this.write('imports/' + i.sourceId, this.fileName(i.importedBy, i.id), i); }
   async writeDigest(d) {
     const w = await (await (await this.dir('state')).getFileHandle('digest.json', { create: true })).createWritable();
@@ -2883,12 +2888,13 @@ How the core uses it: `replay(events, workflows, stamps, mode)` computes `State.
 
 | status | when |
 |---|---|
-| `verified` | stamp present, `modifiedBy` equals `createdBy`, `versionLabel` is `1.0` (`author` mode: `event.account` present) |
+| `verified` | stamp present for this very event file (`stamp.fileName`), `modifiedBy` equals `createdBy`, `versionLabel` is `1.0` (`author` mode: `event.account` present) |
 | `pending` | no stamp yet |
 | `tampered` | `modifiedBy` differs from `createdBy`, or `versionLabel` is not `1.0` |
+| `conflict` | the stamp was made for a different file than the one the event was read from, or the event id appears in more than one event file (all copies) |
 | `demo` | demo mode, no sign-in |
 
-An identity holds `email` (trimmed, lower-cased), `personId` (the person whose e-mail matches, else `null`), `labelMismatch` (the person found by e-mail is not the one the event names, by `payload.byId` or else `by`) and `time` (`stamp.created` when verified, else the event's own `at`). E-mail matching ignores case and spaces. The result depends only on the full sets of events and stamps, so the order in which files arrive does not matter. Identity is computed and shown; which actions count is decided by the rules for decisions and admin rights.
+An identity holds `email` (trimmed, lower-cased), `personId` (the person whose e-mail matches, using the people as of the event's position in the log, else `null`), `labelMismatch` (the person found by e-mail is not the one the event names, by `payload.byId` or else `by`) and `time` (`stamp.created` when verified, else the event's own `at`). E-mail matching ignores case and spaces. The result depends only on the full sets of events and stamps, so the order in which files arrive does not matter. Identity is computed and shown; which actions count is decided by the rules for decisions and admin rights.
 
 ## Storage in SharePoint lists (Option A)
 
@@ -4754,12 +4760,15 @@ E-mail addresses are lower-cased. The tool treats an event as untouched only whe
 | 1 | **SharePoint \u2014 When a file is created or modified (properties only)** | Site Address: your site. Library: the library of the shared folder. Folder: `/<Folder>/events` |
 | 2 | **SharePoint \u2014 Get file content** | File Identifier: `Identifier` from the trigger |
 | 3 | **Compose**, rename to `Event` | `json(base64ToString(body('Get_file_content')?['$content']))` \u2014 if that fails with "base64", use `json(body('Get_file_content'))` |
-| 4 | **Condition** | `empty(outputs('Event')?['id'])` is equal to `false`. **No** branch: nothing (a file that is not an event ends here) |
-| 5 | (Yes) **Compose**, rename to `Stamp` | See block A |
-| 6 | (Yes) **SharePoint \u2014 Get files (properties only)** | Library: same library. Filter Query: `FileLeafRef eq '@{outputs('Event')?['id']}.json'`. Folder: `/<Folder>/stamps`. Top Count: 1 |
-| 7 | (Yes) **Condition** | `length(body('Get_files_(properties_only)')?['value'])` is greater than `0` |
-| 8 | (Yes, Yes) **SharePoint \u2014 Update file** | File Identifier: `body('Get_files_(properties_only)')?['value'][0]?['{Identifier}']`. File Content: `outputs('Stamp')` |
-| 9 | (Yes, No) **SharePoint \u2014 Create file** | Folder Path: `/<Library>/<Folder>/stamps`. File Name: `concat(outputs('Event')?['id'], '.json')`. File Content: `outputs('Stamp')` |
+| 4 | **Filter array**, rename to `IdChars` | From: `range(0, length(string(outputs('Event')?['id'])))`. Condition: `contains('abcdefghijklmnopqrstuvwxyz0123456789', substring(string(outputs('Event')?['id']), item(), 1))` is equal to `true` (the id may only contain `a-z` and `0-9`, i.e. `^[a-z0-9]+$`) |
+| 5 | **Condition** | `and(not(empty(string(outputs('Event')?['id']))), equals(length(body('IdChars')), length(string(outputs('Event')?['id']))), equals(string(outputs('Event')?['id']), toLower(string(outputs('Event')?['id']))))` is equal to `true`. **No** branch: nothing (not an event, or an id that could name another file) |
+| 6 | (Yes) **Compose**, rename to `Stamp` | See block A |
+| 7 | (Yes) **SharePoint \u2014 Get files (properties only)** | Library: same library. Filter Query: `FileLeafRef eq '@{outputs('Event')?['id']}.json'`. Folder: `/<Folder>/stamps`. Top Count: 1 |
+| 8 | (Yes) **Condition** | `length(body('Get_files_(properties_only)')?['value'])` is greater than `0` |
+| 9 | (Yes, Yes) **Get file content** of the existing stamp, then **Condition** | Existing stamp's `fileName` equals this event file's name (`triggerOutputs()?['body/{FilenameWithExtension}']`)? **Yes**: **SharePoint \u2014 Update file** (File Identifier: `body('Get_files_(properties_only)')?['value'][0]?['{Identifier}']`, File Content: `outputs('Stamp')`). **No**: **do nothing** (see below) |
+| 10 | (Yes, No) **SharePoint \u2014 Create file** | Folder Path: `/<Library>/<Folder>/stamps`. File Name: `concat(outputs('Event')?['id'], '.json')`. File Content: `outputs('Stamp')` |
+
+**Copied event ids.** The stamp is named after the id inside the event file, and a stamp records the file name it was made for. If a second event file carries an id that already has a stamp for a different file, the flow skips it and writes nothing (it never overwrites the existing stamp). The tool refuses both copies anyway: any id that appears in more than one event file is shown as *conflict* and never counts, and a stamp whose `fileName` differs from the event file it is applied to does not verify.
 
 The trigger watches `events/` only, so writing into `stamps/` does not start the flow again.
 

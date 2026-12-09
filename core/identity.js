@@ -2,7 +2,7 @@ import { norm } from './util.js';
 
 // Who really acted. mode "stamp": a Power Automate flow stamps every event file with the SharePoint sign-in
 // (stamps/<eventId>.json). mode "author": the lists adapter supplies event.account. mode "demo": no sign-in.
-// Computes only; which actions count is decided elsewhere (decision validation, admin rights).
+// event._file (set by FolderStore, never persisted) is the file name the event was read from. Computes only; which actions count is decided elsewhere (decision validation, admin rights).
 const mail = s => String(s == null ? '' : s).trim().toLowerCase();
 
 function personByEmail(state, email) {
@@ -27,6 +27,8 @@ export function resolveIdentity(state, event, stamp, mode) {
     if (!email) return out;
   } else {
     if (!stamp) return out;
+    // a stamp names the file it was made for; an event copied under another file name must not inherit it
+    if (stamp.fileName !== event._file) return { ...out, status: 'conflict' };
     email = mail(stamp.createdBy);
     out.email = email || null;
     if (!email || mail(stamp.modifiedBy) !== email || String(stamp.versionLabel) !== '1.0') return { ...out, status: 'tampered' };
