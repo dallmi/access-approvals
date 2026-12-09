@@ -22,6 +22,8 @@ TARGET = ROOT / "install_access_approvals.py"
 
 # What the work machine needs. Tests, build scripts and git hooks stay out.
 INCLUDE = ["README.md", "app", "diagnostics", "docs", "power-automate", "fallback-lists", "samples"]
+# Design specs and plans are for building the tool, not for running it.
+EXCLUDE = ["docs/superpowers"]
 BINARY_SUFFIXES = {".xlsx"}
 
 HEADER = r'''r"""Installs Access Approvals: the tool, the diagnostic, the docs and the
@@ -175,6 +177,7 @@ def bundled():
     for entry in INCLUDE:
         p = ROOT / entry
         paths = [p] if p.is_file() else sorted(x for x in p.rglob("*") if x.is_file())
+        paths = [x for x in paths if not any(x.relative_to(ROOT).as_posix().startswith(e + "/") for e in EXCLUDE)]
         for f in paths:
             rel = f.relative_to(ROOT)
             if any(part.startswith(".") for part in rel.parts):
