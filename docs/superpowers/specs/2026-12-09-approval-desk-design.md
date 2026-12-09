@@ -205,7 +205,7 @@ For Access Approvals the same screen shows its one decide stage with the role ma
 | `send_to_flow` | person | hand the current stage to Power Automate (existing `approval_requested`) |
 | `add_flag` | agent / external step | finding on a version (e.g. "missing disclaimer"), shown to reviewers |
 | `remind` | person or agent | reminder event; the reminder flow sends it |
-| `import` | person | mirrored workflows only, as today |
+| `import` | person with role Importer (outside demo mode) | mirrored workflows only, as today |
 | `metrics` | anyone | measures from 5.1 |
 | configuration (people, roles, settings, workflows) | **admin person only** | `*_upsert` events, see 5.5 |
 
@@ -273,7 +273,7 @@ Project, repository and folder become **approval-desk**; the tool title becomes 
 
 - **Versioning role grants** (open, 2026-12-09): grants are not part of the workflow definition, so they are neither versioned nor pinned per item. Moving them into the definition (or versioning roles) would make "who could approve" stable for items in flight.
 - **Decided 2026-12-09: Access Approvals first, further workflows later.** The real press-release process will not be available in the foreseeable future, and the tool has to prove its value before more workflows are added. Until then nothing is built for native workflows or the press release (5.2 native, 5.3 press-release definition, 5.4, steps 3 and the native part of step 5). The architecture stays open for them: new workflows plug in through definitions and registrations (workflow views, MCP tool table), not through changes to the shells. The MCP demo (step 5) uses Access Approvals: the agent lists and explains waiting requests, comments, is refused when it tries to approve, and a person approves in the UI.
-- **Decided 2026-12-09: imports only by an "Importer" role.** The own-import rule stops one member from importing and deciding the same request, but not two members colluding (one imports a forged request, the other approves it). Decision: only people holding a built-in role "Importer" (granted by an admin, like any role) may import; imports by anyone else are untrusted for decisions. Importers may still decide on imports made by others (no strict separation of import and approval; that stays possible later if compliance asks). Changes 5.7 (`import`: person with role Importer). Implemented in Plan 2.
+- **Decided 2026-12-09: imports only by an "Importer" role.** The own-import rule stops one member from importing and deciding the same request, but not two members colluding (one imports a forged request, the other approves it). Decision: only people holding a built-in role "Importer" (granted by an admin, like any role) may import; imports by anyone else are untrusted for decisions. Importers may still decide on imports made by others (no strict separation of import and approval; that stays possible later if compliance asks). Changes 5.7 (`import`: person with role Importer). Implemented in Plan 2 as rule R14.
 
 - Real press-release process (who submits, which stages, where the back-and-forth happens). The PoC definition in 5.3 is an assumption until then; it is configuration, so it can change without code.
 - Diagnostic in the real environment (still open from the prototype): folder access, sync time, whether SharePoint serves the page.

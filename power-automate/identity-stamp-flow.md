@@ -171,7 +171,8 @@ The flows need the folders to exist, and an event written before its flow ran is
 4. Protect `stamps/` (section *Protect the stamp folder*).
 5. Write **`stamps/_bootstrap.json`** with the e-mail addresses (the SharePoint sign-ins) of the first admins.
 6. Sync the folder with OneDrive and **initialise it in the tool** (*Connect folder*): it writes `workspace.json`, the `workspace_initialized` marker (grants nothing) and the default roles. Their stamps make them count, because the first admin's sign-in is on them.
-7. Run the test below.
+7. The first admin creates their own person in Settings with **Admin and Importer**, and adds the people who will import. Admin does not imply Importer: an import counts only if its signer holds the Importer role, so nobody can import until someone has been given it.
+8. Run the test below.
 
 **Events written before the flow existed** (or while it was off) have no stamp and stay *awaiting confirmation* forever; the flow does not stamp them retroactively, because it only fires when a file is created or modified. Enter them again in the tool (a new file, so it is stamped). Do not edit the old file to trigger the flow: an edited file is no longer version `1.0` and gets a stamp without content, which never counts.
 
