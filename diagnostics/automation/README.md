@@ -24,9 +24,23 @@ Also found:
 - **The team site is under a retention policy.** Lists and libraries there cannot be deleted by anyone on the site, site collection admins included ("Liste kann nicht geloescht werden, waehrend sie in einem In-Situ-Speicher oder einer Aufbewahrungsrichtlinie ist"); this also caused the HTTP 500 of the recycle step. Items and files can be deleted; SharePoint keeps a copy. Consequence: **never run the SharePoint write test on that site again**, and create the tool's lists there once, with their final names. The leftover probe list stays (empty, harmless).
 - Three write-test steps failed and are fixed or explained: the choice column (wrong content type sent by the probe, fixed), moving the list to the recycle bin (HTTP 500, the probe now says which list to delete by hand), the site script (see L2).
 
-## Next test: flows with a connection (planned)
+## Flow factory with connections (works, 2026-12-09)
 
-The factory has so far created a flow without connections. The real flows (identity stamp, approvals, reminder) use SharePoint, Approvals and Outlook. `flows/COPY-3-connection-test.txt` is a flow with one action of the standard connector *Office 365 Users* (read your own profile; no site address needed, so nothing tenant-specific is in the file). Pasted into the factory it shows whether the factory accepts a definition with a connection and what the created flow needs before it runs (picking the connection once, or nothing).
+The factory creates flows **with connections** from a definition file, without any manual step in the created flow. Proven with `flows/COPY-3-connection-test-v5.txt` (one action of *Power Automate Management*).
+
+How the factory "ZZ Flow factory" is built (manual trigger with a text input `definitionJson`, then):
+
+| # | Action (German UI) | Setting |
+|---|---|---|
+| 1 | *Power Automate Management -> Meine Verbindungen auflisten* | Umgebung: the maker environment |
+| 2 | *Datenvorgang -> Array filtern* | Von: `body/value` of step 1; condition: `flows/COPY-5-filter-condition-v2.txt` *enthaelt*... shown in basic mode as `string(...)` contains `properties.apiId` |
+| 3 | *Datenvorgang -> Auswaehlen* | Von: **Body of step 2** (not the list of step 1); Zuordnen in text mode, via fx: `flows/COPY-6-select-map.txt` |
+| 4 | *Power Automate Management -> Flow erstellen* | Anzeigename, Flussdefinition: `json(triggerBody()['text'])?['definition']`, Flowstatus: Stopped, Umgebung; Erweiterte Parameter -> `Flow/properties/connectionReferences`: whole-array mode, *Ausgabe* of step 3 |
+
+What a definition file must contain (learned from the errors on the way):
+- `connectionReferences` as a **list** of `{"id": "/providers/Microsoft.PowerApps/apis/<connector>", "source": "Embedded"}`; the factory adds the user's own connection for each connector. The user needs one existing connection per connector used.
+- Each connector action: `"type": "OpenApiConnection"`, `host` with `connectionReferenceName` (and `connectionName`) equal to the connector name, `operationId`, `apiId`; **no** `authentication` property.
+- If the user has several connections of one connector, all of them are passed; untested what Create Flow then does.
 
 Lessons for the next guided run: the portal is in German, so the steps need the German labels; pasting a report into the console window answered later questions (the run now drops such input); the address bar shows sharing links and the Web API endpoint, which the run now accepts. Repeat a single step with `--redo dataverse` (or `local`, `sharepoint`, `package`, `factory`, a question id like `M5`).
 
