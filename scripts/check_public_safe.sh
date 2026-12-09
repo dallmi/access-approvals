@@ -42,6 +42,14 @@ DENYLIST=.local/denylist.txt
 ARGS=()
 for p in "${PATTERNS[@]}"; do ARGS+=(-e "$p"); done
 
+# Paths that never belong in the repository. The content scan skips binary
+# files, so photos are caught by their path: anything under a pictures/ folder,
+# camera formats, and images outside a document's img/guide/ folder.
+BAD_PATH='(^|/)pictures/|\.(jpe?g|heic|heif)$'
+IMG_PATH='\.(png|gif|webp)$'
+DOC_IMG='(^|/)img/guide/'
+forbidden() { local list; list=$(cat); { printf '%s\n' "$list" | grep -iE "$BAD_PATH"; printf '%s\n' "$list" | grep -iE "$IMG_PATH" | grep -vE "$DOC_IMG"; } | sort -u | sed 's/^/forbidden path: /'; }
+
 hits=""
 add() { if [ -n "$1" ]; then hits+="$1"$'\n'; fi; }
 # Masks allowed tokens, then keeps only lines that still match a pattern,
@@ -52,15 +60,18 @@ denylist_active() { [ -s "$DENYLIST" ]; }
 mode=${1:---tree}
 case "$mode" in
   --tree)
+    add "$(git ls-files | forbidden)"
     add "$(git grep -nIE "${ARGS[@]}" -- . "${EXCLUDE[@]}" | allowed_out)"
     denylist_active && add "$(git grep -nIiF -f "$DENYLIST" -- . "${EXCLUDE[@]}")"
     ;;
   --staged)
+    add "$(git diff --cached --name-only --diff-filter=ACMR | forbidden)"
     add "$(git grep --cached -nIE "${ARGS[@]}" -- . "${EXCLUDE[@]}" | allowed_out)"
     denylist_active && add "$(git grep --cached -nIiF -f "$DENYLIST" -- . "${EXCLUDE[@]}")"
     ;;
   --files)
     shift
+    add "$(printf '%s\n' "$@" | forbidden)"
     add "$(grep -nHE "${ARGS[@]}" "$@" | allowed_out)"
     denylist_active && add "$(grep -nHiF -f "$DENYLIST" "$@")"
     ;;
@@ -70,6 +81,7 @@ case "$mode" in
     denylist_active && add "$(printf '%s\n' "$msg" | grep -niF -f "$DENYLIST")"
     ;;
   --history)
+    add "$(git log --all --format= --name-only | grep -v '^$' | forbidden)"
     # Each hit is "<commit>:<path>"; it only counts if a matching line survives the allow-list.
     while IFS= read -r ref; do
       [ -n "$ref" ] || continue
@@ -91,6 +103,8 @@ if [ -n "$hits" ]; then
   echo >&2
   echo "Write the organisation name as __ORG__, use placeholders such as <workspace-url>" >&2
   echo "or <storage-account>, and synthetic person ids such as t100200." >&2
+  echo "Photos and screenshots stay in pictures/ (ignored); only images a document" >&2
+  echo "references may be committed, next to it under img/guide/." >&2
   exit 1
 fi
 denylist_active || echo "note: $DENYLIST not found, environment-specific values were not checked" >&2
