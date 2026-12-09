@@ -1,10 +1,28 @@
 # Automation check: SharePoint lists and Power Automate by script
 
-Status: written 2026-12-09, not yet run in the real environment.
+Status: written 2026-12-09, guided run added the same day. Not yet run in the real environment.
 
 **Question:** If the team has to work with Power Automate, how much of it can be created by script, and how much has to be clicked together by hand? The same question applies to SharePoint lists.
 
 The check does not assume an answer. It walks up a ladder, one rung per route, and records the highest rung that works. Each rung is a separate, small test. Everything is read-only unless you start a write test, and every write test cleans up after itself.
+
+## Quick start: the guided run
+
+In the Anaconda Prompt (the path works from any folder; dragging the file into the window types it for you):
+
+```
+python "<install folder>\diagnostics\automation\scripts\run_automation_check.py"
+```
+
+It does steps 1 to 6 below in order: it opens the pages in Edge, puts each probe on the clipboard (you only press F12, Ctrl+V, Enter in the console), reads the report back from the clipboard, asks the portal questions, and writes **one result file**, `_diagnostics\automation-results-<date>.md`. That file holds no addresses or names; send it back or paste it into the chat.
+
+- The team site's address (and the Dataverse address, if there is one) is asked once and kept only on this machine, in `_diagnostics\automation.local.json`. It never goes into the repository, the installer or a report.
+- Progress is saved after every step. Stop with Ctrl+C at any time; the next run continues where it stopped.
+- The write tests run automatically. They only create objects named `ZZ_AutomationProbe_*` / `ZZ Automation probe *` and remove them again.
+
+> **Never use a real or production flow for this check.** The guided run has you create a throwaway flow, `ZZ Automation scratch`, at the start. Every step that opens, exports or imports a flow uses that one. An exported package imported with *Update* instead of *Create as new* would overwrite the flow it came from; the package script therefore pre-selects *Create as new*, and the guided run refuses packages that are not the throwaway flow.
+
+The sections below describe the same steps for running them by hand.
 
 ## The ladder
 
@@ -62,23 +80,27 @@ copy(AAProbe.report())           // report to the clipboard
 
 ### 3. Manual checks in the portals (10 min)
 
+First create the throwaway flow: **Create -> Instant cloud flow**, name `ZZ Automation scratch`, trigger *Manually trigger a flow*, one step *Compose* with the input `probe`, **Save**. M1, M3 and M4 use only this flow.
+
 | # | Where | What to do | Note down |
 |---|---|---|---|
-| M1 | make.powerautomate.com -> My flows | Is there **Import -> Import Package (Legacy)**? Export any own flow as *Package (.zip)*, then import it again as **Create as new** | visible / import works / error text |
+| M1 | make.powerautomate.com -> My flows | Is there **Import -> Import Package (Legacy)**? | visible yes / no |
 | M2 | make.powerautomate.com -> Solutions | Is **Solutions** in the menu? May you create a solution (**+ New solution**)? Is **Import solution** there? | yes / no per item |
-| M3 | Flow designer | Right-click an action -> **Copy action**, paste into Notepad | is it JSON text? (yes/no) |
-| M4 | Flow designer | Add an action, search **Power Automate Management**. Is it offered? Add **Create Flow**: is there a field for the flow definition? | offered / blocked by policy (error text) / definition field yes/no |
+| M3 | `ZZ Automation scratch` in the designer | Right-click *Compose* -> **Copy action**, paste into Notepad | is it JSON text? (yes/no) |
+| M4 | `ZZ Automation scratch` in the designer | Add an action, search **Power Automate Management**. Is it offered? Add **Create Flow**: is there a field for the flow definition? Leave **without saving** | offered / blocked by policy (error text) / definition field yes/no |
 | M5 | make.powerautomate.com -> gear -> **Session details** | Is there an **Instance url**? Which environment is selected (default or another)? | instance url yes/no (do not write the address down); default yes/no |
-| M6 | SharePoint list -> **Integrate -> Power Automate** | Can a flow be created from the list? Lists: **+ New -> From Excel** | yes / no |
+| M6 | SharePoint list -> **Integrate -> Power Automate** | Is creating a flow from the list offered? Only look, cancel | yes / no |
 | M7 | Edge | Does F12 open the developer tools? May you paste into the console? | yes / no |
 
 ### 4. Package import with our own definition (F1b, 5 min, only if M1 worked)
+
+Export **`ZZ Automation scratch`** (never a real flow): My flows -> ... -> Export -> Package (.zip). Then:
 
 ```
 python diagnostics\automation\scripts\patch_flow_package.py <exported>.zip diagnostics\automation\flows\probe-minimal.json probe.zip
 ```
 
-Import `probe.zip` as **Create as new**. Does the flow "ZZ Automation probe - minimal" appear, and can it be turned on and run? Delete it afterwards.
+Import `probe.zip` and make sure IMPORT SETUP says **Create as new**, never *Update*. Does the flow "ZZ Automation probe - minimal" appear, and can it be turned on and run? Delete it and the scratch flow afterwards.
 
 ### 5. Flow factory (F2, 10 min, only if M4 offers the connector)
 

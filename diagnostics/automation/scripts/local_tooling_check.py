@@ -156,7 +156,8 @@ def reachable(status):
     return (status.isdigit() and status != "407") or status.startswith("TLS")
 
 
-def main():
+def run_checks(root=None):
+    """Runs every check, prints the summary, saves the JSON. Returns (report, saved path)."""
     print("Automation check - local tooling. Looking only; nothing is installed or changed.\n")
     report = {
         "check": "automation-local",
@@ -214,11 +215,16 @@ def main():
     print("Note: even with everything reachable, a script outside the browser must sign in through an app")
     print("registration in Entra ID. Whether one exists or may be requested is a question for IT, not for this check.")
 
-    out_dir = ROOT / "_diagnostics"
+    out_dir = Path(root or ROOT) / "_diagnostics"
     out_dir.mkdir(exist_ok=True)
     target = out_dir / f"automation-local-{dt.date.today().isoformat()}.json"
     target.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"\nSaved: _diagnostics/{target.name}")
+    return report, target
+
+
+def main():
+    run_checks()
     if os.name == "nt" and sys.stdin and sys.stdin.isatty():
         input("\nPress Enter to close.")
     return 0

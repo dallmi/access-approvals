@@ -18,7 +18,7 @@ def make_export(path):
     old = {"name": "0a1b2c3d", "type": "Microsoft.Flow/flows",
            "properties": {"displayName": "Old", "definition": {"triggers": {"old": {}}, "actions": {}},
                           "connectionReferences": {"keep": {"id": "x"}}, "templateName": ""}}
-    manifest = {"schema": "1.0", "resources": {"r1": {"type": "Microsoft.Flow/flows", "details": {"displayName": "Old"}}}}
+    manifest = {"schema": "1.0", "resources": {"r1": {"type": "Microsoft.Flow/flows", "suggestedCreationType": "Update", "details": {"displayName": "Old"}}}}
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("manifest.json", json.dumps(manifest))
         z.writestr(FLOW, json.dumps(old))
@@ -43,6 +43,7 @@ def main():
             (flow["properties"]["connectionReferences"] == {}, "connection references from the definition file"),
             (flow["properties"]["templateName"] == "", "other properties kept"),
             (man["resources"]["r1"]["details"]["displayName"] == "ZZ Automation probe - minimal", "manifest display name updated"),
+            (man["resources"]["r1"]["suggestedCreationType"] == "New", "import suggests 'Create as new', never 'Update'"),
         ]
         bare = Path(d, "bare.json")
         bare.write_text(json.dumps({"triggers": {"t": {}}, "actions": {"a": {}}}))

@@ -1,8 +1,8 @@
 """Put a flow definition into an exported flow package (.zip), ready for
 "Import Package (Legacy)" in Power Automate. Python standard library only.
 
-Why: the package format is not documented. Instead of guessing it, export any
-flow of your own once (My flows -> ... -> Export -> Package (.zip)); this script
+Why: the package format is not documented. Instead of guessing it, export a
+throwaway flow of your own once (never a production flow) (My flows -> ... -> Export -> Package (.zip)); this script
 keeps everything in that package and only swaps the flow's definition (and,
 if given, its display name and connection references). The package format then
 always matches what the tenant itself produces.
@@ -48,10 +48,15 @@ def patch(src, definition_path, out, name=None):
                     props["displayName"] = display
                 data = json.dumps(doc, indent=2).encode("utf-8")
                 patched.append(info.filename)
-            elif display and parts == ["manifest.json"]:
+            elif parts == ["manifest.json"]:
+                # Suggest "Create as new" so an import cannot overwrite the flow the package came from.
                 doc = json.loads(data.decode("utf-8-sig"))
                 for res in (doc.get("resources") or {}).values():
-                    if res.get("type") == "Microsoft.Flow/flows" and isinstance(res.get("details"), dict):
+                    if res.get("type") != "Microsoft.Flow/flows":
+                        continue
+                    if "suggestedCreationType" in res:
+                        res["suggestedCreationType"] = "New"
+                    if display and isinstance(res.get("details"), dict):
                         res["details"]["displayName"] = display
                 data = json.dumps(doc, indent=2).encode("utf-8")
             zout.writestr(info, data)
@@ -69,7 +74,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     where = patch(a.package, a.definition, a.out, a.name)
     print(f"wrote {a.out} (definition replaced in {where})")
-    print("Import: make.powerautomate.com -> My flows -> Import -> Import Package (Legacy) -> Create as new")
+    print("Import: make.powerautomate.com -> My flows -> Import -> Import Package (Legacy)")
+    print("IMPORTANT: set IMPORT SETUP to 'Create as new', never 'Update' - Update overwrites the exported flow.")
     return 0
 
 

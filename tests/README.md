@@ -18,6 +18,7 @@ npm test
 | `lists.test.js` | SharePoint lists mode against `sp-mock.js` |
 | `automation-probe.test.js` | Automation check: SharePoint and Dataverse console probes against local stand-ins, read-only part and write tests |
 | `test_patch_flow_package.py` | Automation check: definition swapped into an exported flow package. Run with `python3 tests/test_patch_flow_package.py` |
+| `test_run_automation_check.py` | Automation check: the guided run with scripted answers (resume, addresses kept out of the result, throwaway-flow guard). Run with `python3 tests/test_run_automation_check.py` |
 | `test_installer.py` | Copy-paste installer: up to date, pure ASCII, writes every file byte for byte, leaves tool data alone. Run with `python3 tests/test_installer.py` |
 
 **Stand-ins.** The shared folder is simulated with the browser's private file storage (OPFS). SharePoint is simulated by `sp-mock.js`, a small local server that implements only the REST endpoints the tool uses, with the same rules: write token on every POST, list item type in `__metadata`, paging. Neither replaces a test in the real environment.

@@ -1,0 +1,132 @@
+"""run_automation_check.py: a full guided run with scripted answers. Browser, clipboard and the
+local tooling check are replaced; what is checked is the flow through the steps, that the
+addresses stay out of the result, resuming, and that the package step refuses real flows.
+Run with: python3 tests/test_run_automation_check.py"""
+import io
+import json
+import sys
+import tempfile
+import zipfile
+from contextlib import redirect_stdout
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "diagnostics" / "automation" / "scripts"))
+import run_automation_check as rac  # noqa: E402
+
+SITE = "https://contoso.sharepoint.com/sites/team-x"
+INSTANCE = "https://org0.crm4.dynamics.com"
+SP_REPORT = ("## SharePoint probe - 2026-12-09\n\n| Check | Result | Detail |\n|---|---|---|\n"
+             "| Create a list via REST | PASS |  |\n| Apply a site script to this site (ExecuteTemplateScript) | FAIL | HTTP 403 |")
+DV_REPORT = ("## Dataverse probe - 2026-12-09\n\n| Check | Result | Detail |\n|---|---|---|\n"
+             "| Create a cloud flow by script (POST workflows, category 5) | PASS | created as draft (off) |")
+
+
+class Fake:
+    def __init__(self, answers):
+        self.answers = list(answers)
+        self.clip = None
+        self.opened = []
+        self.asked = []
+
+    def ask(self, prompt, choices=None, default=None):
+        self.asked.append(prompt)
+        if not self.answers:
+            raise AssertionError("no scripted answer left for: " + prompt)
+        a = self.answers.pop(0)
+        if choices:
+            a = a or default or ""
+            if a[:1].lower() not in choices:
+                raise AssertionError(f"answer {a!r} not allowed for: {prompt}")
+        return a
+
+    def clipboard_set(self, text):
+        self.clip = text
+        return True
+
+    def clipboard_get(self):
+        if self.clip and "sharepoint-probe" in self.clip[:200].lower() or (self.clip and "AAProbe.ready" in self.clip):
+            return SP_REPORT
+        if self.clip and "AAFlowProbe.ready" in self.clip:
+            return DV_REPORT
+        return self.clip
+
+
+def install(fake):
+    rac.ask, rac.clipboard_set, rac.clipboard_get = fake.ask, fake.clipboard_set, fake.clipboard_get
+    rac.open_browser = fake.opened.append
+    rac.local_tooling_check.run_checks = lambda root: ({
+        "verdict": {"signin_endpoint_reachable": True, "unsigned_ps_scripts_allowed": False, "pnp_installed": False,
+                    "package_install_possible": True, "dataverse_reachable": True},
+        "powershell": {"version": "5.1", "language_mode": "FullLanguage", "effective_policy": "AllSigned", "modules": {}},
+        "clis": {"pac": None}, "network": [{"endpoint": "Entra ID sign-in", "python": "200", "powershell": "200"}]}, None)
+
+
+def export_zip(path):
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("manifest.json", json.dumps({"resources": {"r": {"type": "Microsoft.Flow/flows", "suggestedCreationType": "Update", "details": {}}}}))
+        z.writestr("Microsoft.Flow/flows/abc/definition.json", json.dumps({"properties": {"definition": {}}}))
+
+
+def main():
+    checks = []
+    with tempfile.TemporaryDirectory() as d:
+        exp = Path(d, "export.zip")
+        export_zip(exp)
+        answers = [
+            SITE + "/SitePages/Home.aspx", "y", "",     # step 2: address, console opened, Enter after DONE
+            "",                                           # step 3: scratch flow saved
+            "y", "y", "n", "", "y", "y", "y", "y", "y",   # M5 M5d M2(n + empty note) M3 M4 M4d M6 M1
+            INSTANCE + "/main.aspx", "y", "",            # step 4: instance url, console opened, Enter
+            "y", f'"{exp}"', "y",                         # step 5: it is the scratch flow, zip path, result
+            "y", "y",                                     # step 6: build factory, result
+        ]
+        fake = Fake(answers)
+        install(fake)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rac.main(d)
+        res = next(Path(d, "_diagnostics").glob("automation-results-*.md")).read_text()
+        local = json.loads(Path(d, "_diagnostics", "automation.local.json").read_text())
+        checks += [
+            (not fake.answers, "every scripted answer used"),
+            (local["site_url"] == SITE and local["instance_url"] == INSTANCE, "addresses kept on the machine, page part cut off"),
+            ("contoso" not in res and "org0" not in res, "no address in the result"),
+            ("**Lists:** highest rung L1" in res, "lists rung L1 (site script refused)"),
+            ("**Flows:** highest rung F3" in res, "flows rung F3"),
+            ("| F2 | flow factory | yes |" in res and "| F1b | import package with own definition | yes |" in res, "package and factory recorded"),
+            ("| F1c | solutions | no |" in res, "solutions answer recorded"),
+            (Path(d, "_diagnostics", "probe-package.zip").is_file(), "package built"),
+            ('"suggestedCreationType": "New"' in zipfile.ZipFile(Path(d, "_diagnostics", "probe-package.zip")).read("manifest.json").decode(), "package suggests Create as new"),
+            ("Compose_probe" in (fake.clip or ""), "factory definition on the clipboard"),
+            (any("viewlsts.aspx" in u for u in fake.opened) and any(u.endswith("/api/data/v9.2/") for u in fake.opened), "browser opened on site and Dataverse"),
+            ("!! Use only the throwaway flow" in out.getvalue(), "throwaway-flow rule shown"),
+        ]
+
+        # resume: a second run skips every finished step and asks only 'continue?'
+        fake2 = Fake(["y"])
+        install(fake2)
+        with redirect_stdout(io.StringIO()):
+            rac.main(d)
+        checks.append((not fake2.answers and len(fake2.asked) == 1, "second run resumes without asking again"))
+
+    # package step refuses anything but the throwaway flow
+    with tempfile.TemporaryDirectory() as d:
+        run = rac.Run(d)
+        run.state["M1"] = "y"
+        fake3 = Fake(["n"])
+        install(fake3)
+        with redirect_stdout(io.StringIO()):
+            rac.step_package(run)
+        checks.append((run.state["package"].startswith("skipped") and not Path(d, "_diagnostics", "probe-package.zip").exists(),
+                       "package step skipped when the export is not the throwaway flow"))
+
+    fails = 0
+    for good, msg in checks:
+        print(("ok   " if good else "FAIL ") + msg)
+        fails += not good
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
