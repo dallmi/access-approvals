@@ -2846,14 +2846,14 @@ How the factory "ZZ Flow factory" is built (manual trigger with a text input `de
 | # | Action (German UI) | Setting |
 |---|---|---|
 | 1 | *Power Automate Management -> Meine Verbindungen auflisten* | Umgebung: the maker environment |
-| 2 | *Datenvorgang -> Array filtern* | Von: `body/value` of step 1; condition: `flows/COPY-5-filter-condition-v2.txt` *enthaelt*... shown in basic mode as `string(...)` contains `properties.apiId` |
+| 2 | *Datenvorgang -> Array filtern* | Von: `body/value` of step 1; condition in advanced mode: `flows/COPY-7-filter-one-per-connector.txt` (keeps the connectors the definition names, and of several connections of one connector only the first) |
 | 3 | *Datenvorgang -> Auswaehlen* | Von: **Body of step 2** (not the list of step 1); Zuordnen in text mode, via fx: `flows/COPY-6-select-map.txt` |
 | 4 | *Power Automate Management -> Flow erstellen* | Anzeigename, Flussdefinition: `json(triggerBody()['text'])?['definition']`, Flowstatus: Stopped, Umgebung; Erweiterte Parameter -> `Flow/properties/connectionReferences`: whole-array mode, *Ausgabe* of step 3 |
 
 What a definition file must contain (learned from the errors on the way):
 - `connectionReferences` as a **list** of `{"id": "/providers/Microsoft.PowerApps/apis/<connector>", "source": "Embedded"}`; the factory adds the user's own connection for each connector. The user needs one existing connection per connector used.
 - Each connector action: `"type": "OpenApiConnection"`, `host` with `connectionReferenceName` (and `connectionName`) equal to the connector name, `operationId`, `apiId`; **no** `authentication` property.
-- If the user has several connections of one connector, all of them are passed; untested what Create Flow then does.
+- Several connections of one connector: the filter keeps the first one listed (the user had two SharePoint connections).
 
 Lessons for the next guided run: the portal is in German, so the steps need the German labels; pasting a report into the console window answered later questions (the run now drops such input); the address bar shows sharing links and the Web API endpoint, which the run now accepts. Repeat a single step with `--redo dataverse` (or `local`, `sharepoint`, `package`, `factory`, a question id like `M5`).
 
@@ -3170,9 +3170,9 @@ FILES['diagnostics/automation/flows/COPY-2-expression.txt'] = '''json(triggerBod
 
 FILES['diagnostics/automation/flows/COPY-3-connection-test-v5.txt'] = '''{"displayName":"ZZ Connection probe","connectionReferences":[{"id":"/providers/Microsoft.PowerApps/apis/shared_flowmanagement","source":"Embedded"}],"definition":{"$schema":"https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#","contentVersion":"1.0.0.0","parameters":{"$connections":{"defaultValue":{},"type":"Object"},"$authentication":{"defaultValue":{},"type":"SecureObject"}},"triggers":{"manual":{"type":"Request","kind":"Button","inputs":{"schema":{"type":"object","properties":{},"required":[]}}}},"actions":{"List_my_environments":{"runAfter":{},"type":"OpenApiConnection","inputs":{"host":{"connectionReferenceName":"shared_flowmanagement","connectionName":"shared_flowmanagement","operationId":"ListUserEnvironments","apiId":"/providers/Microsoft.PowerApps/apis/shared_flowmanagement"},"parameters":{}}}}}}'''
 
-FILES['diagnostics/automation/flows/COPY-5-filter-condition-v2.txt'] = '''contains(string(json(triggerBody()['text'])?['connectionReferences']), item()?['properties']?['apiId'])'''
-
 FILES['diagnostics/automation/flows/COPY-6-select-map.txt'] = '''json(concat('{"id":"', item()?['properties']?['apiId'], '","connectionName":"', item()?['name'], '","source":"Embedded"}'))'''
+
+FILES['diagnostics/automation/flows/COPY-7-filter-one-per-connector.txt'] = '''@and(contains(string(json(triggerBody()['text'])?['connectionReferences']), concat(item()?['properties']?['apiId'], '"')), greater(indexOf(string(outputs('Meine_Verbindungen_auflisten')?['body/value']), item()?['properties']?['apiId']), indexOf(string(outputs('Meine_Verbindungen_auflisten')?['body/value']), concat('"name":"', item()?['name'], '"'))))'''
 
 FILES['diagnostics/automation/flows/probe-connection.json'] = '''{
   "displayName": "ZZ Connection probe",
