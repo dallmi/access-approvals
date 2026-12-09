@@ -43,8 +43,8 @@ test('comment is written as the agent', async () => {
   assert.ok(item.notes.some(n => n.text === 'Checked the account owner.' && n.by === e.by));
 });
 
-test('decide is refused', async () => {
-  const root = await demo(), desk = open(root), itemKey = await firstRequest(desk), before = await eventFiles(root);
+test('decide is refused, for a request the principal could decide herself', async () => {
+  const root = await demo(), desk = open(root), itemKey = desk.myQueue(await desk.load())[0].key, before = await eventFiles(root);
   assert.deepEqual(await desk.run({ type: 'decide', itemKey, decision: 'approved' }), { error: 'agents may not decide or configure' });
   assert.equal(await eventFiles(root), before);
 });
@@ -74,10 +74,12 @@ test('filters, workflows, queue and unknown items', async () => {
   assert.ok(reqs.every(i => i.workflow === 'access-approvals' && i.kind === 'request'));
   const pending = desk.listItems(s, { state: 'none' });
   assert.ok(pending.items.every(i => i.state === 'none'));
-  assert.ok(desk.listItems(s, { overdue: true }).total <= desk.listItems(s, {}).total);
+  const total = desk.listItems(s, {}).total, late = desk.listItems(s, { overdue: true }).total;
+  assert.equal(late, 11);
+  assert.equal(late + desk.listItems(s, { overdue: false }).total, total);
   const wf = desk.listWorkflows(s.cfg).find(w => w.id === 'access-approvals');
   assert.ok(wf.viewable && wf.stages.length && wf.version >= 1);
-  assert.ok(desk.myQueue(s).every(i => i.kind === 'request'));
+  assert.deepEqual(desk.myQueue(s).map(i => i.key).sort(), ['req:portal:REQ-4107', 'req:portal:REQ-4110']);
   assert.deepEqual(desk.getItem(s, 'nope'), { error: 'unknown item' });
   const d = desk.getItem(s, reqs[0].key);
   assert.ok(Array.isArray(d.couldDecide) && typeof d.flow.requested === 'boolean');
@@ -99,5 +101,25 @@ test('an item whose workflow has no view is left out', async () => {
   const stray = { items: () => [{ key: 'x:1' }], summary: () => ({ key: 'x:1', workflow: 'no-view', kind: 'k', state: null, assignedTo: null, ageDays: null }), detail: () => ({}), canDecide: () => false };
   const desk = open(await demo(), { views: { stray } }), s = await desk.load();
   assert.equal(desk.listItems(s, {}).total, 0);
-  assert.deepEqual(desk.getItem(s, 'x:1'), { error: 'no view for workflow no-view' });
+  assert.deepEqual(desk.getItem(s, 'x:1'), { error: 'unknown item' });
+});
+
+test('a view registered twice does not list an item twice', async () => {
+  const root = await demo(), base = await open(root).load();
+  const total = open(root).listItems(base, { limit: 200 }).total;
+  assert.equal(total, 103);
+  const desk = open(root, { views: { ...VIEWS, 'other-mirror': VIEWS['access-approvals'] } }), s = await desk.load();
+  const all = desk.listItems(s, { limit: 200 });
+  assert.equal(all.total, 103);
+  assert.equal(new Set(all.items.map(i => i.key)).size, all.items.length);
+  assert.equal(desk.myQueue(s).length, 2);
+});
+
+test('the person the agent acts for has no e-mail address', async () => {
+  const root = await demo(), itemKey = await firstRequest(open(root));
+  await new NodeFolderStore(root).writeEvent({ id: newId(), type: 'person_upsert', at: '2026-12-09T08:00:00.000Z', by: 'Sara Rossi', payload: { id: 'p-noemail', name: 'No Mail', roles: [] } });
+  await stampFolder(root);
+  const before = await eventFiles(root);
+  assert.deepEqual(await open(root, { actFor: 'p-noemail' }).run({ type: 'comment', itemKey, text: 'x' }), { error: 'the person the agent acts for has no e-mail address' });
+  assert.equal(await eventFiles(root), before);
 });

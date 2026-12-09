@@ -36,7 +36,9 @@ const accessApprovals = {
     };
   },
 
-  canDecide: (it, { cfg }, personId, now) => it.kind === 'request' && checkDecide(cfg, it, personId, AA, 'decide', now).ok,
+  canDecide(it, state, personId, now) {
+    return it.kind === 'request' && checkDecide(state.cfg, it, personId, this.summary(it, state).workflow, 'decide', now).ok;
+  },
 
   overdue: (it, { cfg }) => it.kind === 'request' ? it.age > cfg.settings.oldRequestDays : ['overdue', 'expired'].includes(it.bucket)
 };

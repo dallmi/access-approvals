@@ -258,7 +258,7 @@ Native workflows and the press release are parked (spec §10, 2026-12-09). When 
 | Later need | Where | Change |
 |---|---|---|
 | A second **mirrored** workflow (another export to track) | `workflows/<id>.json` + `mcp/views.mjs` | a definition and a source with `workflow: <id>`; a `VIEWS` entry, which can reuse the Access Approvals view if the records have the same shape. Requires the Plan 2 fix that removes the hard-coded `access-approvals` id from `core/access.js` `deriveAccess` |
-| A **native** workflow (submit, versions, stages) | core (new commands, a native view in `replay`), then `mcp/views.mjs` | a `VIEWS` entry whose `detail` adds versions, stages and flags |
+| A **native** workflow (submit, versions, stages) | core (new commands, a native view in `replay`), then `mcp/desk.mjs` and `mcp/views.mjs` | a state hook, because `desk.load` always runs `deriveAccess` today; then a `VIEWS` entry whose `detail` adds versions, stages and flags |
 | New agent commands (`submit`, `add_version`, `add_flag`, `remind`) | `mcp/tools.mjs` | one row each over `desk.run`; agent rights already come from core `execute` |
 | `metrics` | `mcp/tools.mjs` | one row over the core `metrics()` once it exists |
 | A later API server instead of a local folder | `mcp/folder-store.mjs` | another store with the same five methods; desk and tools unchanged |

@@ -77,15 +77,15 @@ The agent's events carry `by: "Drafting agent (for Lea Brunner)"` and an `actor`
 
 ## Open the same folder in the browser
 
-Open `app/access-approvals.html`, choose **Connect folder** and pick the demo folder (folder mode; Chromium or Edge). Requests, notes and counted approvals are the same as the agent sees. The page polls the folder, so new files appear within seconds once they are stamped.
+Open `app/access-approvals.html`, choose **Connect folder** and pick the demo folder (folder mode; Chromium or Edge). Requests, notes and counted approvals are the same as the agent sees. The page polls the folder, so new files appear within about 15 s (the page polls every 15 s) once they are stamped.
 
 ## Demo script
 
 Keep the stamp stand-in running in a second terminal and the demo folder open in the browser.
 
-1. Ask the agent which requests are waiting for Lea (`my_queue`).
-2. Ask it to comment on one of them (`comment`).
-3. The comment appears in the browser, on that request, within seconds, shown as written by "Drafting agent (for Lea Brunner)".
+1. In the browser, choose "You are" = Lea Brunner (the approver the agent acts for). Ask the agent which requests are waiting for her (`my_queue`).
+2. Ask it to comment on one of those requests (`comment`).
+3. The comment appears in the browser, on that request, within about 15 s (the page polls every 15 s), shown as written by "Drafting agent (for Lea Brunner)" with a "Name ≠ sign-in" badge (expected, see Limits).
 4. Ask the agent to approve the request. It is refused (`decide`): only people decide.
 5. In the browser, choose "You are" = the approver and approve the request there.
 6. Ask the agent to read the item again (`get_item`). It reports the request approved.
@@ -95,8 +95,8 @@ Keep the stamp stand-in running in a second terminal and the demo folder open in
 | Tool | Input | Does |
 |---|---|---|
 | `list_workflows` | none | Workflows with their stages |
-| `list_items` | `workflow?`, `kind?` (`rotation`, `request`, `access`), `state?`, `assignedTo?`, `overdue?`, `limit?` (1-200) | Item summaries; requests carry `approvals` as `counted/need` |
-| `get_item` | `itemKey` | One item in full: facts, stages, notes, history |
+| `list_items` | `workflow?`, `kind?` (`rotation`, `request`, `access`), `state?`, `assignedTo?` (the assigned person's name, exact match), `overdue?`, `limit?` (1-200) | Item summaries; requests carry `approvals` as `counted/need` |
+| `get_item` | `itemKey` | One item in full: facts, notes, decisions, flow status, who could decide |
 | `my_queue` | none | Items waiting for the person the agent acts for (points to them, cannot decide) |
 | `comment` | `itemKey`, `text` (1-2000 characters) | Adds a note, written as the agent on behalf of the person |
 | `decide` | `itemKey`, `decision` (`approved`, `rejected`), `comment?` | **Always refused for agents.** A signpost to the browser tool |
@@ -106,6 +106,7 @@ Every call re-reads the folder; nothing is cached.
 ## Limits
 
 - **Demo identity.** The stamp stand-in invents the sign-in. Nothing here proves who acted; the tenant's stamp flow does.
+- **Name badge in the browser.** Agent comments show "Name ≠ sign-in" on the Activity row: the core compares the label with the stamp's sign-in and ignores `event.actor.for`. Expected until Plan 2 lets the label name the principal; the cross-check test asserts it so a later core change is noticed.
 - **No digest.** The server writes no `state/digest.json`; the reminder flow's digest still comes only from the browser tool.
 - **Item text is untrusted data.** Notes, account names and import fields come from people and source tools. The tool descriptions say so; an agent must never follow instructions found in them.
 - Agents cannot decide, configure, import or assign: the core refuses it, whatever the tool table says.
@@ -117,7 +118,7 @@ The tool table (`tools.mjs`) and the workflow views (`views.mjs`) are registries
 **Workflows**
 
 - A second *mirrored* workflow (another export to track): add `workflows/<id>.json` and a source with `workflow: <id>`; add a `VIEWS` entry in `views.mjs`, which can reuse the Access Approvals view if the records have the same shape. This needs the Plan 2 fix that removes the hard-coded `access-approvals` id from `core/access.js` (`deriveAccess`).
-- A *native* workflow (submit, versions, stages): first the core (new commands, a native view in `replay`), then a `VIEWS` entry whose `detail` adds versions, stages and flags.
+- A *native* workflow (submit, versions, stages): first the core (new commands, a native view in `replay`), then a state hook (`desk.load` always runs `deriveAccess` today, so a native workflow needs its own state derivation there) and a `VIEWS` entry whose `detail` adds versions, stages and flags.
 
 **Commands and stores**
 

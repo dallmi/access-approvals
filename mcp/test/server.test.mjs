@@ -76,8 +76,9 @@ test('comment with empty text writes nothing', async () => {
   assert.equal(await eventFiles(root), before);
 });
 
-test('decide is refused for the agent', async () => {
-  const root = await demo(), c = await connect(root), itemKey = await firstKey(c), before = await eventFiles(root);
+test('decide is refused for the agent, for a request the principal could decide herself', async () => {
+  const root = await demo(), c = await connect(root), before = await eventFiles(root);
+  const itemKey = JSON.parse((await call(c, 'my_queue')).content[0].text)[0].key;
   const r = await call(c, 'decide', { itemKey, decision: 'approved' });
   assert.ok(r.isError);
   assert.match(r.content[0].text, /agents may not decide or configure/);
@@ -111,4 +112,12 @@ test('missing DESK_FOLDER exits with code 2', async () => {
   const code = await new Promise(res => p.on('close', res));
   assert.equal(code, 2);
   assert.match(err, /DESK_FOLDER/);
+});
+
+test('a DESK_FOLDER without workspace.json exits with code 2', async () => {
+  const empty = await fs.mkdtemp(path.join(os.tmpdir(), 'aa-empty-'));
+  const p = spawn(process.execPath, [SERVER], { env: { ...process.env, DESK_FOLDER: empty }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let err = ''; p.stderr.on('data', d => err += d);
+  assert.equal(await new Promise(res => p.on('close', res)), 2);
+  assert.match(err, /workspace\.json/);
 });

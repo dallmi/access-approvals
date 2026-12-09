@@ -37,6 +37,7 @@ export class NodeFolderStore {
     return out;
   }
   async readAll() {
+    this.unexpected = 0;
     const events = [], imports = [];
     await this.readDir(path.join(this.root, 'events'), events);
     for (const d of await ls(path.join(this.root, 'imports'))) if (d.isDirectory()) await this.readDir(path.join(this.root, 'imports', d.name), imports);

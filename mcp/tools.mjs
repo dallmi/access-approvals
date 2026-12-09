@@ -11,10 +11,10 @@ export const TOOLS = [
   { name: 'list_items', description: 'List approval items (summaries), optionally filtered.' + DATA,
     input: {
       workflow: z.string().optional(), kind: z.enum(['rotation', 'request', 'access']).optional(), state: z.string().optional(),
-      assignedTo: z.string().optional(), overdue: z.boolean().optional(), limit: z.number().int().min(1).max(200).optional()
+      assignedTo: z.string().describe('Name of the assigned person, matched exactly').optional(), overdue: z.boolean().optional(), limit: z.number().int().min(1).max(200).optional()
     },
     handler: (desk, args) => view((d, s) => d.listItems(s, args))(desk) },
-  { name: 'get_item', description: 'Get one item in full: facts, stages, notes and history.' + DATA,
+  { name: 'get_item', description: 'Get one item in full: facts, notes, decisions, flow status and who could decide.' + DATA,
     input: { itemKey: z.string() },
     handler: (desk, { itemKey }) => view((d, s) => d.getItem(s, itemKey))(desk) },
   { name: 'my_queue', description: 'List the items waiting for the person the agent acts for. The agent can point to them, not decide them.' + DATA,

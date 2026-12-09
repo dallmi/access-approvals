@@ -51,3 +51,13 @@ test('idempotent', async () => {
   const root = await demo();
   assert.equal(await stampFolder(root), 0);
 });
+
+test('an id from inside a file never leaves stamps/', async () => {
+  const root = await demo(), before = (await fs.readdir(path.join(root, 'stamps'))).length;
+  const name = '2026-12-09T10-00-00-000Z_lea-brunner_abcd1234.json';
+  await fs.writeFile(path.join(root, 'events', name), JSON.stringify({ id: '../../escaped', type: 'note_added', at: '2026-12-09T10:00:00.000Z', by: 'Lea Brunner', payload: {} }));
+  assert.equal(await stampFolder(root), 0);
+  assert.equal((await fs.readdir(path.join(root, 'stamps'))).length, before);
+  await assert.rejects(fs.stat(path.join(root, '..', 'escaped.json')));
+  await assert.rejects(fs.stat(path.join(root, 'escaped.json')));
+});

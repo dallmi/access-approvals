@@ -75,6 +75,9 @@ function readTree(dir, base = dir) {
   assert.ok(row[0].includes(AGENT_BY), 'row names the agent and its principal');
   assert.ok(!/Awaiting confirmation/.test(row[0]), 'not awaiting confirmation: ' + row[0]);
   assert.ok(!/Invalid|Changed after creation/.test(row[0]), 'not invalid: ' + row[0]);
+  // known until Plan 2: core namedPerson ignores event.actor.for, so the agent's label never matches the sign-in. When
+  // core learns it, this assertion fails and is flipped to "no badge" (see docs/superpowers/plans/README.md, Plan 2).
+  assert.ok(row[0].includes('Name ≠ sign-in'), 'agent row shows the name badge: ' + row[0]);
 
   // 5. every request: the browser's counted approvals equal the desk's
   assert.deepStrictEqual(r.counted, deskApprovals);

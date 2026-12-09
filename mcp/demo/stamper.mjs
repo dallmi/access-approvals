@@ -41,8 +41,10 @@ export async function stampFolder(root) {
     await fs.writeFile(path.join(root, 'stamps', key + '.json'), JSON.stringify({ eventId: x.id, fileName: _file, itemId: 'item-' + x.id, createdBy, modifiedBy: createdBy, created, modified: created, versionLabel: '1.0', stampedAt: created, [kind]: body }, null, 1));
     n++;
   };
-  for (const e of events) await put(e.id, e, 'event', signer(e), e.at);
-  for (const i of imports) await put('import-' + i.id, i, 'import', ws.demoAdmin, i.importedAt);
+  // ids come from inside the files: only plain ids become part of a stamp path
+  const okId = x => typeof x.id === 'string' && /^[a-z0-9]+$/.test(x.id) || (console.error(`skipped ${x._file || 'a file'}: unsafe id`), false);
+  for (const e of events) if (okId(e)) await put(e.id, e, 'event', signer(e), e.at);
+  for (const i of imports) if (okId(i)) await put('import-' + i.id, i, 'import', ws.demoAdmin, i.importedAt);
   return n;
 }
 

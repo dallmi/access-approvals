@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -21,8 +23,11 @@ export function createServer({ desk, tools = TOOLS }) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const root = process.env.DESK_FOLDER;
-  if (!root) { console.error('DESK_FOLDER is required (the shared Approval Desk folder).'); process.exit(2); }
+  if (!process.env.DESK_FOLDER) { console.error('DESK_FOLDER is required (the shared Approval Desk folder).'); process.exit(2); }
+  const root = path.resolve(process.env.DESK_FOLDER);
+  try { JSON.parse(await fs.readFile(path.join(root, 'workspace.json'), 'utf8')); }
+  catch { console.error(`DESK_FOLDER ${root} has no readable workspace.json; is this the shared Approval Desk folder?`); process.exit(2); }
+  console.error('approval-desk folder: ' + root);
   const desk = openDesk({ root, actFor: process.env.DESK_ACT_FOR, agentName: process.env.DESK_AGENT_NAME || 'Agent' });
   await createServer({ desk }).connect(new StdioServerTransport());
   console.error('approval-desk MCP server ready');

@@ -86,3 +86,10 @@ test('never persists _file', async () => {
   const name = await s.writeEvent({ ...ev, _file: 'old.json' });
   assert.equal(JSON.parse(await fs.readFile(path.join(root, 'events', name), 'utf8'))._file, undefined);
 });
+
+test('the unexpected count does not grow across reads', async () => {
+  const root = await tmp(), s = new NodeFolderStore(root);
+  await put(root, 'events/notes.txt', 'hello');
+  await s.readAll(); await s.readAll();
+  assert.equal(s.info().unexpected, 1);
+});
