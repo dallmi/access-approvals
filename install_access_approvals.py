@@ -3155,7 +3155,7 @@ FILES['diagnostics/automation/flows/COPY-2-expression.txt'] = '''json(triggerBod
 
 FILES['diagnostics/automation/flows/COPY-3-connection-test-v5.txt'] = '''{"displayName":"ZZ Connection probe","connectionReferences":[{"id":"/providers/Microsoft.PowerApps/apis/shared_flowmanagement","source":"Embedded"}],"definition":{"$schema":"https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#","contentVersion":"1.0.0.0","parameters":{"$connections":{"defaultValue":{},"type":"Object"},"$authentication":{"defaultValue":{},"type":"SecureObject"}},"triggers":{"manual":{"type":"Request","kind":"Button","inputs":{"schema":{"type":"object","properties":{},"required":[]}}}},"actions":{"List_my_environments":{"runAfter":{},"type":"OpenApiConnection","inputs":{"host":{"connectionReferenceName":"shared_flowmanagement","connectionName":"shared_flowmanagement","operationId":"ListUserEnvironments","apiId":"/providers/Microsoft.PowerApps/apis/shared_flowmanagement"},"parameters":{}}}}}}'''
 
-FILES['diagnostics/automation/flows/COPY-5-filter-condition.txt'] = '''@contains(string(json(triggerBody()['text'])?['connectionReferences']), item()?['properties']?['apiId'])'''
+FILES['diagnostics/automation/flows/COPY-5-filter-condition-v2.txt'] = '''contains(string(json(triggerBody()['text'])?['connectionReferences']), item()?['properties']?['apiId'])'''
 
 FILES['diagnostics/automation/flows/COPY-6-select-map.txt'] = '''json(concat('{"id":"', item()?['properties']?['apiId'], '","connectionName":"', item()?['name'], '","source":"Embedded"}'))'''
 

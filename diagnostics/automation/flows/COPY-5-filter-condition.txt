@@ -1,1 +1,0 @@
-@contains(string(json(triggerBody()['text'])?['connectionReferences']), item()?['properties']?['apiId'])
