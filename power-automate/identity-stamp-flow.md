@@ -92,8 +92,13 @@ OneDrive then syncs `stamps/` down read-only to the members. The tool never writ
 Members can edit, delete and copy files in `events/`, so the first admin cannot come from there. The site owner names the first admin(s) in a file in the protected `stamps/` folder:
 
 ```json
-{ "admins": ["anna.keller@example.com"] }
+{ "admins": [
+  { "email": "anna.keller@example.com", "from": "2026-12-09T00:00:00Z", "until": "2027-03-31T00:00:00Z" },
+  { "email": "jon.meier@example.com", "from": "2027-03-31T00:00:00Z" }
+] }
 ```
+
+`from` and `until` are optional (ISO times). A plain string such as `"anna.keller@example.com"` means the same as an entry without bounds. An entry counts for an event whose server time (the stamp's `created`) is at or after `from` and before `until`. Entries without an e-mail or with an unreadable date are ignored.
 
 Setup order:
 
@@ -104,8 +109,8 @@ Setup order:
 
 How it works:
 - A listed e-mail is admin whenever its verified sign-in is on a configuration event, including the person's own first person record. The tool's configuration can grant `admin` to further people, but it cannot remove a listed admin: removing or re-mailing their person record is refused (`invalid/bootstrap-admin`).
-- **Change the list** by editing the file (site owner only). The tool re-reads it when it changes. It applies to the whole log: every configuration event is judged against the current list. So do not remove the person who made today's configuration before another admin has re-saved it.
-- **Missing or malformed file**: nobody is admin and every configuration event is `invalid/no-bootstrap`. Fix it by writing the file; nothing else needs repair.
+- **Change the list** by editing the file (site owner only); the tool re-reads it when it changes. To add an admin, add an entry with `from` set to now. **To remove an admin, set `until` on their entry. Never delete the entry**: every event is judged against the list, and a deleted entry would invalidate everything that person configured while they were admin.
+- **Missing file, or no valid entry**: nobody is admin and every configuration event is `invalid/no-bootstrap`. Fix it by writing the file; nothing else needs repair.
 - Editing, deleting or copying an event file never changes who is admin.
 
 ## Residual risk

@@ -32,21 +32,27 @@ export function canDecide(c, workflowId, stageId, item, personId, at) {
 export const ADMIN_ROLE = 'admin';
 export const builtInAdminRole = () => ({ id: ADMIN_ROLE, name: 'Admin', description: 'May change the configuration', builtIn: true, grants: [] });
 
-// Does `personId` hold admin? The caller passes the state as of `at` (replay: the rule time of the event).
-// Admin = the role `admin`, or (stamp mode) an e-mail listed in the protected bootstrap file (`state.admin.bootstrap`).
-// An admin needs an e-mail: without one their configuration could never be verified.
+// Bootstrap e-mails valid at `at` (state.admin.bootstrap = [{ email, from, until }], ISO or null; from <= at < until).
+export function bootstrapAdminsAt(c, at) {
+  const t = String(at == null ? '' : at);
+  return ((c.admin || {}).bootstrap || []).filter(b => (!b.from || b.from <= t) && (!b.until || t < b.until)).map(b => b.email);
+}
+
+// Does `personId` hold admin at `at`? The caller passes the state as of `at` (replay: the rule time of the event,
+// normalised ISO). Admin = the role `admin`, or (stamp mode) an e-mail with an entry in the protected bootstrap file
+// that is valid at `at`. An admin needs an e-mail: without one their configuration could never be verified.
 export function isAdmin(c, personId, at) {
   const person = personId ? (c.people || {})[personId] : null;
   const email = person ? lowerMail(person.email) : '';
   if (!email) return false;
-  return ((person.roles || []).includes(ADMIN_ROLE) && !!(c.roles || {})[ADMIN_ROLE]) || ((c.admin || {}).bootstrap || []).includes(email);
+  return ((person.roles || []).includes(ADMIN_ROLE) && !!(c.roles || {})[ADMIN_ROLE]) || bootstrapAdminsAt(c, at).includes(email);
 }
 
-// Everyone who can still administer: people holding admin, bootstrap e-mails without a record yet, and the
-// author-mode bootstrap e-mail while no record carries it yet.
-export function adminCount(c) {
+// Everyone who can still administer at `at`: people holding admin, valid bootstrap e-mails without a record yet,
+// and the author-mode bootstrap e-mail while no record carries it yet.
+export function adminCount(c, at) {
   const people = Object.values(c.people || {});
-  const holders = Object.keys(c.people || {}).filter(id => isAdmin(c, id)).length;
-  const unrecorded = ((c.admin || {}).bootstrap || []).filter(em => !people.some(p => lowerMail(p.email) === em)).length;
+  const holders = Object.keys(c.people || {}).filter(id => isAdmin(c, id, at)).length;
+  const unrecorded = [...new Set(bootstrapAdminsAt(c, at))].filter(em => !people.some(p => lowerMail(p.email) === em)).length;
   return holders + unrecorded + (c.admin && c.admin.email && !c.admin.bound ? 1 : 0);
 }

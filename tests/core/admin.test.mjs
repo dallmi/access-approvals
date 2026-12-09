@@ -51,7 +51,7 @@ test('the built-in admin role is always present', () => {
 test('bootstrap: the e-mails in stamps/_bootstrap.json are admin; Anna\'s own first person_upsert applies', () => {
   const { state } = run([]);
   assert.equal(state.admin.via, 'bootstrap');
-  assert.deepEqual(state.admin.bootstrap, [MAIL.anna]);
+  assert.deepEqual(state.admin.bootstrap, [{ email: MAIL.anna, from: null, until: null }]);
   assert.deepEqual(state.validity['p-anna-0730'], { status: 'valid' });
   assert.ok(state.people.anna);
   assert.equal(isAdmin(state, 'anna', T(12)), true);
@@ -228,6 +228,51 @@ test('R8: tamper, conflict and delete takeovers of workspace_initialized leave J
   check(run([{ ...ws, _file: 'copy.json', signer: 'jon' }, jonInit, fa]).state, 'conflict');
   // delete: Anna's file is gone
   check(run([jonInit, fa], { base: setup().filter(e => e.id !== 'ws') }).state, 'delete');
+});
+
+test('R10: dated bootstrap: Anna until T, Jon from T keeps Anna\'s earlier configuration and Jon\'s grant', () => {
+  const grant = person('marc', 'Marc Weber', ['r-lead', 'admin'], T(10));            // Anna grants Marc admin
+  const jonSelf = ev('pj', T(11, 30), 'person_upsert', { id: 'jon', name: 'Jon Meier', email: MAIL.jon, roles: ['r-lead', 'admin'] }, 'jon');
+  const late = role('late', T(12), 'anna');                                          // Anna after her `until`
+  const boot = [{ email: MAIL.anna, until: T(11) }, { email: MAIL.jon, from: T(11) }];
+  const { state } = run([grant, jonSelf, late], { bootstrap: boot });
+  assert.deepEqual(state.validity['p-anna-0730'], { status: 'valid' });
+  assert.deepEqual(state.validity.r1, { status: 'valid' });
+  assert.deepEqual(state.validity[grant.id], { status: 'valid' });
+  assert.ok(state.people.anna && state.people.marc && state.roles['r-lead']);
+  assert.deepEqual(state.validity.pj, { status: 'valid' });
+  assert.equal(isAdmin(state, 'marc', T(13)), true);
+  assert.equal(isAdmin(state, 'jon', T(13)), true);
+  assert.equal(isAdmin(state, 'anna', T(13)), false);
+  assert.equal(isAdmin(state, 'anna', T(10)), true);
+  assert.deepEqual(state.validity.late, { status: 'invalid', reason: 'not-admin' });
+});
+
+test('R10: a bootstrap entry protects its record only while it is valid', () => {
+  const gone = ev('rm', T(12), 'person_remove', { id: 'anna' }, 'jon');
+  const boot = [{ email: MAIL.anna, until: T(11) }, { email: MAIL.jon, from: T(11) }];
+  const { state } = run([ev('pj', T(11, 30), 'person_upsert', { id: 'jon', name: 'Jon Meier', email: MAIL.jon, roles: [] }, 'jon'), gone], { bootstrap: boot });
+  assert.deepEqual(state.validity.rm, { status: 'valid' });
+  assert.equal(state.people.anna, undefined);
+  const early = run([ev('rm', T(10), 'person_remove', { id: 'anna' }, 'anna')], { bootstrap: boot });
+  assert.deepEqual(early.state.validity.rm, { status: 'invalid', reason: 'bootstrap-admin' });
+});
+
+test('R10: plain strings still work; invalid entries are ignored; no valid entry = no-bootstrap', () => {
+  const mixed = run([], { bootstrap: [MAIL.anna, { from: T(1) }, { email: MAIL.jon, from: 'not a date' }, 42] });
+  assert.equal(mixed.state.admin.via, 'bootstrap');
+  assert.deepEqual(mixed.state.admin.bootstrap.map(x => x.email), [MAIL.anna]);
+  assert.equal(isAdmin(mixed.state, 'anna', T(12)), true);
+  const none = run([], { bootstrap: [{ email: MAIL.anna, until: 'soon' }, { from: T(1) }] });
+  assert.equal(none.state.admin.via, 'no-bootstrap');
+  assert.deepEqual(none.state.validity.r1, { status: 'invalid', reason: 'no-bootstrap' });
+});
+
+test('R10: an event with id "_bootstrap" never uses the bootstrap file as its stamp', () => {
+  const e = ev('_bootstrap', T(10), 'role_upsert', { id: 'r-u', name: 'U', requestTypes: ['*'], platforms: ['*'] }, null);
+  const { state } = run([e]);
+  assert.equal(state.identity._bootstrap.status, 'pending');
+  assert.equal(state.roles['r-u'], undefined);
 });
 
 test('demo mode: configuration applies as before, no admin needed', () => {
