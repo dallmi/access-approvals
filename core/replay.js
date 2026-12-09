@@ -1,14 +1,12 @@
-import { DEFAULT_SETTINGS, norm, list } from './util.js';
+import { DEFAULT_SETTINGS, norm, list, isoTime } from './util.js';
 import { defineWorkflow, migrateRole, defVersionAt } from './workflows.js';
 import { resolveIdentity } from './identity.js';
-import { itemKey } from './access.js';
-import { canDecide } from './rules.js';
+import { itemKey, importOrder } from './access.js';
+import { canDecide, isAdmin, adminCount, ADMIN_ROLE, builtInAdminRole } from './rules.js';
 
 export const CONFIG_TYPES = ['workspace_initialized', 'settings_set', 'workflow_upsert', 'source_upsert', 'source_remove', 'person_upsert', 'person_remove', 'role_upsert', 'role_remove', 'alias_set', 'alias_remove'];
 
-// Timestamps from different clocks (client `at`, stamp `created`, import `importedAt`) in one comparable form.
 const lowerFlowMail = s => String(s == null ? '' : s).trim().toLowerCase();
-const isoTime = s => { const t = Date.parse(s); return isNaN(t) ? String(s == null ? '' : s) : new Date(t).toISOString(); };
 
 // Validity from the sign-in alone; null = the sign-in is good (verified or demo), the rules decide the rest.
 function signinValidity(id) {
@@ -30,18 +28,22 @@ function itemAt(c, importsBySource, key, at) {
   const r = (latest.records || []).find(x => itemKey(c, src, x) === key);
   if (!r) return null;
   const workflowId = src.workflow || 'access-approvals';
-  return { ...r, key, workflowId, defVersion: defVersionAt(c, workflowId, latest.importedAt) };
+  return { ...r, key, workflowId, defVersion: defVersionAt(c, workflowId, isoTime(latest.importedAt)) };
 }
 
 // events -> State. `workflows` = bundled definitions (version 1 each); workflow_upsert and the legacy settings
 // requiredApprovals/approvalMode add versions on top. `stamps`: eventId -> stamp file; `mode`: "stamp" (default,
 // fails closed: no stamp = not counted) | "author" | "demo" (see identity.js). `imports`: the decisions are
 // judged against the import latest at their time.
-// Two passes: (1) identity, in (at, id) order with people as of that position (Task 5); (2) configuration and
-// rules in (rule time, id) order, where rule time = stamp `created` (server clock) for verified events, else `at`.
+// One pass in (rule time, id) order, where rule time = stamp `created` (server clock) for verified events, else
+// `at`. Rule time needs no people (only the sign-in), so identity, admin rights, people and the rules evolve
+// together without circularity: each event's sign-in is resolved against the people applied before it, and
+// configuration applies only if a verified admin made it (demo: always, as before).
 export function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   mode = mode || 'stamp';
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: {}, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {} };
+  stamps = stamps || {};
+  const enforced = mode !== 'demo';
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false } };
   const addVersion = (def, e, at) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
   (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { by: 'bundled', id: null }, ''); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
   function badDefinition(e, errors) { mark(e, { status: 'invalid', reason: 'bad-definition' }, errors); }
@@ -57,40 +59,68 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
   events.forEach(e => { if (seen.has(e.id)) dup.add(e.id); seen.add(e.id); });
   // a total order: copies of a duplicate id (all "conflict") are ordered by content, never by arrival
   const tie = (a, b) => a.id.localeCompare(b.id) || (dup.has(a.id) ? JSON.stringify(a).localeCompare(JSON.stringify(b)) : 0);
+  // an id shared by several events is never trusted, whatever the arrival order
+  const conflictOf = e => ({ status: 'conflict', email: null, personId: null, labelMismatch: false, time: e.at });
+  // the sign-in without people: status, e-mail and server time do not depend on who is configured
+  const signin = e => (dup.has(e.id) && enforced ? conflictOf(e) : resolveIdentity({ people: {} }, e, stamps[e.id], mode));
 
-  // pass 1: who signed in, with people as of the event's (at, id) position, so later e-mail changes never
-  // re-attribute it; an id shared by several events is never trusted, whatever the arrival order
-  const people = {};
-  [...events].sort((a, b) => a.at.localeCompare(b.at) || tie(a, b)).forEach(e => {
-    const p = e.payload || {};
-    if (e.type === 'person_upsert') people[p.id] = p; else if (e.type === 'person_remove') delete people[p.id];
-    c.identity[e.id] = dup.has(e.id) && mode !== 'demo' ? { status: 'conflict', email: null, personId: null, labelMismatch: false, time: e.at } : resolveIdentity({ people }, e, (stamps || {})[e.id], mode);
-  });
+  // Bootstrap (spec 5.5, ruling R4): the first admin is the verified signer of the earliest of the events that
+  // can start a workspace, workspace_initialized or (legacy logs without it) person_upsert, ordered by the
+  // server's creation time. A later workspace_initialized cannot take over; a first event that is tampered or
+  // in conflict leaves the workspace without admin (fails closed). The bootstrap counts from the start of the log.
+  if (enforced) {
+    const created = e => (mode === 'author' ? (e.account ? e.at : null) : (stamps[e.id] && stamps[e.id].created) || null);
+    const first = events.filter(e => (e.type === 'workspace_initialized' || e.type === 'person_upsert') && created(e))
+      .map(e => ({ e, t: isoTime(created(e)) })).sort((a, b) => a.t.localeCompare(b.t) || tie(a.e, b.e))[0];
+    const id = first && signin(first.e);
+    if (id && id.status === 'verified') c.admin = { email: id.email, eventId: first.e.id, via: first.e.type === 'workspace_initialized' ? 'workspace_initialized' : 'first-person', bound: false };
+  }
+  // a configuration event counts only from a verified admin at its rule time: a person holding admin, or the
+  // bootstrap e-mail while no person record carries it yet
+  const byAdmin = (id, t) => id.status === 'verified' && ((!c.admin.bound && !!c.admin.email && id.email === c.admin.email) || isAdmin(c, id.personId, t));
+  const configValidity = (e, id, t) => {
+    const v = enforced ? signinValidity(id) || (byAdmin(id, t) ? null : { status: 'invalid', reason: 'not-admin' }) : null;
+    if (v) return v;
+    if ((e.type === 'role_upsert' || e.type === 'role_remove') && (e.payload || {}).id === ADMIN_ROLE) return { status: 'invalid', reason: 'built-in' };
+    return null;
+  };
+  // People change only through here. The bootstrap admin's record holds admin from its first appearance; a
+  // change that leaves nobody able to administer is refused (not in demo mode, which has no admins).
+  const changePeople = (e, p) => {
+    const people = { ...c.people };
+    let bound = c.admin.bound;
+    if (e.type === 'person_remove') delete people[p.id];
+    else {
+      let rec = p;
+      if (!bound && c.admin.email && lowerFlowMail(p.email) === c.admin.email) { rec = { ...p, roles: [...new Set([...list(p.roles), ADMIN_ROLE])] }; bound = true; }
+      people[p.id] = rec;
+    }
+    if (enforced && !adminCount({ people, roles: c.roles, admin: { ...c.admin, bound } })) { mark(e, { status: 'invalid', reason: 'last-admin' }); return; }
+    c.people = people; c.admin.bound = bound;
+  };
 
-  // pass 2: state and rules at rule time
   const importsBySource = {};
   (imports || []).forEach(i => (importsBySource[i.sourceId] = importsBySource[i.sourceId] || []).push(i));
-  Object.values(importsBySource).forEach(a => a.sort((x, y) => isoTime(x.importedAt).localeCompare(isoTime(y.importedAt))));
-  const ruleTime = e => { const id = c.identity[e.id]; return isoTime(id && id.status === 'verified' ? id.time : e.at); };
+  Object.values(importsBySource).forEach(a => a.sort(importOrder));
   const mark = (e, v, errors) => {
     c.validity[e.id] = v;
     c.invalid = c.invalid.filter(x => x.eventId !== e.id || x.type !== e.type);
     if (v.status !== 'valid') c.invalid.push({ eventId: e.id, type: e.type, status: v.status, reason: v.reason, errors: errors || [v.reason || v.status] });
   };
   const count = (key, d) => (c.counted[key] = c.counted[key] || []).push(d);
-  const timed = events.map(e => ({ e, t: ruleTime(e) }));
+  const timed = events.map(e => { const s = signin(e); return { e, t: isoTime(s.status === 'verified' ? s.time : e.at) }; });
   timed.sort((a, b) => a.t.localeCompare(b.t) || tie(a.e, b.e)).forEach(({ e, t }) => {
     const p = e.payload || {};
-    const id = c.identity[e.id];
-    // configuration applies regardless of its sign-in for now; who may change it is Task 7 (admin rights)
-    if (CONFIG_TYPES.includes(e.type)) mark(e, signinValidity(id) || { status: 'valid' });
+    // who signed in, with the people applied up to this rule time, so later e-mail changes never re-attribute it
+    const id = c.identity[e.id] = dup.has(e.id) && enforced ? conflictOf(e) : resolveIdentity(c, e, stamps[e.id], mode);
+    // configuration that is pending, tampered, in conflict or not from an admin is kept and marked, never applied
+    if (CONFIG_TYPES.includes(e.type)) { const v = configValidity(e, id, t); mark(e, v || { status: 'valid' }); if (v) return; }
     switch (e.type) {
       case 'settings_set': c.settings[p.key] = p.value; if (p.key === 'requiredApprovals' || p.key === 'approvalMode') override(p.key, p.value, e, t); break;
       case 'workflow_upsert': { const r = defineWorkflow(p); if (r.ok) addVersion(p, e, t); else badDefinition(e, r.errors); break; }
       case 'source_upsert': c.sources[p.id] = p; break;
       case 'source_remove': delete c.sources[p.id]; break;
-      case 'person_upsert': c.people[p.id] = p; break;
-      case 'person_remove': delete c.people[p.id]; break;
+      case 'person_upsert': case 'person_remove': changePeople(e, p); break;
       case 'role_upsert': c.roles[p.id] = migrateRole(p); break;
       case 'role_remove': delete c.roles[p.id]; break;
       case 'alias_set': c.aliases[norm(p.alias)] = { alias: p.alias, canonical: p.canonical }; break;

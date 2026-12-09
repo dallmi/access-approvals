@@ -1,4 +1,4 @@
-import { norm, hash, addDays, daysUntil, daysSince } from './util.js';
+import { norm, hash, addDays, daysUntil, daysSince, isoTime } from './util.js';
 import { grantMatches, stageOf, defVersionAt, stageTally } from './workflows.js';
 
 export const canonical = (c, account) => { const a = String(account || '').trim(); const al = c.aliases[norm(a)]; return al ? al.canonical : a; };
@@ -20,15 +20,18 @@ export function dueBucket(days, c) {
 export const approverRoles = (c, workflowId, stageId, item, version) => (version && !stageOf(c, workflowId, stageId, version) ? [] : Object.values(c.roles).filter(r => (r.grants || []).some(g => grantMatches(g, workflowId, stageId, item))));
 export const peopleWithRoles = (c, roles) => { const ids = new Set(roles.map(r => r.id)); return Object.values(c.people).filter(p => (p.roles || []).some(r => ids.has(r))); };
 
+// Imports of one source in time order (client `importedAt`, normalised); equal times are ordered by id.
+export const importOrder = (x, y) => isoTime(x.importedAt).localeCompare(isoTime(y.importedAt)) || String(x.id || '').localeCompare(String(y.id || ''));
+
 export function deriveAccess(c, imports, now) {
   const out = { rotations: [], requests: [], access: [], sources: [], diffs: {}, byKey: new Map() };
   const bySource = {};
   imports.forEach(i => (bySource[i.sourceId] = bySource[i.sourceId] || []).push(i));
-  Object.values(bySource).forEach(a => a.sort((x, y) => x.importedAt.localeCompare(y.importedAt)));
+  Object.values(bySource).forEach(a => a.sort(importOrder));
   const common = (src, r, key, latest) => ({
     ...r, key, kind: src.kind, sourceId: src.id, sourceName: src.name,
     accountKey: accountKey(c, r.account, r.platform), accountName: canonical(c, r.account),
-    defVersion: defVersionAt(c, src.workflow || 'access-approvals', latest.importedAt),
+    defVersion: defVersionAt(c, src.workflow || 'access-approvals', isoTime(latest.importedAt)),
     assigned: c.assign[key] ? c.people[c.assign[key].personId] || null : null,
     notes: c.notes[key] || []
   });

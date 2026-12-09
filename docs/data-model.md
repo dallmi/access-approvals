@@ -66,11 +66,13 @@ The tool **never stores passwords or secrets**. It tracks metadata only: who has
 
 | Entity | Fields |
 |---|---|
-| **Person** | `id`, `name`, `email`, `roles[]` (role ids) |
+| **Person** | `id`, `name`, `email`, `roles[]` (role ids; `admin` = may change the configuration) |
 | **Role** | `id`, `name`, `description`, `requestTypes[]` (`*` = all), `platforms[]` (`*` = all) — the role may approve requests that match both lists |
 | **Settings** | `defaultRotationDays` (90), `platformRotationDays` (map), `dueSoonDays` (30), `warnDays` (7), `staleAfterDays` (7), `requiredApprovals` (1 or 2), `flowAccounts` (e-mails of the account(s) the Power Automate flows run under; only result files created by them count) |
 | **Alias** | `alias` → `canonical` account name (joins the same account across tools) |
 | **Source** | `id`, `name`, `kind` (rotation/request/access), `headers[]`, `mapping` (field → column), `dateFormat`, `statusMap` (raw → normalized), `staleAfterDays` |
+
+Built-in role **Admin** (`admin`): always present, cannot be removed or redefined, grants no decisions, only the right to write configuration events.
 
 Default roles (editable): **Social Media Lead** (all types, all platforms), **Security Officer** (all types), **Communications Manager** (New access, Removal), **Platform Admin** (Rotation).
 
@@ -92,7 +94,7 @@ Default roles (editable): **Social Media Lead** (all types, all platforms), **Se
   stamps/<eventId>.json               identity stamp per event, written by the Power Automate identity stamp flow (overwritten on change)
 ```
 
-Event: `{ id, type, at, by, payload }`. Types: `settings_set`, `source_upsert`, `source_remove`, `person_upsert`, `person_remove`, `role_upsert`, `role_remove`, `alias_set`, `alias_remove`, `note_added`, `item_assigned`, `decision_recorded`.
+Event: `{ id, type, at, by, payload }`. Types: `workspace_initialized` (payload `{}`, the first event of a new workspace), `settings_set`, `source_upsert`, `source_remove`, `person_upsert`, `person_remove`, `role_upsert`, `role_remove`, `alias_set`, `alias_remove`, `note_added`, `item_assigned`, `decision_recorded`.
 
 Import snapshot: `{ id, sourceId, sourceName, kind, importedAt, importedBy, fileName, rowCount, records[] }`.
 
@@ -119,15 +121,16 @@ How the core uses it: `replay(events, workflows, stamps, mode)` computes `State.
 | `conflict` | the stamp was made for a different file than the one the event was read from, or the event id appears in more than one event file (all copies) |
 | `demo` | demo mode, no sign-in |
 
-An identity holds `email` (trimmed, lower-cased), `personId` (the person whose e-mail matches, using the people as of the event's position in the log, else `null`), `labelMismatch` (the person found by e-mail is not the one the event names, by `payload.byId` or else `by`) and `time` (`stamp.created` when verified, else the event's own `at`). E-mail matching ignores case and spaces. The result depends only on the full sets of events and stamps, so the order in which files arrive does not matter. Identity is computed and shown; which actions count is decided by the rules for decisions and admin rights.
+An identity holds `email` (trimmed, lower-cased), `personId` (the person whose e-mail matches, using the people applied before the event's rule time, else `null`), `labelMismatch` (the person found by e-mail is not the one the event names, by `payload.byId` or else `by`) and `time` (`stamp.created` when verified, else the event's own `at`). E-mail matching ignores case and spaces. The result depends only on the full sets of events and stamps, so the order in which files arrive does not matter. Identity is computed and shown; which actions count is decided by the rules for decisions and admin rights.
 
 ### Validity — which actions count
 
-`replay(events, workflows, stamps, mode, imports)` — `mode` defaults to `stamp` (no stamp = not counted). Two passes: identity in `(at, id)` order, then configuration and rules in `(rule time, id)` order, where rule time is the stamp's `created` (server clock) for verified events and `at` otherwise, so a backdated `at` changes nothing. `State.validity[eventId] = { status: "valid" | "pending" | "invalid" | "tampered", reason? }` for decisions, `approval_requested`, `approval_completed` and configuration events; `State.invalid` lists the non-valid ones.
+`replay(events, workflows, stamps, mode, imports)` — `mode` defaults to `stamp` (no stamp = not counted). One pass in `(rule time, id)` order, where rule time is the stamp's `created` (server clock) for verified events and `at` otherwise, so a backdated `at` changes nothing. Rule time needs only the sign-in, so identity, admin rights and people evolve together: each event's sign-in is matched against the people applied before it. `State.validity[eventId] = { status: "valid" | "pending" | "invalid" | "tampered", reason? }` for decisions, `approval_requested`, `approval_completed` and configuration events; `State.invalid` lists the non-valid ones.
 
 - A decision (`decision_recorded`) counts only when valid: sign-in `verified` (or `demo`), counted for the signed-in person (never the label), and `canDecide` (`core/rules.js`) allows it at its rule time, against the people and roles of that time and the import latest at that time. Reasons: `conflict`, `unknown-person`, `unknown-decision`, `unknown-item`, `no-email`, `self`, `already-decided`, `item-closed`, `no-role`. Separation-of-duty switches come from the item's pinned definition (`sod`).
 - A flow result (`approval_completed`) counts only when its file was created by an account in `settings.flowAccounts` (else `invalid/not-flow-account`); each response then counts as the responder's own decision, matched by e-mail and checked like a decision.
-- Configuration events get a validity from their sign-in but are still applied; admin rights decide that (Task 7).
+- Configuration events (`workspace_initialized`, `settings_set`, `workflow_upsert`, `source_*`, `person_*`, `role_*`, `alias_*`) are **applied only when valid**: sign-in `verified` and the signed-in person holds `admin` at the event's rule time. Otherwise they are kept, marked and ignored: `pending` (no stamp yet; applied once the stamp arrives), `tampered`, `invalid/conflict`, `invalid/not-admin`, `invalid/last-admin` (the change would leave nobody holding admin), `invalid/built-in` (`role_upsert`/`role_remove` of `admin`), `invalid/bad-definition`. People therefore come only from applied person events. Demo mode applies configuration as before.
+- First admin (bootstrap): the verified sign-in of the earliest event, by the stamp's `created`, of type `workspace_initialized` or (logs without one) `person_upsert`; `author` mode uses `at`. The tool writes `workspace_initialized` right after it sets up a folder or lists. That e-mail is admin from the start of the log; the first person record carrying it holds `admin` from then on (`State.admin = { email, eventId, via, bound }`). If that earliest event is tampered or in conflict, the workspace has no admin until repaired (fails closed); a `workspace_initialized` written later cannot take over.
 
 ## Storage in SharePoint lists (Option A)
 

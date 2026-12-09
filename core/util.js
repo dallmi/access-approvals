@@ -19,6 +19,8 @@ export const addDays = (s, n) => { const d = toDate(s); d.setDate(d.getDate() + 
 const startOfDay = now => { const d = new Date(now.getTime()); d.setHours(0, 0, 0, 0); return d; };
 export const daysUntil = (s, now) => s ? Math.round((toDate(s) - startOfDay(now)) / DAY) : null;
 export const daysSince = (isoTs, now) => Math.floor((now.getTime() - Date.parse(isoTs)) / DAY);
+// Timestamps from different clocks (client `at`, stamp `created`, import `importedAt`) in one comparable form.
+export const isoTime = s => { const t = Date.parse(s); return isNaN(t) ? String(s == null ? '' : s) : new Date(t).toISOString(); };
 export const list = v => Array.isArray(v) ? v : String(v || '').split(',').map(x => x.trim()).filter(Boolean);
 
 export function parseDate(raw, fmt) {

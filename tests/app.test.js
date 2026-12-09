@@ -1,4 +1,5 @@
 const { chromium } = require('playwright');
+const { stampAll } = require('./fake-stamps.js');
 const path = require('path'); const ROOT = path.join(__dirname, '..'); require('fs').mkdirSync(path.join(__dirname, 'output'), { recursive: true }); process.chdir(path.join(__dirname, 'output'));
 const http = require('http'); const fs = require('fs');
 const APP = path.join(ROOT, 'app/access-approvals.html');
@@ -41,13 +42,17 @@ const log = (...a) => console.log(...a);
   const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
   await ctx.addInitScript(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('shared', { create: true }); });
   const a = await ctx.newPage(); watch(a, 'A');
-  await a.goto('http://localhost:8766/');
+  // #golden exposes poll for the fake identity flow: configuration counts once the admin's sign-in is stamped on it
+  const stamp = () => stampAll(a, 'shared', 'anna@example.com');
+  await a.goto('http://localhost:8766/#golden');
   await a.click('[data-action=connect]'); await a.waitForTimeout(300);
   log('setup prompt:', await a.$eval('#modal h3', e => e.textContent));
   await a.click('[data-action=modalYes]'); await a.waitForTimeout(500);
   log('landed on tab:', await a.$eval('nav button.active', e => e.textContent));
+  log('stamped setup events:', await stamp());
   await a.click('[data-action=editPerson]'); await a.fill('#pe-n', 'Anna Keller'); await a.fill('#pe-e', 'anna@example.com');
   await a.check('.pe-r[value=r-lead]'); await a.click('[data-action=savePerson]'); await a.waitForTimeout(300);
+  await stamp();
   log('me set to:', await a.$eval('[data-change=me]', s => s.options[s.selectedIndex].text));
   await a.click('nav [data-tab=import]');
   for (const f of ['sample-rotations.csv', 'sample-requests.json', 'sample-access.xlsx']) {
@@ -63,6 +68,7 @@ const log = (...a) => console.log(...a);
     const btn = await a.$('[data-action=wizCommit]'); log('  commit enabled:', !(await btn.isDisabled()));
     await a.screenshot({ path: 'a-wizard-' + f.split('.')[1] + '.png', fullPage: true });
     await btn.click(); await a.waitForTimeout(500);
+    await stamp();
   }
   log('sources:', await a.$$eval('tbody tr', r => r.length), '| overlay open:', await a.$eval('#overlay', o => o.className), '| toast:', await a.$eval('#toast', t => t.textContent), '| modal:', await a.$eval('#modal', m => m.innerText.slice(0, 200)), '| errors:', JSON.stringify(errors));
   await a.click('nav [data-tab=overview]'); await a.screenshot({ path: 'a-folder-overview.png', fullPage: true });

@@ -1,4 +1,5 @@
 const { chromium } = require('playwright');
+const { stampAll } = require('./fake-stamps.js');
 const path = require('path'); const ROOT = path.join(__dirname, '..'); require('fs').mkdirSync(path.join(__dirname, 'output'), { recursive: true }); process.chdir(path.join(__dirname, 'output'));
 const http = require('http'); const fs = require('fs');
 const APP = path.join(ROOT, 'app/access-approvals.html');
@@ -27,17 +28,24 @@ const log = (...a) => console.log(...a);
   const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
   await ctx.addInitScript(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('flowtest', { create: true }); });
   const a = await ctx.newPage(); watch(a, 'A');
-  await a.goto('http://localhost:8768/'); await a.click('[data-action=connect]'); await a.click('[data-action=modalYes]'); await a.waitForTimeout(400);
+  // Lea sets up the folder and is its admin: the fake identity flow stamps her events (#golden exposes poll)
+  const stamp = () => stampAll(a, 'flowtest', 'lea@example.com');
+  await a.goto('http://localhost:8768/#golden'); await a.click('[data-action=connect]'); await a.click('[data-action=modalYes]'); await a.waitForTimeout(400);
+  await stamp();
   for (const [n, e, r] of [['Lea Brunner', 'lea@example.com', 'r-comms'], ['Marc Weber', 'marc@example.com', 'r-sec']]) {
     await a.click('[data-action=editPerson]'); await a.fill('#pe-n', n); await a.fill('#pe-e', e); await a.check(`.pe-r[value=${r}]`); await a.click('[data-action=savePerson]'); await a.waitForTimeout(250);
+    await stamp();
   }
   await a.selectOption('#s-mode', 'flow'); await a.click('[data-action=saveSettings]'); await a.waitForTimeout(200);
+  await stamp();
   await a.click('nav [data-tab=import]'); await a.setInputFiles('#fileIn', S + 'sample-requests.json'); await a.waitForTimeout(400);
   await a.selectOption('[data-wiz=kind]', 'request'); await a.waitForTimeout(150); await a.fill('[data-wiz=newName]', 'Request portal'); await a.click('[data-action=wizCommit]'); await a.waitForTimeout(400);
+  await stamp();
   await a.click('nav [data-tab=requests]'); await a.click('tbody tr'); await a.waitForTimeout(200);
   const reqId = await a.$eval('#drawer dl dd', e => e.textContent);
   log('folder: opened', reqId, '| approvers hint:', await a.$eval('#drawer', e => (e.innerText.match(/approval for ([^.]*)/) || [])[1]));
   await a.click('[data-action=sendApproval]'); await a.waitForTimeout(300);
+  await stamp();
   const ev = await a.evaluate(async () => { const r = await (await navigator.storage.getDirectory()).getDirectoryHandle('flowtest'); const e = await r.getDirectoryHandle('events'); for await (const [n, h] of e.entries()) { const j = JSON.parse(await (await h.getFile()).text()); if (j.type === 'approval_requested') return { n, j }; } });
   log('request file:', ev.n, '| payload keys:', Object.keys(ev.j.payload).join(','), '| emails:', ev.j.payload.approverEmails.join(';'));
   // simulate the flow: file name exactly as the flow expression builds it (7 fractional digits)
@@ -48,7 +56,8 @@ const log = (...a) => console.log(...a);
     const r = await (await navigator.storage.getDirectory()).getDirectoryHandle('flowtest'); const e = await r.getDirectoryHandle('events');
     const put = async (dir, n, obj) => { const w = await (await dir.getFileHandle(n, { create: true })).createWritable(); await w.write(JSON.stringify(obj)); await w.close(); };
     await put(e, name, body);
-    // a flow result counts only when its file was created by a flow account (settings.flowAccounts) - the stamp says who
+    // a flow result counts only when its file was created by a flow account (settings.flowAccounts) - the stamp says who;
+    // the flowAccounts setting itself counts only from an admin (stamped as Lea below)
     const setAt = new Date(now.getTime() - 1000).toISOString();
     await put(e, setAt.replace(/[:.]/g, '-') + '_lea-brunner_fa12cd34.json', { id: 'fa12cd34', type: 'settings_set', at: setAt, by: 'Lea Brunner', payload: { key: 'flowAccounts', value: ['flow@example.com'] } });
     const stamps = await r.getDirectoryHandle('stamps', { create: true });
@@ -56,7 +65,8 @@ const log = (...a) => console.log(...a);
     window.__flowName = name;
   }, ev.j);
   log('simulated flow file:', await a.evaluate(() => window.__flowName));
-  await a.waitForTimeout(16000);
+  log('stamped as the admin:', await stamp());   // the settings_set; the result already carries the flow's stamp
+  await a.waitForTimeout(500);
   log('drawer after poll:', await a.$eval('#drawer', e => (e.innerText.match(/(Approved|Rejected) via Power Automate[^\n]*/) || ['NOT SHOWN'])[0]));
   log('responder line:', await a.$eval('#drawer', e => (e.innerText.match(/Marc Weber[^\n]*/) || ['-'])[0]));
   await a.click('[data-action=closeDrawer]'); await a.check('[data-change=showAll]');

@@ -271,6 +271,7 @@ function describeEvent(e) {
     case 'person_remove': return `removed a person`;
     case 'role_upsert': return `saved role ${p.name}`;
     case 'role_remove': return `removed a role`;
+    case 'workspace_initialized': return `set up the workspace`;
     case 'approval_requested': return `sent ${what} to approvers (${(p.approverEmails || []).join(', ')})`;
     case 'approval_completed': return `${p.outcome === 'approved' ? 'approved' : 'rejected'} ${what} via Power Automate — ${(p.responses || []).map(r => (r.name || r.email) + ': ' + r.response).join('; ')}`;
     case 'settings_set': return `changed setting ${p.key} to ${typeof p.value === 'object' ? JSON.stringify(p.value) : p.value}`;
@@ -298,7 +299,7 @@ function vActivity() {
 /* ---------- settings ---------- */
 function vSettings() {
   const c = cfg, s = c.settings;
-  const roles = Object.values(c.roles).sort((a, b) => a.name.localeCompare(b.name));
+  const roles = Object.values(c.roles).filter(r => !r.builtIn).sort((a, b) => a.name.localeCompare(b.name));
   const people = Object.values(c.people).sort((a, b) => a.name.localeCompare(b.name));
   const plat = Object.entries(s.platformRotationDays || {}).map(([k, v]) => `${k}=${v}`).join(', ');
   return `<div class="grid2">
@@ -544,7 +545,7 @@ async function saveSettings() {
 }
 function exportConfig() {
   const c = cfg;
-  download(`access-approvals-config-${isoDate(new Date())}.json`, JSON.stringify({ app: 'access-approvals', exportedAt: new Date().toISOString(), settings: c.settings, roles: Object.values(c.roles), people: Object.values(c.people), sources: Object.values(c.sources), aliases: Object.values(c.aliases) }, null, 2), 'application/json');
+  download(`access-approvals-config-${isoDate(new Date())}.json`, JSON.stringify({ app: 'access-approvals', exportedAt: new Date().toISOString(), settings: c.settings, roles: Object.values(c.roles).filter(r => !r.builtIn), people: Object.values(c.people), sources: Object.values(c.sources), aliases: Object.values(c.aliases) }, null, 2), 'application/json');
 }
 async function importConfig(file) {
   try {
@@ -553,7 +554,7 @@ async function importConfig(file) {
     const ok = await confirmModal('Load configuration?', `This adds or updates ${(j.roles || []).length} roles, ${(j.people || []).length} people, ${(j.sources || []).length} sources and ${(j.aliases || []).length} aliases, and sets the rules. Nothing is deleted.`, 'Load');
     if (!ok) return;
     for (const [k, v] of Object.entries(j.settings || {})) if (JSON.stringify(v) !== JSON.stringify(cfg.settings[k])) await emit('settings_set', { key: k, value: v }, { silent: true });
-    for (const r of j.roles || []) await emit('role_upsert', r, { silent: true });
+    for (const r of (j.roles || []).filter(r => r.id !== 'admin')) await emit('role_upsert', r, { silent: true });  // the built-in admin role is never written
     for (const p of j.people || []) await emit('person_upsert', p, { silent: true });
     for (const s of j.sources || []) await emit('source_upsert', s, { silent: true });
     for (const a of j.aliases || []) await emit('alias_set', a, { silent: true });
@@ -612,7 +613,8 @@ async function openFolder(handle) {
   }
   try { await kv.set('dir', handle); } catch {}
   await useStore(fsStore);
-  if (!ws) { for (const r of DEFAULT_ROLES) await emit('role_upsert', r, { silent: true, by: 'setup' }); refresh(); }
+  // the first event of a new workspace: its verified sign-in becomes the first admin (spec 5.5)
+  if (!ws) { await emit('workspace_initialized', {}, { silent: true, by: 'setup' }); for (const r of DEFAULT_ROLES) await emit('role_upsert', r, { silent: true, by: 'setup' }); refresh(); }
   if (!Object.keys(cfg.people).length) { ui.tab = 'settings'; refresh(); toast('Add your team first — then choose who you are at the top right'); }
 }
 
@@ -644,7 +646,7 @@ async function openLists(site) {
   localStorage.setItem('aa_site', ls.site);
   const fresh = plan.some(p => p.key === 'events' && p.list);
   await useStore(ls);
-  if (fresh) { for (const r of DEFAULT_ROLES) await emit('role_upsert', r, { silent: true, by: 'setup' }); refresh(); }
+  if (fresh) { await emit('workspace_initialized', {}, { silent: true, by: 'setup' }); for (const r of DEFAULT_ROLES) await emit('role_upsert', r, { silent: true, by: 'setup' }); refresh(); }
   spAutoMe();
   if (!Object.keys(cfg.people).length) { ui.tab = 'settings'; refresh(); toast('Add your team first — then choose who you are at the top right'); }
 }

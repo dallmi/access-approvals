@@ -70,6 +70,8 @@ class FolderStore {
     await w.write(JSON.stringify(d, null, 1)); await w.close();
   }
   async readWorkspace() { try { return JSON.parse(await (await (await this.root.getFileHandle('workspace.json')).getFile()).text()); } catch { return null; } }
+  // Creates the folders and workspace.json. The caller (openFolder) then emits `workspace_initialized` as the
+  // workspace's first event: the sign-in on that file makes its author the first admin.
   async initWorkspace() {
     for (const p of ['events', 'imports', 'state', 'stamps']) await this.dir(p);
     const w = await (await this.root.getFileHandle('workspace.json', { create: true })).createWritable();

@@ -26,3 +26,21 @@ export function canDecide(c, workflowId, stageId, item, personId, at) {
   if (!approverRoles(c, workflowId, stageId, it, version).some(r => (person.roles || []).includes(r.id))) return { ok: false, reason: 'no-role' };
   return { ok: true };
 }
+
+// Admin rights (spec 5.5). The built-in role `admin` is always present and cannot be removed or redefined;
+// it grants no decisions, only the right to write configuration events.
+export const ADMIN_ROLE = 'admin';
+export const builtInAdminRole = () => ({ id: ADMIN_ROLE, name: 'Admin', description: 'May change the configuration', builtIn: true, grants: [] });
+
+// Does `personId` hold admin? The caller passes the state as of `at` (replay: the rule time of the event).
+// An admin needs an e-mail: without one their configuration could never be verified.
+export function isAdmin(c, personId, at) {
+  const person = personId ? (c.people || {})[personId] : null;
+  return !!person && !!lowerMail(person.email) && (person.roles || []).includes(ADMIN_ROLE) && !!(c.roles || {})[ADMIN_ROLE];
+}
+
+// Everyone who can still administer: people holding admin, plus the bootstrap e-mail while no record carries it yet.
+export function adminCount(c) {
+  const holders = Object.keys(c.people || {}).filter(id => isAdmin(c, id)).length;
+  return holders + (c.admin && c.admin.email && !c.admin.bound ? 1 : 0);
+}
