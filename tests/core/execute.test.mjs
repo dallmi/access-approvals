@@ -129,6 +129,27 @@ test('replay: a tool decision after a valid approval_requested is invalid/sent-t
   assert.equal(c.validity.f1.status, 'pending');
   assert.equal(c.validity.d1.status, 'valid');   // Anna is admin, so her own import does not matter here
 });
+test('replay: the first valid approval_requested stays; a later pending or tampered one does not lift the block', () => {
+  const st = (e, email, o = {}) => ({ eventId: e.id, fileName: e.id + '.json', createdBy: email, modifiedBy: email, created: e.at, modified: e.at, versionLabel: '1.0', stampedAt: e.at, ...o });
+  const req = (id, at) => ev(id, at, 'approval_requested', { itemKey: KEY, approverEmails: [MAIL.marc] });
+  const dec = ev('d1', T(11), 'decision_recorded', { itemKey: KEY, decision: 'approved', byId: 'p-marc' });
+  for (const later of ['pending', 'tampered']) {
+    const evs = [...base(), req('f1', T(10)), req('f2', T(10, 30)), dec];
+    const stamps = { _bootstrap: { admins: [MAIL.anna] }, 'import-i1': st({ id: 'i1', at: T(9) }, MAIL.anna) };
+    evs.forEach(e => { e._file = e.id + '.json'; if (e.id !== 'f2') stamps[e.id] = st(e, e.id === 'd1' ? MAIL.marc : MAIL.anna); });
+    if (later === 'tampered') stamps.f2 = st(evs.find(e => e.id === 'f2'), MAIL.anna, { versionLabel: '2.0' });
+    const c = replay(evs, bundled, stamps, 'stamp', [{ ...imp()[0], _file: 'i1.json' }]);
+    assert.equal(c.validity.f1.status, 'valid', later);
+    assert.equal(c.flow[KEY].requested.eventId, 'f1', later);
+    assert.deepEqual([c.validity.d1.status, c.validity.d1.reason], ['invalid', 'sent-to-flow'], later);
+  }
+  // a valid request after a pending one takes its place
+  const evs = [...base(), req('f1', T(10)), req('f2', T(10, 30))];
+  const stamps = { _bootstrap: { admins: [MAIL.anna] } };
+  evs.forEach(e => { e._file = e.id + '.json'; if (e.id !== 'f1') stamps[e.id] = st(e, MAIL.anna); });
+  const c = replay(evs, bundled, stamps, 'stamp', []);
+  assert.equal(c.flow[KEY].requested.eventId, 'f2');
+});
 test('replay: a flow response still counts under approvalMode flow', () => {
   const done = ev('c1', T(11), 'approval_completed', { itemKey: KEY, outcome: 'approved', responses: [{ email: MAIL.marc, response: 'Approve' }] });
   const c = replay([...base(), ev('m1', T(8, 30), 'settings_set', { key: 'approvalMode', value: 'flow' }), done], bundled, {}, 'demo', imp());
@@ -223,4 +244,40 @@ test('execute never mutates the state it is given', () => {
   run(w, actorOf('marc'), { type: 'decide', itemKey: KEY, decision: 'approved' });
   run(w, actorOf('lea'), { type: 'person_upsert', id: 'p-q', name: 'Q' });
   assert.equal(JSON.stringify([w.cfg, [...w.view.byKey.keys()]]), before);
+});
+
+// Task 9 carry items
+import { executeAll, checkDecide } from '../../core/execute.js';
+test('executeAll writes nothing when any command is refused (no partial configuration)', () => {
+  const w = world([], { mode: 'stamp' });
+  const good = { type: 'role_upsert', id: 'r-x', name: 'X' }, bad = { type: 'role_upsert', id: 'admin', name: 'Admin' };
+  const anna = { id: null, name: 'Anna Keller', email: MAIL.anna, kind: 'person' };
+  assert.deepEqual(executeAll(w, anna, [good, bad, good], opts), { error: 'the admin role is built-in', index: 1 });
+  const ok = executeAll(w, anna, [good, { type: 'alias_set', alias: 'a', canonical: 'b' }], opts);
+  assert.equal(ok.error, undefined);
+  assert.deepEqual(ok.events.map(e => e.type), ['role_upsert', 'alias_set']);
+  // not an admin: the first command already fails, nothing to write
+  assert.equal(executeAll(w, actorOf('lea'), [good], opts).error, 'only admins may change the configuration');
+});
+test('a person holding a role needs an e-mail address', () => {
+  assert.equal(run(world(), actorOf('anna'), { type: 'person_upsert', id: 'p-x', name: 'X', roles: ['r-lead'] }).error, 'a person holding a role needs an e-mail address');
+  assert.equal(run(world(), actorOf('anna'), { type: 'person_upsert', id: 'p-x', name: 'X', roles: [] }).error, undefined);
+  assert.equal(run(world(), actorOf('anna'), { type: 'person_upsert', id: 'p-x', name: 'X', email: 'x@example.com', roles: ['r-lead'] }).error, undefined);
+});
+test('checkDecide uses the approval mode of the pinned definition, like the decide command', () => {
+  // imported before the switch to flow: still decided in the tool
+  let w = world([ev('m1', T(10), 'settings_set', { key: 'approvalMode', value: 'flow' })], { imports: imp(T(9)) });
+  let it = w.view.byKey.get(KEY);
+  assert.deepEqual(checkDecide(w.cfg, it, 'p-marc', 'access-approvals', 'decide', NOW), { ok: true });
+  assert.equal(run(w, actorOf('marc'), { type: 'decide', itemKey: KEY, decision: 'approved' }).error, undefined);
+  // imported after the switch: flow mode
+  w = world([ev('m1', T(8, 30), 'settings_set', { key: 'approvalMode', value: 'flow' })], { imports: imp(T(9)) });
+  it = w.view.byKey.get(KEY);
+  assert.equal(checkDecide(w.cfg, it, 'p-marc', 'access-approvals', 'decide', NOW).reason, 'flow-mode');
+  assert.equal(run(w, actorOf('marc'), { type: 'decide', itemKey: KEY, decision: 'approved' }).error, 'approvals for this workflow are decided via Power Automate');
+  // self and sent
+  w = world();
+  assert.deepEqual(checkDecide(w.cfg, w.view.byKey.get(KEY), 'p-paul', 'access-approvals', 'decide', NOW), { ok: false, reason: 'self', error: 'you cannot decide on your own request' });
+  w = world([ev('f1', T(10), 'approval_requested', { itemKey: KEY, approverEmails: [MAIL.marc] })]);
+  assert.equal(checkDecide(w.cfg, w.view.byKey.get(KEY), 'p-marc', 'access-approvals', 'decide', NOW).reason, 'sent-to-flow');
 });

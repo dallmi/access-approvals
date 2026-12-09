@@ -35,3 +35,12 @@ test('buildDigest matches the golden digest (without generatedAt)', () => {
   assert.equal(generatedAt, g.now);
   assert.deepEqual(got, want);
 });
+
+test('local.counted is the counted approvals of the state (tool and flow), which the pill shows', async () => {
+  const { stageTally } = await import('../../core/workflows.js');
+  const state = replay(g.events, [], {}, 'demo', g.imports);
+  const view = deriveAccess(state, g.imports, now);
+  view.requests.forEach(r => assert.equal(r.local.counted, stageTally(state, 'access-approvals', 'decide', r.key, r.defVersion).approvals, r.key));
+  // the demo's Power Automate approval counts although no tool decision was recorded
+  assert.ok(view.requests.some(r => r.local.counted > r.local.approvals));
+});

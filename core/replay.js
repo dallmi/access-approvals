@@ -226,7 +226,16 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
         break;
       }
       // a marker that a flow was started; it decides nothing, so it shows whatever its sign-in says
-      case 'approval_requested': mark(e, signinValidity(id) || { status: 'valid' }); (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).requested = { at: e.at, by: e.by, approverEmails: p.approverEmails || [], eventId: e.id }; break;
+      // the first valid request stays: a later pending, tampered or conflicting one (e.g. written straight into
+      // events/) must not replace it and so lift the sent-to-flow block; a valid one replaces a non-valid one
+      case 'approval_requested': {
+        const v = signinValidity(id) || { status: 'valid' };
+        mark(e, v);
+        const fl = c.flow[p.itemKey] = c.flow[p.itemKey] || {};
+        const held = fl.requested && (c.validity[fl.requested.eventId] || {}).status === 'valid';
+        if (!fl.requested || (!held && v.status === 'valid')) fl.requested = { at: e.at, by: e.by, approverEmails: p.approverEmails || [], eventId: e.id };
+        break;
+      }
       // the flow is not a decider: its file must come from a flow account, then each response counts as the
       // responder's own decision (matched by e-mail, checked like a decision made at the result's time)
       case 'approval_completed': {

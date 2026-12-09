@@ -503,14 +503,15 @@ function deriveAccess(c, imports, now) {
         it.age = r.requestedAt ? -daysUntil(r.requestedAt, now) : null;
         it.roles = approverRoles(c, 'access-approvals', 'decide', r, it.defVersion);
         // only counted decisions (valid, verified or demo) decide the state: tool decisions and flow responses alike.
-        // local.list and local.approvals show the counted tool decisions; it.uncounted the others with their reason.
+        // local.list and local.approvals show the counted tool decisions; it.uncounted the others with their reason;
+        // local.counted = approvals that count for the state (tool decisions and flow responses), shown in the pill.
         const ds = c.decisions[key] || [];
         const appr = new Set(ds.filter(d => d.decision === 'approved').map(d => d.byId)).size;
         const t = stageTally(c, 'access-approvals', 'decide', key, it.defVersion);
         const fl = c.flow[key] || {};
         it.flow = fl;
         it.uncounted = (c.uncounted || {})[key] || [];
-        it.local = { list: ds, approvals: appr, need: t.need, via: fl.completed ? 'flow' : 'tool',
+        it.local = { list: ds, approvals: appr, counted: t.approvals, need: t.need, via: fl.completed ? 'flow' : 'tool',
           state: t.rejected ? 'rejected' : t.approvals >= t.need ? 'approved'
             : fl.requested && !fl.completed ? 'sent' : t.approvals > 0 ? 'partial' : 'none' };
       } else {
@@ -813,7 +814,16 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
         break;
       }
       // a marker that a flow was started; it decides nothing, so it shows whatever its sign-in says
-      case 'approval_requested': mark(e, signinValidity(id) || { status: 'valid' }); (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).requested = { at: e.at, by: e.by, approverEmails: p.approverEmails || [], eventId: e.id }; break;
+      // the first valid request stays: a later pending, tampered or conflicting one (e.g. written straight into
+      // events/) must not replace it and so lift the sent-to-flow block; a valid one replaces a non-valid one
+      case 'approval_requested': {
+        const v = signinValidity(id) || { status: 'valid' };
+        mark(e, v);
+        const fl = c.flow[p.itemKey] = c.flow[p.itemKey] || {};
+        const held = fl.requested && (c.validity[fl.requested.eventId] || {}).status === 'valid';
+        if (!fl.requested || (!held && v.status === 'valid')) fl.requested = { at: e.at, by: e.by, approverEmails: p.approverEmails || [], eventId: e.id };
+        break;
+      }
       // the flow is not a decider: its file must come from a flow account, then each response counts as the
       // responder's own decision (matched by e-mail, checked like a decision made at the result's time)
       case 'approval_completed': {
@@ -902,7 +912,8 @@ const CONFIG_COMMANDS = {
   workflow_upsert: (p) => { const r = defineWorkflow(p); return r.ok ? null : r.errors.join('; '); },
   source_upsert: (p) => (!p.id || !p.name ? 'source needs an id and a name' : null),
   source_remove: (p) => (!p.id ? 'source id is required' : null),
-  person_upsert: (p) => (!p.id || !String(p.name || \'').trim() ? 'person needs an id and a name' : null),
+  // spec 5.6: deciding and administering need an e-mail (the sign-in is matched by it)
+  person_upsert: (p) => (!p.id || !String(p.name || \'').trim() ? 'person needs an id and a name' : list(p.roles).length && !lower(p.email) ? 'a person holding a role needs an e-mail address' : null),
   person_remove: (p, c) => (!p.id || !c.people[p.id] ? 'unknown person' : null),
   role_upsert: (p) => (p.id === ADMIN_ROLE ? 'the admin role is built-in' : !p.id || !String(p.name || \'').trim() ? 'role needs an id and a name' : null),
   role_remove: (p) => (p.id === ADMIN_ROLE ? 'the admin role is built-in' : !p.id ? 'role id is required' : null),
@@ -985,13 +996,36 @@ function execute(state, actor, command, { now, newId, setup } = {}) {
   const person = who.id ? c.people[who.id] : null;
   if (!person) return fail('unknown person');
   if (cmd.decision !== 'approved' && cmd.decision !== 'rejected') return fail('unknown decision');
-  if (approvalModeOf(c, workflow, it.defVersion) === 'flow') return fail(FLOW_ERROR);
-  if (it.flow && (it.flow.requested || it.flow.completed)) return fail('already sent to approvers');
-  if (it.local && ['approved', 'rejected'].includes(it.local.state)) return fail(REASONS['item-closed']);
-  if ((it.uncounted || []).some(d => d.byId === person.id && d.status === 'pending')) return fail('your earlier decision is still waiting for its sign-in check');
-  const r = canDecide(c, workflow, stage, it, person.id, now);
-  if (!r.ok) return fail(REASONS[r.reason] || r.reason);
+  const r = checkDecide(c, it, person.id, workflow, stage, now);
+  if (!r.ok) return fail(r.error);
   return { events: [event({ itemKey: cmd.itemKey, workflow, stage, decision: cmd.decision, comment: cmd.comment || \'', byId: person.id })] };
+}
+
+// May `personId` decide on the derived item `it` now? The checks of the decide command, shared with the UI so the
+// buttons it offers and the command agree: the approval mode of the definition the item pinned, a request already
+// sent to the flow, a closed item, an own decision still awaiting its sign-in check, then the rules (canDecide).
+// { ok: true } | { ok: false, reason, error }
+function checkDecide(c, it, personId, workflow, stage, now) {
+  const no = (reason, error) => ({ ok: false, reason, error: error || REASONS[reason] || reason });
+  if (approvalModeOf(c, workflow, it.defVersion) === 'flow') return no('flow-mode', FLOW_ERROR);
+  if (it.flow && (it.flow.requested || it.flow.completed)) return no('sent-to-flow', 'already sent to approvers');
+  if (it.local && ['approved', 'rejected'].includes(it.local.state)) return no('item-closed');
+  if ((it.uncounted || []).some(d => d.byId === personId && d.status === 'pending')) return no('awaiting', 'your earlier decision is still waiting for its sign-in check');
+  const r = canDecide(c, workflow, stage, it, personId, now);
+  return r.ok ? { ok: true } : no(r.reason);
+}
+
+// A batch (configuration file, settings form, workflow screen): every command is checked against the same state
+// before anything is written, so a refused command leaves no partial configuration behind.
+// { events, imports } | { error, index } (index of the first refused command)
+function executeAll(state, actor, commands, opts) {
+  const events = [], imports = [];
+  for (let i = 0; i < (commands || []).length; i++) {
+    const r = execute(state, actor, commands[i], opts);
+    if (r.error) return { error: r.error, index: i };
+    events.push(...r.events); imports.push(...(r.imports || []));
+  }
+  return { events, imports };
 }
 (() => {
 'use strict';

@@ -1,6 +1,7 @@
 import { defineWorkflow, approvalModeOf, requiredOf } from './workflows.js';
 import { canDecide, isAdmin, bootstrapAdminsAt, ADMIN_ROLE } from './rules.js';
 import { approverEmailsFor } from './digest.js';
+import { list } from './util.js';
 
 // The command layer (spec 5.7): every write goes through execute(). The browser uses it now, an MCP server later.
 // Pure: it returns what should be written and never writes. Replay stays the authority on what counts; execute is
@@ -36,7 +37,8 @@ const CONFIG_COMMANDS = {
   workflow_upsert: (p) => { const r = defineWorkflow(p); return r.ok ? null : r.errors.join('; '); },
   source_upsert: (p) => (!p.id || !p.name ? 'source needs an id and a name' : null),
   source_remove: (p) => (!p.id ? 'source id is required' : null),
-  person_upsert: (p) => (!p.id || !String(p.name || '').trim() ? 'person needs an id and a name' : null),
+  // spec 5.6: deciding and administering need an e-mail (the sign-in is matched by it)
+  person_upsert: (p) => (!p.id || !String(p.name || '').trim() ? 'person needs an id and a name' : list(p.roles).length && !lower(p.email) ? 'a person holding a role needs an e-mail address' : null),
   person_remove: (p, c) => (!p.id || !c.people[p.id] ? 'unknown person' : null),
   role_upsert: (p) => (p.id === ADMIN_ROLE ? 'the admin role is built-in' : !p.id || !String(p.name || '').trim() ? 'role needs an id and a name' : null),
   role_remove: (p) => (p.id === ADMIN_ROLE ? 'the admin role is built-in' : !p.id ? 'role id is required' : null),
@@ -47,7 +49,7 @@ const CONFIG_COMMANDS = {
 // May this actor write configuration? Mirrors replay's rule at `now`: admin role, bootstrap e-mail, or the
 // author-mode bootstrap e-mail. Demo mode has no admins (replay lets everything through). An empty workspace has
 // nobody yet to check against; its first person record is made by whoever sets it up (replay checks the sign-in).
-function mayConfigure(c, actor, now, setup) {
+export function mayConfigure(c, actor, now, setup) {
   if (setup || c.admin.via === 'demo') return true;
   const person = actor.id ? c.people[actor.id] : null;
   if (person && isAdmin(c, person.id, now)) return true;
@@ -119,11 +121,34 @@ export function execute(state, actor, command, { now, newId, setup } = {}) {
   const person = who.id ? c.people[who.id] : null;
   if (!person) return fail('unknown person');
   if (cmd.decision !== 'approved' && cmd.decision !== 'rejected') return fail('unknown decision');
-  if (approvalModeOf(c, workflow, it.defVersion) === 'flow') return fail(FLOW_ERROR);
-  if (it.flow && (it.flow.requested || it.flow.completed)) return fail('already sent to approvers');
-  if (it.local && ['approved', 'rejected'].includes(it.local.state)) return fail(REASONS['item-closed']);
-  if ((it.uncounted || []).some(d => d.byId === person.id && d.status === 'pending')) return fail('your earlier decision is still waiting for its sign-in check');
-  const r = canDecide(c, workflow, stage, it, person.id, now);
-  if (!r.ok) return fail(REASONS[r.reason] || r.reason);
+  const r = checkDecide(c, it, person.id, workflow, stage, now);
+  if (!r.ok) return fail(r.error);
   return { events: [event({ itemKey: cmd.itemKey, workflow, stage, decision: cmd.decision, comment: cmd.comment || '', byId: person.id })] };
+}
+
+// May `personId` decide on the derived item `it` now? The checks of the decide command, shared with the UI so the
+// buttons it offers and the command agree: the approval mode of the definition the item pinned, a request already
+// sent to the flow, a closed item, an own decision still awaiting its sign-in check, then the rules (canDecide).
+// { ok: true } | { ok: false, reason, error }
+export function checkDecide(c, it, personId, workflow, stage, now) {
+  const no = (reason, error) => ({ ok: false, reason, error: error || REASONS[reason] || reason });
+  if (approvalModeOf(c, workflow, it.defVersion) === 'flow') return no('flow-mode', FLOW_ERROR);
+  if (it.flow && (it.flow.requested || it.flow.completed)) return no('sent-to-flow', 'already sent to approvers');
+  if (it.local && ['approved', 'rejected'].includes(it.local.state)) return no('item-closed');
+  if ((it.uncounted || []).some(d => d.byId === personId && d.status === 'pending')) return no('awaiting', 'your earlier decision is still waiting for its sign-in check');
+  const r = canDecide(c, workflow, stage, it, personId, now);
+  return r.ok ? { ok: true } : no(r.reason);
+}
+
+// A batch (configuration file, settings form, workflow screen): every command is checked against the same state
+// before anything is written, so a refused command leaves no partial configuration behind.
+// { events, imports } | { error, index } (index of the first refused command)
+export function executeAll(state, actor, commands, opts) {
+  const events = [], imports = [];
+  for (let i = 0; i < (commands || []).length; i++) {
+    const r = execute(state, actor, commands[i], opts);
+    if (r.error) return { error: r.error, index: i };
+    events.push(...r.events); imports.push(...(r.imports || []));
+  }
+  return { events, imports };
 }

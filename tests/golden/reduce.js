@@ -8,7 +8,8 @@ function reduceItem(it) {
     daysLeft: it.daysLeft === undefined ? null : it.daysLeft,
     age: it.age === undefined ? null : it.age,
     due: it.due === undefined ? null : it.due,
-    local: it.local === undefined ? null : it.local,
+    // local.counted (Task 9) came after the capture; it is checked against stageTally in parity.test.mjs
+    local: it.local === undefined ? null : (({ counted, ...l }) => l)(it.local),
     assigned: it.assigned ? it.assigned.name : null,
     notesCount: (it.notes || []).length,
     roles: (it.roles || []).map(r => r.id)

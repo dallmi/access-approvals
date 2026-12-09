@@ -51,14 +51,15 @@ export function deriveAccess(c, imports, now) {
         it.age = r.requestedAt ? -daysUntil(r.requestedAt, now) : null;
         it.roles = approverRoles(c, 'access-approvals', 'decide', r, it.defVersion);
         // only counted decisions (valid, verified or demo) decide the state: tool decisions and flow responses alike.
-        // local.list and local.approvals show the counted tool decisions; it.uncounted the others with their reason.
+        // local.list and local.approvals show the counted tool decisions; it.uncounted the others with their reason;
+        // local.counted = approvals that count for the state (tool decisions and flow responses), shown in the pill.
         const ds = c.decisions[key] || [];
         const appr = new Set(ds.filter(d => d.decision === 'approved').map(d => d.byId)).size;
         const t = stageTally(c, 'access-approvals', 'decide', key, it.defVersion);
         const fl = c.flow[key] || {};
         it.flow = fl;
         it.uncounted = (c.uncounted || {})[key] || [];
-        it.local = { list: ds, approvals: appr, need: t.need, via: fl.completed ? 'flow' : 'tool',
+        it.local = { list: ds, approvals: appr, counted: t.approvals, need: t.need, via: fl.completed ? 'flow' : 'tool',
           state: t.rejected ? 'rejected' : t.approvals >= t.need ? 'approved'
             : fl.requested && !fl.completed ? 'sent' : t.approvals > 0 ? 'partial' : 'none' };
       } else {
