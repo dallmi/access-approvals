@@ -606,6 +606,8 @@ async function openFolder(handle) {
   if (perm !== 'granted') { toast('Permission to edit the folder was not granted'); return; }
   const fsStore = new FolderStore(handle);
   const ws = await fsStore.readWorkspace();
+  // only a folder without any event file is new: an unreadable workspace.json (not synced yet) must not re-initialise
+  const fresh = !ws && !(await fsStore.hasEvents());
   if (!ws) {
     const ok = await confirmModal('Set up this folder?', `“${esc(handle.name)}” is not an Access Approvals workspace yet. The tool will create the subfolders <code>events</code>, <code>imports</code> and <code>state</code> and a file <code>workspace.json</code>. Existing files are not touched.`, 'Set up folder');
     if (!ok) return;
@@ -614,7 +616,7 @@ async function openFolder(handle) {
   try { await kv.set('dir', handle); } catch {}
   await useStore(fsStore);
   // the first event of a new workspace: its verified sign-in becomes the first admin (spec 5.5)
-  if (!ws) { await emit('workspace_initialized', {}, { silent: true, by: 'setup' }); for (const r of DEFAULT_ROLES) await emit('role_upsert', r, { silent: true, by: 'setup' }); refresh(); }
+  if (fresh) { await emit('workspace_initialized', {}, { silent: true, by: 'setup' }); for (const r of DEFAULT_ROLES) await emit('role_upsert', r, { silent: true, by: 'setup' }); refresh(); }
   if (!Object.keys(cfg.people).length) { ui.tab = 'settings'; refresh(); toast('Add your team first — then choose who you are at the top right'); }
 }
 

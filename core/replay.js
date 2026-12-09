@@ -64,16 +64,25 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
   // the sign-in without people: status, e-mail and server time do not depend on who is configured
   const signin = e => (dup.has(e.id) && enforced ? conflictOf(e) : resolveIdentity({ people: {} }, e, stamps[e.id], mode));
 
-  // Bootstrap (spec 5.5, ruling R4): the first admin is the verified signer of the earliest of the events that
-  // can start a workspace, workspace_initialized or (legacy logs without it) person_upsert, ordered by the
-  // server's creation time. A later workspace_initialized cannot take over; a first event that is tampered or
-  // in conflict leaves the workspace without admin (fails closed). The bootstrap counts from the start of the log.
-  if (enforced) {
-    const created = e => (mode === 'author' ? (e.account ? e.at : null) : (stamps[e.id] && stamps[e.id].created) || null);
-    const first = events.filter(e => (e.type === 'workspace_initialized' || e.type === 'person_upsert') && created(e))
-      .map(e => ({ e, t: isoTime(created(e)) })).sort((a, b) => a.t.localeCompare(b.t) || tie(a.e, b.e))[0];
-    const id = first && signin(first.e);
-    if (id && id.status === 'verified') c.admin = { email: id.email, eventId: first.e.id, via: first.e.type === 'workspace_initialized' ? 'workspace_initialized' : 'first-person', bound: false };
+  // Bootstrap (spec 5.5, ruling R4), failing closed. Stamp mode: only workspace_initialized events are
+  // candidates; while any of them has no stamp yet there is no admin ("pending"), so a member's stamped event can
+  // never win while the initialiser's stamp is on its way; otherwise the earliest verified one by the stamp's
+  // `created` wins (tampered / conflicting ones are no candidates: re-initialising is the recovery). No
+  // workspace_initialized at all: no admin (legacy folders get one written by an admin once the flow is live).
+  // Author mode (lists) keeps the earlier rule: the earliest of workspace_initialized and person_upsert by `at`.
+  // The bootstrap e-mail counts from the start of the log.
+  if (mode === 'stamp') {
+    const inits = events.filter(e => e.type === 'workspace_initialized');
+    if (inits.some(e => signin(e).status === 'pending')) c.admin.via = 'pending';
+    else {
+      const first = inits.filter(e => signin(e).status === 'verified').map(e => ({ e, t: isoTime(signin(e).time) })).sort((x, y) => x.t.localeCompare(y.t) || tie(x.e, y.e))[0];
+      if (first) c.admin = { email: signin(first.e).email, eventId: first.e.id, via: 'workspace_initialized', bound: false };
+    }
+  } else if (mode === 'author') {
+    const first = events.filter(e => (e.type === 'workspace_initialized' || e.type === 'person_upsert') && e.account)
+      .sort((x, y) => isoTime(x.at).localeCompare(isoTime(y.at)) || tie(x, y))[0];
+    const id = first && signin(first);
+    if (id && id.status === 'verified') c.admin = { email: id.email, eventId: first.id, via: first.type === 'workspace_initialized' ? 'workspace_initialized' : 'first-person', bound: false };
   }
   // a configuration event counts only from a verified admin at its rule time: a person holding admin, or the
   // bootstrap e-mail while no person record carries it yet

@@ -637,16 +637,25 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   // the sign-in without people: status, e-mail and server time do not depend on who is configured
   const signin = e => (dup.has(e.id) && enforced ? conflictOf(e) : resolveIdentity({ people: {} }, e, stamps[e.id], mode));
 
-  // Bootstrap (spec 5.5, ruling R4): the first admin is the verified signer of the earliest of the events that
-  // can start a workspace, workspace_initialized or (legacy logs without it) person_upsert, ordered by the
-  // server's creation time. A later workspace_initialized cannot take over; a first event that is tampered or
-  // in conflict leaves the workspace without admin (fails closed). The bootstrap counts from the start of the log.
-  if (enforced) {
-    const created = e => (mode === 'author' ? (e.account ? e.at : null) : (stamps[e.id] && stamps[e.id].created) || null);
-    const first = events.filter(e => (e.type === 'workspace_initialized' || e.type === 'person_upsert') && created(e))
-      .map(e => ({ e, t: isoTime(created(e)) })).sort((a, b) => a.t.localeCompare(b.t) || tie(a.e, b.e))[0];
-    const id = first && signin(first.e);
-    if (id && id.status === 'verified') c.admin = { email: id.email, eventId: first.e.id, via: first.e.type === 'workspace_initialized' ? 'workspace_initialized' : 'first-person', bound: false };
+  // Bootstrap (spec 5.5, ruling R4), failing closed. Stamp mode: only workspace_initialized events are
+  // candidates; while any of them has no stamp yet there is no admin ("pending"), so a member's stamped event can
+  // never win while the initialiser's stamp is on its way; otherwise the earliest verified one by the stamp's
+  // `created` wins (tampered / conflicting ones are no candidates: re-initialising is the recovery). No
+  // workspace_initialized at all: no admin (legacy folders get one written by an admin once the flow is live).
+  // Author mode (lists) keeps the earlier rule: the earliest of workspace_initialized and person_upsert by `at`.
+  // The bootstrap e-mail counts from the start of the log.
+  if (mode === 'stamp') {
+    const inits = events.filter(e => e.type === 'workspace_initialized');
+    if (inits.some(e => signin(e).status === 'pending')) c.admin.via = 'pending';
+    else {
+      const first = inits.filter(e => signin(e).status === 'verified').map(e => ({ e, t: isoTime(signin(e).time) })).sort((x, y) => x.t.localeCompare(y.t) || tie(x.e, y.e))[0];
+      if (first) c.admin = { email: signin(first.e).email, eventId: first.e.id, via: 'workspace_initialized', bound: false };
+    }
+  } else if (mode === 'author') {
+    const first = events.filter(e => (e.type === 'workspace_initialized' || e.type === 'person_upsert') && e.account)
+      .sort((x, y) => isoTime(x.at).localeCompare(isoTime(y.at)) || tie(x, y))[0];
+    const id = first && signin(first);
+    if (id && id.status === 'verified') c.admin = { email: id.email, eventId: first.id, via: first.type === 'workspace_initialized' ? 'workspace_initialized' : 'first-person', bound: false };
   }
   // a configuration event counts only from a verified admin at its rule time: a person holding admin, or the
   // bootstrap e-mail while no person record carries it yet
@@ -1038,8 +1047,15 @@ class FolderStore {
     await w.write(JSON.stringify(d, null, 1)); await w.close();
   }
   async readWorkspace() { try { return JSON.parse(await (await (await this.root.getFileHandle('workspace.json')).getFile()).text()); } catch { return null; } }
-  // Creates the folders and workspace.json. The caller (openFolder) then emits `workspace_initialized` as the
-  // workspace's first event: the sign-in on that file makes its author the first admin.
+  // Does the folder already hold event files? Then it is an existing workspace (e.g. workspace.json not synced yet).
+  async hasEvents() {
+    let dh;
+    try { dh = await this.dir('events', false); } catch { return false; }
+    for await (const [, h] of dh.entries()) if (h.kind === 'file') return true;
+    return false;
+  }
+  // Creates the folders and workspace.json. For a truly new workspace (no event files) the caller (openFolder) then
+  // emits `workspace_initialized` as its first event: the stamped sign-in on that file makes its author the first admin.
   async initWorkspace() {
     for (const p of ['events', 'imports', 'state', 'stamps']) await this.dir(p);
     const w = await (await this.root.getFileHandle('workspace.json', { create: true })).createWritable();
@@ -1873,6 +1889,8 @@ async function openFolder(handle) {
   if (perm !== 'granted') { toast('Permission to edit the folder was not granted'); return; }
   const fsStore = new FolderStore(handle);
   const ws = await fsStore.readWorkspace();
+  // only a folder without any event file is new: an unreadable workspace.json (not synced yet) must not re-initialise
+  const fresh = !ws && !(await fsStore.hasEvents());
   if (!ws) {
     const ok = await confirmModal('Set up this folder?', `\u201c${esc(handle.name)}\u201d is not an Access Approvals workspace yet. The tool will create the subfolders <code>events</code>, <code>imports</code> and <code>state</code> and a file <code>workspace.json</code>. Existing files are not touched.`, 'Set up folder');
     if (!ok) return;
@@ -1881,7 +1899,7 @@ async function openFolder(handle) {
   try { await kv.set('dir', handle); } catch {}
   await useStore(fsStore);
   // the first event of a new workspace: its verified sign-in becomes the first admin (spec 5.5)
-  if (!ws) { await emit('workspace_initialized', {}, { silent: true, by: 'setup' }); for (const r of DEFAULT_ROLES) await emit('role_upsert', r, { silent: true, by: 'setup' }); refresh(); }
+  if (fresh) { await emit('workspace_initialized', {}, { silent: true, by: 'setup' }); for (const r of DEFAULT_ROLES) await emit('role_upsert', r, { silent: true, by: 'setup' }); refresh(); }
   if (!Object.keys(cfg.people).length) { ui.tab = 'settings'; refresh(); toast('Add your team first \u2014 then choose who you are at the top right'); }
 }
 
@@ -3104,7 +3122,7 @@ An identity holds `email` (trimmed, lower-cased), `personId` (the person whose e
 - A decision (`decision_recorded`) counts only when valid: sign-in `verified` (or `demo`), counted for the signed-in person (never the label), and `canDecide` (`core/rules.js`) allows it at its rule time, against the people and roles of that time and the import latest at that time. Reasons: `conflict`, `unknown-person`, `unknown-decision`, `unknown-item`, `no-email`, `self`, `already-decided`, `item-closed`, `no-role`. Separation-of-duty switches come from the item's pinned definition (`sod`).
 - A flow result (`approval_completed`) counts only when its file was created by an account in `settings.flowAccounts` (else `invalid/not-flow-account`); each response then counts as the responder's own decision, matched by e-mail and checked like a decision.
 - Configuration events (`workspace_initialized`, `settings_set`, `workflow_upsert`, `source_*`, `person_*`, `role_*`, `alias_*`) are **applied only when valid**: sign-in `verified` and the signed-in person holds `admin` at the event's rule time. Otherwise they are kept, marked and ignored: `pending` (no stamp yet; applied once the stamp arrives), `tampered`, `invalid/conflict`, `invalid/not-admin`, `invalid/last-admin` (the change would leave nobody holding admin), `invalid/built-in` (`role_upsert`/`role_remove` of `admin`), `invalid/bad-definition`. People therefore come only from applied person events. Demo mode applies configuration as before.
-- First admin (bootstrap): the verified sign-in of the earliest event, by the stamp's `created`, of type `workspace_initialized` or (logs without one) `person_upsert`; `author` mode uses `at`. The tool writes `workspace_initialized` right after it sets up a folder or lists. That e-mail is admin from the start of the log; the first person record carrying it holds `admin` from then on (`State.admin = { email, eventId, via, bound }`). If that earliest event is tampered or in conflict, the workspace has no admin until repaired (fails closed); a `workspace_initialized` written later cannot take over.
+- First admin (bootstrap), failing closed. Stamp mode: only `workspace_initialized` events are candidates. While any of them has no stamp yet there is no admin (`State.admin.via = "pending"`). Otherwise the earliest verified one by the stamp's `created` wins; tampered or conflicting ones are no candidates. Without any `workspace_initialized` there is no admin. Author mode (lists) keeps the earliest of `workspace_initialized` and `person_upsert` by `at`; demo enforces nothing. The tool writes `workspace_initialized` only into a folder without any event file (or fresh lists). The winning e-mail is admin from the start of the log; the first person record carrying it holds `admin` from then on (`State.admin = { email, eventId, via, bound }`). **Setup order:** set up the identity stamp flow first, then initialise the folder. For an existing folder an admin writes `workspace_initialized` after the flow is live; re-initialising is also the recovery when the first one is tampered or in conflict (see `power-automate/identity-stamp-flow.md`).
 
 ## Storage in SharePoint lists (Option A)
 
@@ -5010,6 +5028,15 @@ Stamps are only worth something if people cannot write them. A site owner can se
 5. Check with a normal member account: the folder opens, files can be read, but a file cannot be added or edited.
 
 OneDrive then syncs `stamps/` down read-only to the members. The tool never writes into it.
+
+## Setup order (who becomes admin)
+
+The first admin is whoever signed the workspace's `workspace_initialized` event, as the stamp says. The flow's trigger does not backfill files that existed before the flow, so the order matters:
+
+1. **Set up and test this flow first** (and protect `stamps/`).
+2. **Then initialise the folder** in the tool ("Set up this folder?"). The tool writes `workspace_initialized` only into a folder without any event file. Once its stamp arrives (a few minutes), that person is admin and their configuration counts.
+3. **Existing folder** (set up before the flow was live): after the flow is live, the intended admin saves a file into `events/` from their own synced folder, named like `2026-12-09T10-00-00-000Z_setup_init0001.json` with the content `{ "id": "init0001", "type": "workspace_initialized", "at": "2026-12-09T10:00:00.000Z", "by": "setup", "payload": {} }`. The tool has no button for this yet. Until a stamped `workspace_initialized` exists, nobody is admin and no configuration counts.
+4. **Recovery:** if the first `workspace_initialized` is tampered with or in conflict, it is ignored; re-initialising (step 3) restores an admin. While any `workspace_initialized` still has no stamp, nobody is admin, so a member's own event cannot win the race.
 
 ## Residual risk
 

@@ -15,7 +15,9 @@ const MAIL = { anna: 'anna.keller@example.com', marc: 'marc.weber@example.com', 
 const ev = (id, at, type, payload, by = 'Admin') => ({ id, at, type, by, payload, _file: id + '.json' });
 const stampOf = (e, email, created = e.at, o = {}) => ({ eventId: e.id, fileName: e._file, createdBy: email, modifiedBy: email, created, modified: created, versionLabel: '1.0', stampedAt: created, ...o });
 const person = (id, name, roles, at = '2026-03-01T08:10:00.000Z', extra = {}) => ev('p-' + id, at, 'person_upsert', { id, name, email: MAIL[id], roles, ...extra });
+// the admin initialised the workspace (stamped below like every setup event), so the admin's configuration counts
 const setup = () => [
+  ev('ws', '2026-03-01T07:00:00.000Z', 'workspace_initialized', {}, 'setup'),
   ev('r1', '2026-03-01T08:00:00.000Z', 'role_upsert', { id: 'r-lead', name: 'Lead', requestTypes: ['*'], platforms: ['*'] }),
   ev('r2', '2026-03-01T08:00:01.000Z', 'role_upsert', { id: 'r-comms', name: 'Comms', requestTypes: ['New access'], platforms: ['*'] }),
   person('anna', 'Anna Keller', ['r-lead']), person('marc', 'Marc Weber', ['r-lead']), person('lea', 'Lea Brunner', ['r-comms']),

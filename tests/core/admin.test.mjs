@@ -134,9 +134,9 @@ test('judged at stamp time: an earlier `at` than the admin grant, stamped after 
   assert.deepEqual(r.state.validity.b, { status: 'invalid', reason: 'not-admin' });
 });
 
-test('bootstrap fallback: without workspace_initialized the signer of the earliest person_upsert is admin', () => {
-  const base = setup().filter(e => e.id !== 'ws');
-  const { state } = run([role('x', T(10), 'jon')], { base });
+test('bootstrap fallback (author mode): without workspace_initialized the signer of the earliest person_upsert is admin', () => {
+  const base = setup().filter(e => e.id !== 'ws').map(e => ({ ...e, account: MAIL[e.signer] }));
+  const { state } = run([{ ...role('x', T(10), 'jon'), account: MAIL.jon }], { base, mode: 'author' });
   assert.equal(state.admin.email, MAIL.anna);
   assert.equal(state.admin.via, 'first-person');
   assert.deepEqual(state.validity.r1, { status: 'valid' });   // before the first person_upsert: legacy logs count from the start
@@ -144,9 +144,9 @@ test('bootstrap fallback: without workspace_initialized the signer of the earlie
   assert.deepEqual(state.validity.x, { status: 'invalid', reason: 'not-admin' });
 });
 
-test('a workspace_initialized written later by a member does not take over a legacy log', () => {
-  const base = setup().filter(e => e.id !== 'ws');
-  const { state } = run([init('jon', T(10)), role('x', T(10, 5), 'jon')], { base });
+test('author mode: a workspace_initialized written later by a member does not take over a legacy log', () => {
+  const base = setup().filter(e => e.id !== 'ws').map(e => ({ ...e, account: MAIL[e.signer] }));
+  const { state } = run([{ ...init('jon', T(10)), account: MAIL.jon }, { ...role('x', T(10, 5), 'jon'), account: MAIL.jon }], { base, mode: 'author' });
   assert.equal(state.admin.email, MAIL.anna);
   assert.deepEqual(state.validity.ws, { status: 'invalid', reason: 'not-admin' });
   assert.deepEqual(state.validity.x, { status: 'invalid', reason: 'not-admin' });
@@ -158,6 +158,49 @@ test('a tampered first workspace_initialized leaves the workspace without admin 
   assert.equal(state.admin.email, null);
   assert.deepEqual(state.validity.ws, { status: 'tampered' });
   assert.equal(state.people.anna, undefined);
+});
+
+test('stamp mode without any workspace_initialized: no admin, no configuration applied', () => {
+  const { state } = run([], { base: setup().filter(e => e.id !== 'ws') });
+  assert.equal(state.admin.email, null);
+  assert.equal(state.people.anna, undefined);
+  assert.deepEqual(state.validity.r1, { status: 'invalid', reason: 'not-admin' });
+});
+
+test('initialiser\'s workspace_initialized unstamped + a member\'s stamped one: no admin, member\'s configuration not applied', () => {
+  const jonInit = init('jon', T(7, 30)); jonInit.id = 'ws-j'; jonInit._file = 'ws-j.json';
+  const fa = ev('fa', T(10), 'settings_set', { key: 'flowAccounts', value: [MAIL.jon] }, 'jon');
+  const jonSelf = ev('pj', T(10, 1), 'person_upsert', { id: 'jon', name: 'Jon Meier', email: MAIL.jon, roles: ['admin'] }, 'jon');
+  const pending = run([jonInit, fa, jonSelf], { unstamped: ['ws'] });
+  assert.equal(pending.state.admin.email, null);
+  assert.equal(pending.state.admin.via, 'pending');
+  assert.deepEqual(pending.state.validity.fa, { status: 'invalid', reason: 'not-admin' });
+  assert.deepEqual(pending.state.validity.pj, { status: 'invalid', reason: 'not-admin' });
+  assert.equal(pending.state.settings.flowAccounts, undefined);
+  assert.equal(pending.state.people.anna, undefined);
+  // once the initialiser's stamp arrives, the earliest verified workspace_initialized wins: Anna
+  const stamped = run([jonInit, fa, jonSelf]);
+  assert.equal(stamped.state.admin.email, MAIL.anna);
+  assert.deepEqual(stamped.state.validity.fa, { status: 'invalid', reason: 'not-admin' });
+  assert.equal(stamped.state.settings.flowAccounts, undefined);
+  assert.ok(stamped.state.people.anna.roles.includes('admin'));
+});
+
+test('initialiser\'s workspace_initialized unstamped + a member\'s stamped person_upsert: no admin', () => {
+  const early = ev('pj', T(6), 'person_upsert', { id: 'jon', name: 'Jon Meier', email: MAIL.jon, roles: ['admin'] }, 'jon');
+  const { state } = run([early, role('x', T(10), 'jon')], { unstamped: ['ws'] });
+  assert.equal(state.admin.email, null);
+  assert.deepEqual(state.validity.pj, { status: 'invalid', reason: 'not-admin' });
+  assert.deepEqual(state.validity.x, { status: 'invalid', reason: 'not-admin' });
+  assert.equal(state.people.jon, undefined);
+});
+
+test('a tampered first workspace_initialized is no candidate: re-initialisation by the admin recovers', () => {
+  const ws = init(), again = init('anna', T(12)); again.id = 'ws2'; again._file = 'ws2.json';
+  const { state } = run([again, role('y', T(12, 5), 'anna')], { stamps: { ws: stampOf(ws, MAIL.anna, ws.at, { versionLabel: '2.0' }) } });
+  assert.equal(state.admin.email, MAIL.anna);
+  assert.equal(state.admin.eventId, 'ws2');
+  assert.deepEqual(state.validity.y, { status: 'valid' });
 });
 
 test('demo mode: configuration applies as before, no admin needed', () => {

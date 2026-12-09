@@ -4,10 +4,11 @@ import { replay } from '../../core/replay.js';
 import { resolveIdentity } from '../../core/identity.js';
 
 const ev = (id, at, type, payload, by = 'Anna Keller') => ({ id, at, type, by, payload });
-// people come only from configuration a verified admin made (Task 7): Anna writes both records, so she is the
-// first admin (earliest person_upsert); `account` is her sign-in in author mode
+// people come only from configuration a verified admin made (Task 7): Anna initialised the workspace and writes
+// both records (stamp mode: her workspace_initialized; author mode: her earliest person_upsert, `account` = her sign-in)
 const asAnna = e => ({ ...e, _file: e.id + '.json', account: 'anna.keller@example.com' });
 const people = [
+  asAnna(ev('ws', '2025-12-31T00:00:00Z', 'workspace_initialized', {})),
   asAnna(ev('p1', '2026-01-01T00:00:00Z', 'person_upsert', { id: 'anna', name: 'Anna Keller', email: 'anna.keller@example.com', roles: [] })),
   asAnna(ev('p2', '2026-01-01T00:00:01Z', 'person_upsert', { id: 'lea', name: 'Lea Brunner', email: 'lea.brunner@example.com', roles: [] }))
 ];

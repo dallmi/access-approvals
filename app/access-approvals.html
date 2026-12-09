@@ -485,16 +485,25 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   // the sign-in without people: status, e-mail and server time do not depend on who is configured
   const signin = e => (dup.has(e.id) && enforced ? conflictOf(e) : resolveIdentity({ people: {} }, e, stamps[e.id], mode));
 
-  // Bootstrap (spec 5.5, ruling R4): the first admin is the verified signer of the earliest of the events that
-  // can start a workspace, workspace_initialized or (legacy logs without it) person_upsert, ordered by the
-  // server's creation time. A later workspace_initialized cannot take over; a first event that is tampered or
-  // in conflict leaves the workspace without admin (fails closed). The bootstrap counts from the start of the log.
-  if (enforced) {
-    const created = e => (mode === 'author' ? (e.account ? e.at : null) : (stamps[e.id] && stamps[e.id].created) || null);
-    const first = events.filter(e => (e.type === 'workspace_initialized' || e.type === 'person_upsert') && created(e))
-      .map(e => ({ e, t: isoTime(created(e)) })).sort((a, b) => a.t.localeCompare(b.t) || tie(a.e, b.e))[0];
-    const id = first && signin(first.e);
-    if (id && id.status === 'verified') c.admin = { email: id.email, eventId: first.e.id, via: first.e.type === 'workspace_initialized' ? 'workspace_initialized' : 'first-person', bound: false };
+  // Bootstrap (spec 5.5, ruling R4), failing closed. Stamp mode: only workspace_initialized events are
+  // candidates; while any of them has no stamp yet there is no admin ("pending"), so a member's stamped event can
+  // never win while the initialiser's stamp is on its way; otherwise the earliest verified one by the stamp's
+  // `created` wins (tampered / conflicting ones are no candidates: re-initialising is the recovery). No
+  // workspace_initialized at all: no admin (legacy folders get one written by an admin once the flow is live).
+  // Author mode (lists) keeps the earlier rule: the earliest of workspace_initialized and person_upsert by `at`.
+  // The bootstrap e-mail counts from the start of the log.
+  if (mode === 'stamp') {
+    const inits = events.filter(e => e.type === 'workspace_initialized');
+    if (inits.some(e => signin(e).status === 'pending')) c.admin.via = 'pending';
+    else {
+      const first = inits.filter(e => signin(e).status === 'verified').map(e => ({ e, t: isoTime(signin(e).time) })).sort((x, y) => x.t.localeCompare(y.t) || tie(x.e, y.e))[0];
+      if (first) c.admin = { email: signin(first.e).email, eventId: first.e.id, via: 'workspace_initialized', bound: false };
+    }
+  } else if (mode === 'author') {
+    const first = events.filter(e => (e.type === 'workspace_initialized' || e.type === 'person_upsert') && e.account)
+      .sort((x, y) => isoTime(x.at).localeCompare(isoTime(y.at)) || tie(x, y))[0];
+    const id = first && signin(first);
+    if (id && id.status === 'verified') c.admin = { email: id.email, eventId: first.id, via: first.type === 'workspace_initialized' ? 'workspace_initialized' : 'first-person', bound: false };
   }
   // a configuration event counts only from a verified admin at its rule time: a person holding admin, or the
   // bootstrap e-mail while no person record carries it yet
@@ -886,8 +895,15 @@ class FolderStore {
     await w.write(JSON.stringify(d, null, 1)); await w.close();
   }
   async readWorkspace() { try { return JSON.parse(await (await (await this.root.getFileHandle('workspace.json')).getFile()).text()); } catch { return null; } }
-  // Creates the folders and workspace.json. The caller (openFolder) then emits `workspace_initialized` as the
-  // workspace's first event: the sign-in on that file makes its author the first admin.
+  // Does the folder already hold event files? Then it is an existing workspace (e.g. workspace.json not synced yet).
+  async hasEvents() {
+    let dh;
+    try { dh = await this.dir('events', false); } catch { return false; }
+    for await (const [, h] of dh.entries()) if (h.kind === 'file') return true;
+    return false;
+  }
+  // Creates the folders and workspace.json. For a truly new workspace (no event files) the caller (openFolder) then
+  // emits `workspace_initialized` as its first event: the stamped sign-in on that file makes its author the first admin.
   async initWorkspace() {
     for (const p of ['events', 'imports', 'state', 'stamps']) await this.dir(p);
     const w = await (await this.root.getFileHandle('workspace.json', { create: true })).createWritable();
@@ -1721,6 +1737,8 @@ async function openFolder(handle) {
   if (perm !== 'granted') { toast('Permission to edit the folder was not granted'); return; }
   const fsStore = new FolderStore(handle);
   const ws = await fsStore.readWorkspace();
+  // only a folder without any event file is new: an unreadable workspace.json (not synced yet) must not re-initialise
+  const fresh = !ws && !(await fsStore.hasEvents());
   if (!ws) {
     const ok = await confirmModal('Set up this folder?', `“${esc(handle.name)}” is not an Access Approvals workspace yet. The tool will create the subfolders <code>events</code>, <code>imports</code> and <code>state</code> and a file <code>workspace.json</code>. Existing files are not touched.`, 'Set up folder');
     if (!ok) return;
@@ -1729,7 +1747,7 @@ async function openFolder(handle) {
   try { await kv.set('dir', handle); } catch {}
   await useStore(fsStore);
   // the first event of a new workspace: its verified sign-in becomes the first admin (spec 5.5)
-  if (!ws) { await emit('workspace_initialized', {}, { silent: true, by: 'setup' }); for (const r of DEFAULT_ROLES) await emit('role_upsert', r, { silent: true, by: 'setup' }); refresh(); }
+  if (fresh) { await emit('workspace_initialized', {}, { silent: true, by: 'setup' }); for (const r of DEFAULT_ROLES) await emit('role_upsert', r, { silent: true, by: 'setup' }); refresh(); }
   if (!Object.keys(cfg.people).length) { ui.tab = 'settings'; refresh(); toast('Add your team first — then choose who you are at the top right'); }
 }
 

@@ -87,6 +87,15 @@ Stamps are only worth something if people cannot write them. A site owner can se
 
 OneDrive then syncs `stamps/` down read-only to the members. The tool never writes into it.
 
+## Setup order (who becomes admin)
+
+The first admin is whoever signed the workspace's `workspace_initialized` event, as the stamp says. The flow's trigger does not backfill files that existed before the flow, so the order matters:
+
+1. **Set up and test this flow first** (and protect `stamps/`).
+2. **Then initialise the folder** in the tool ("Set up this folder?"). The tool writes `workspace_initialized` only into a folder without any event file. Once its stamp arrives (a few minutes), that person is admin and their configuration counts.
+3. **Existing folder** (set up before the flow was live): after the flow is live, the intended admin saves a file into `events/` from their own synced folder, named like `2026-12-09T10-00-00-000Z_setup_init0001.json` with the content `{ "id": "init0001", "type": "workspace_initialized", "at": "2026-12-09T10:00:00.000Z", "by": "setup", "payload": {} }`. The tool has no button for this yet. Until a stamped `workspace_initialized` exists, nobody is admin and no configuration counts.
+4. **Recovery:** if the first `workspace_initialized` is tampered with or in conflict, it is ignored; re-initialising (step 3) restores an admin. While any `workspace_initialized` still has no stamp, nobody is admin, so a member's own event cannot win the race.
+
 ## Residual risk
 
 Whoever owns the flow's account could write stamps. Acceptable and documented for the proof of concept. For operation the flow runs under a dedicated service account, or the check moves to the later server with its own sign-in.
