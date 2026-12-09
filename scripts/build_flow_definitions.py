@@ -1,0 +1,293 @@
+"""Write the flow definitions in power-automate/definitions/ for the flow factory.
+
+The definitions follow the build tables in power-automate/identity-stamp-flow.md,
+approval-flow.md and reminder-flow.md. They hold the placeholders __SITE_URL__,
+__LIBRARY__ and __FOLDER__; power-automate/scripts/prepare_flows.py fills them on the
+work machine, so no address of the tenant is in the repository.
+
+Rules for definitions the factory accepts (learned in the real environment, 2026-12-09):
+connector actions are OpenApiConnection with host.connectionReferenceName, no
+"authentication" property; connectionReferences is a list of {id, source}.
+
+Run: python3 scripts/build_flow_definitions.py           write the files
+     python3 scripts/build_flow_definitions.py --check   exit 1 if they are outdated
+"""
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "power-automate" / "definitions"
+
+API = "/providers/Microsoft.PowerApps/apis/"
+SCHEMA = "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#"
+ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+
+def conn(api, operation, parameters, run_after=None):
+    return {"type": "OpenApiConnection",
+            "inputs": {"host": {"connectionReferenceName": api, "connectionName": api,
+                                "operationId": operation, "apiId": API + api},
+                       "parameters": parameters},
+            "runAfter": run_after or {}}
+
+
+def after(name):
+    return {name: ["Succeeded"]}
+
+
+def compose(inputs, run_after):
+    return {"type": "Compose", "inputs": inputs, "runAfter": run_after}
+
+
+def condition(expression, yes, no, run_after):
+    return {"type": "If", "expression": expression,
+            "actions": yes, "else": {"actions": no}, "runAfter": run_after}
+
+
+def sp_file_trigger(operation, folder):
+    return {"type": "OpenApiConnection",
+            "recurrence": {"interval": 1, "frequency": "Minute"},
+            "splitOn": "@triggerOutputs()?['body/value']",
+            "inputs": {"host": {"connectionReferenceName": "shared_sharepointonline",
+                                "connectionName": "shared_sharepointonline",
+                                "operationId": operation, "apiId": API + "shared_sharepointonline"},
+                       "parameters": {"dataset": "__SITE_URL__", "table": "__LIBRARY__",
+                                      "folderPath": "__FOLDER__/" + folder}}}
+
+
+def read_json_file(action, file_id_expr, run_after):
+    """Get file content (always as binary) and parse it: two actions."""
+    return {
+        action: conn("shared_sharepointonline", "GetFileContent",
+                     {"dataset": "__SITE_URL__", "id": file_id_expr, "inferContentType": False}, run_after),
+    }
+
+
+def parsed(action):
+    return f"@json(base64ToString(body('{action}')?['$content']))"
+
+
+def definition(triggers, actions):
+    return {"$schema": SCHEMA, "contentVersion": "1.0.0.0",
+            "parameters": {"$connections": {"defaultValue": {}, "type": "Object"},
+                           "$authentication": {"defaultValue": {}, "type": "SecureObject"}},
+            "triggers": triggers, "actions": actions}
+
+
+def flow(name, apis, triggers, actions):
+    return {"displayName": name,
+            "connectionReferences": [{"id": API + a, "source": "Embedded"} for a in apis],
+            "definition": definition(triggers, actions)}
+
+
+# ------------------------------------------------------------------ identity stamp (events/ and imports/)
+def identity_stamp(kind):
+    folder, key, prefix = ("events", "event", "") if kind == "events" else ("imports", "import", "import-")
+    T = "triggerOutputs()?['body/{0}']".format
+    eid = "string(outputs('Event')?['id'])"
+    stamp_name = f"concat('{prefix}', {eid}, '.json')"
+    base = {
+        "eventId": f"@{{{eid}}}",
+        "fileName": "@{" + T("{FilenameWithExtension}") + "}",
+        "itemId": "@{" + T("ID") + "}",
+        "createdBy": "@{toLower(" + T("Author/Email") + ")}",
+        "modifiedBy": "@{toLower(" + T("Editor/Email") + ")}",
+        "created": "@{" + T("Created") + "}",
+        "modified": "@{" + T("Modified") + "}",
+        "versionLabel": "@{" + T("{VersionNumber}") + "}",
+        "stampedAt": "@{utcNow()}",
+    }
+    stamp = dict(base, **{key: "@outputs('Event')"})
+    update = ("@setProperty(setProperty(setProperty(setProperty(setProperty(outputs('Old'), "
+              "'modifiedBy', toLower(" + T("Editor/Email") + ")), "
+              "'modified', " + T("Modified") + "), "
+              "'versionLabel', string(" + T("{VersionNumber}") + ")), "
+              "'stampedAt', utcNow()), "
+              "'replaced', or(equals(outputs('Old')?['replaced'], true), "
+              "not(equals(string(outputs('Old')?['itemId']), string(" + T("ID") + ")))))")
+
+    def create(name, content, run_after):
+        return {name: conn("shared_sharepointonline", "CreateFile",
+                           {"dataset": "__SITE_URL__", "folderPath": "__FOLDER__/stamps",
+                            "name": "@" + stamp_name, "body": f"@string(outputs('{content}'))"}, run_after)}
+
+    stamp_exists = {
+        "Get_stamp_content": conn("shared_sharepointonline", "GetFileContent",
+                                  {"dataset": "__SITE_URL__", "id": "@first(body('Find_stamp')?['value'])?['{Identifier}']",
+                                   "inferContentType": False}),
+        "Old": compose(parsed("Get_stamp_content"), after("Get_stamp_content")),
+        "Same_file": condition(
+            {"and": [{"equals": ["@outputs('Old')?['fileName']", "@" + T("{FilenameWithExtension}")]}]},
+            {"StampUpdate": compose(update, {}),
+             "Update_stamp": conn("shared_sharepointonline", "UpdateFile",
+                                  {"dataset": "__SITE_URL__", "id": "@first(body('Find_stamp')?['value'])?['{Identifier}']",
+                                   "body": "@string(outputs('StampUpdate'))"}, after("StampUpdate"))},
+            {},  # another file carries this id: write nothing, the tool shows the copy
+            after("Old")),
+    }
+    new_stamp = {
+        "Untouched": condition(
+            {"and": [{"equals": ["@string(" + T("{VersionNumber}") + ")", "1.0"]},
+                     {"equals": ["@toLower(" + T("Editor/Email") + ")", "@toLower(" + T("Author/Email") + ")"]}]},
+            create("Create_stamp", "Stamp", {}),
+            create("Create_stamp_without_content", "StampNoBody", {}),
+            {}),
+    }
+    valid = {
+        "Stamp": compose(stamp, {}),
+        "StampNoBody": compose(base, after("Stamp")),
+        "Find_stamp": conn("shared_sharepointonline", "GetFileItems",
+                           {"dataset": "__SITE_URL__", "table": "__LIBRARY__",
+                            "$filter": "FileLeafRef eq '@{" + stamp_name + "}'",
+                            "folderPath": "__FOLDER__/stamps", "$top": 1}, after("StampNoBody")),
+        "Stamp_exists": condition({"and": [{"greater": ["@length(body('Find_stamp')?['value'])", 0]}]},
+                                  stamp_exists, new_stamp, after("Find_stamp")),
+    }
+    actions = {}
+    actions.update(read_json_file("Get_file_content", "@" + T("{Identifier}"), {}))
+    actions["Event"] = compose(parsed("Get_file_content"), after("Get_file_content"))
+    actions["IdChars"] = {"type": "Query", "runAfter": after("Event"),
+                          "inputs": {"from": f"@range(0, length({eid}))",
+                                     "where": f"@contains('{ID_CHARS}', substring({eid}, item(), 1))"}}
+    actions["Valid_id"] = condition(
+        {"and": [{"not": {"equals": [f"@{eid}", ""]}},
+                 {"equals": ["@length(body('IdChars'))", f"@length({eid})"]}]},
+        valid, {}, after("IdChars"))
+    name = "Approval Desk - identity stamp " + kind
+    return flow(name, ["shared_sharepointonline"],
+                {"When_a_file_is_created_or_modified": sp_file_trigger("GetOnUpdatedFileItems", folder)}, actions)
+
+
+# ------------------------------------------------------------------ approval in Teams/Outlook
+def approval():
+    P = "outputs('Event')?['payload']?['{0}']".format
+    details = ("**@{" + P("requestType") + "}** for **@{" + P("requestedFor") + "}**\n\n"
+               "Account: @{" + P("account") + "} - @{" + P("platform") + "}\n\n"
+               "Requested by @{" + P("requestedBy") + "} on @{" + P("requestedAt") + "}\n\n"
+               "Source: @{" + P("sourceName") + "}\n\n"
+               "After approving, the request must still be completed in the source tool.")
+    result = {
+        "id": "@{substring(replace(guid(), '-', ''), 0, 8)}",
+        "type": "approval_completed",
+        "at": "@{utcNow()}",
+        "by": "Power Automate",
+        "payload": {
+            "itemKey": "@{" + P("itemKey") + "}",
+            "requestEventId": "@{outputs('Event')?['id']}",
+            "outcome": "@{if(equals(body('Start_and_wait_for_an_approval')?['outcome'], 'Approve'), 'approved', 'rejected')}",
+            "responses": "@body('Responses')",
+        },
+    }
+    request = {
+        "Start_and_wait_for_an_approval": conn("shared_approvals", "StartAndWaitForAnApproval", {
+            "approvalType": "Basic",
+            "WebhookApprovalCreationInput/title": "Access request @{" + P("requestId") + "} - @{" + P("account") + "} (@{" + P("platform") + "})",
+            "WebhookApprovalCreationInput/assignedTo": "@{join(" + P("approverEmails") + ", ';')}",
+            "WebhookApprovalCreationInput/details": details,
+            "WebhookApprovalCreationInput/enableNotifications": True,
+            "WebhookApprovalCreationInput/enableReassignment": True,
+        }),
+        "Responses": {"type": "Select", "runAfter": after("Start_and_wait_for_an_approval"),
+                      "inputs": {"from": "@body('Start_and_wait_for_an_approval')?['responses']",
+                                 "select": {"name": "@item()?['responder']?['displayName']",
+                                            "email": "@item()?['responder']?['email']",
+                                            "response": "@item()?['approverResponse']",
+                                            "comments": "@item()?['comments']",
+                                            "at": "@item()?['responseDate']"}}},
+        "Result": compose(result, after("Responses")),
+        "Create_result_file": conn("shared_sharepointonline", "CreateFile", {
+            "dataset": "__SITE_URL__", "folderPath": "__FOLDER__/events",
+            "name": "@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', substring(replace(guid(), '-', ''), 0, 8), '.json')}",
+            "body": "@string(outputs('Result'))"}, after("Result")),
+    }
+    actions = {}
+    actions.update(read_json_file("Get_file_content", "@triggerOutputs()?['body/{Identifier}']", {}))
+    actions["Event"] = compose(parsed("Get_file_content"), after("Get_file_content"))
+    actions["Is_approval_request"] = condition(
+        {"and": [{"equals": ["@outputs('Event')?['type']", "approval_requested"]}]}, request, {}, after("Event"))
+    return flow("Approval Desk - approval in Teams and Outlook", ["shared_sharepointonline", "shared_approvals"],
+                {"When_a_file_is_created": sp_file_trigger("GetOnNewFileItems", "events")}, actions)
+
+
+# ------------------------------------------------------------------ weekday reminder
+def reminder():
+    days_left = ("@if(empty(item()?['nextDue']), 9999, div(sub(ticks(item()?['nextDue']), "
+                 "ticks(outputs('Today'))), 864000000000))")
+    body = ("<p>Good morning - this is what needs attention in Access Approvals.</p>"
+            "<h3>Rotations due within 7 days or overdue</h3>@{body('Table_rotations')}"
+            "<h3>Approvals open for 7 days or more</h3>@{body('Table_requests')}"
+            "<h3>Access expiring within 14 days</h3>@{body('Table_access')}"
+            "<p style=\"color:#7A7870\">Data as of @{outputs('Digest')?['generatedAt']} "
+            "(last change by @{outputs('Digest')?['generatedBy']}). If this date is old, import fresh exports in the tool.</p>")
+    send = {
+        "Table_rotations": {"type": "Table", "runAfter": {},
+                            "inputs": {"from": "@body('UrgentRotations')", "format": "HTML"}},
+        "Table_requests": {"type": "Table", "runAfter": after("Table_rotations"),
+                           "inputs": {"from": "@body('OldRequests')", "format": "HTML", "columns": [
+                               {"header": "Request", "value": "@item()?['requestId']"},
+                               {"header": "Account", "value": "@item()?['account']"},
+                               {"header": "Type", "value": "@item()?['requestType']"},
+                               {"header": "For", "value": "@item()?['requestedFor']"},
+                               {"header": "Days open", "value": "@item()?['ageDays']"},
+                               {"header": "Approver roles", "value": "@join(item()?['approverRoles'], ', ')"}]}},
+        "Table_access": {"type": "Table", "runAfter": after("Table_requests"),
+                         "inputs": {"from": "@body('ExpiringAccess')", "format": "HTML"}},
+        "Send_an_email": conn("shared_office365", "SendEmailV2", {
+            "emailMessage/To": "@{join(outputs('Digest')?['teamEmails'], ';')}",
+            "emailMessage/Subject": "Access Approvals - what needs attention today",
+            "emailMessage/Body": body}, after("Table_access")),
+    }
+    total = ("@add(add(length(body('UrgentRotations')), length(body('OldRequests'))), "
+             "length(body('ExpiringAccess')))")
+    actions = {
+        "Get_digest": conn("shared_sharepointonline", "GetFileContentByPath",
+                           {"dataset": "__SITE_URL__", "path": "__FOLDER__/state/digest.json", "inferContentType": False}),
+        "Digest": compose(parsed("Get_digest"), after("Get_digest")),
+        "Today": compose("@utcNow('yyyy-MM-dd')", after("Digest")),
+        "Rotations": {"type": "Select", "runAfter": after("Today"),
+                      "inputs": {"from": "@coalesce(outputs('Digest')?['rotations'], json('[]'))",
+                                 "select": {"Account": "@item()?['account']", "Platform": "@item()?['platform']",
+                                            "Spokesperson": "@item()?['spokesperson']", "Owner": "@item()?['owner']",
+                                            "Due": "@item()?['nextDue']", "Days left": days_left}}},
+        "UrgentRotations": {"type": "Query", "runAfter": after("Rotations"),
+                            "inputs": {"from": "@body('Rotations')", "where": "@lessOrEquals(item()?['Days left'], 7)"}},
+        "OldRequests": {"type": "Query", "runAfter": after("UrgentRotations"),
+                        "inputs": {"from": "@coalesce(outputs('Digest')?['pendingRequests'], json('[]'))",
+                                   "where": "@greaterOrEquals(item()?['ageDays'], 7)"}},
+        "ExpiringAccess": {"type": "Query", "runAfter": after("OldRequests"),
+                           "inputs": {"from": "@coalesce(outputs('Digest')?['expiringAccess'], json('[]'))",
+                                      "where": "@lessOrEquals(item()?['daysLeft'], 14)"}},
+        "Anything_to_report": condition({"and": [{"greater": [total, 0]}]}, send, {}, after("ExpiringAccess")),
+    }
+    trigger = {"Weekdays_at_8": {"type": "Recurrence", "recurrence": {
+        "frequency": "Week", "interval": 1, "timeZone": "W. Europe Standard Time",
+        "schedule": {"weekDays": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
+                     "hours": ["8"], "minutes": [0]}}}}
+    return flow("Approval Desk - weekday reminder", ["shared_sharepointonline", "shared_office365"], trigger, actions)
+
+
+def render():
+    return {
+        "identity-stamp-events": identity_stamp("events"),
+        "identity-stamp-imports": identity_stamp("imports"),
+        "approval": approval(),
+        "reminder": reminder(),
+    }
+
+
+def main(argv):
+    files = {name: json.dumps(d, indent=2, ensure_ascii=True) + "\n" for name, d in render().items()}
+    if argv[:1] == ["--check"]:
+        stale = [n for n, t in files.items() if not (OUT / f"{n}.json").exists() or (OUT / f"{n}.json").read_text() != t]
+        print("flow definitions up to date" if not stale else "outdated: " + ", ".join(stale) + " - run python3 scripts/build_flow_definitions.py")
+        return 1 if stale else 0
+    OUT.mkdir(parents=True, exist_ok=True)
+    for name, text in files.items():
+        (OUT / f"{name}.json").write_text(text)
+    print("wrote " + ", ".join(files))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

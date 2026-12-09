@@ -1,0 +1,174 @@
+"""Prepare the Power Automate flows for the flow factory (Python standard library only, 3.8+).
+
+The flow definitions in power-automate/definitions/ hold placeholders instead of the
+team's SharePoint site, library and folder, so that no address of the tenant ever goes
+into the repository. This script asks once for the address of the data folder, fills
+the placeholders and puts one finished definition after the other on the clipboard.
+You paste each into the flow "ZZ Flow factory" (Ausfuehren -> definitionJson).
+
+Run in the Anaconda Prompt, from anywhere:
+  python <install folder>\\power-automate\\scripts\\prepare_flows.py            all flows
+  python <install folder>\\power-automate\\scripts\\prepare_flows.py approval   only these
+
+The answers are kept only on this machine, in _diagnostics\\automation.local.json.
+The filled definitions are also written to _diagnostics\\flows\\ for reference.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.parse
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+DEFINITIONS = HERE.parent / "definitions"
+ROOT = HERE.parents[1]
+
+# Order matters: the stamp flows must exist before the tool writes its first event.
+FLOWS = [
+    ("identity-stamp-events", "Identitaets-Stempel fuer events/"),
+    ("identity-stamp-imports", "Identitaets-Stempel fuer imports/"),
+    ("approval", "Freigabe in Teams/Outlook"),
+    ("reminder", "Erinnerung per E-Mail (werktags 8 Uhr)"),
+]
+
+SITE_HOST = re.compile(r"^https://([A-Za-z0-9-]+\.sharepoint\.com)(/.*)?$", re.I)
+
+
+# ------------------------------------------------------------------ address of the data folder
+def parse_folder_address(raw):
+    """Site URL and site-relative folder path from any SharePoint address of a folder:
+    the address bar (.../Forms/AllItems.aspx?id=...), a sharing link (/:f:/r/...) or a plain path.
+    Returns {"site": "https://<tenant>.sharepoint.com/teams/X", "folder": "/Shared Documents/A/B"} or None."""
+    url = raw.strip().strip('"').strip()
+    m = SITE_HOST.match(url)
+    if not m:
+        return None
+    host = m.group(1)
+    parts = urllib.parse.urlsplit(url)
+    query = urllib.parse.parse_qs(parts.query)
+    path = urllib.parse.unquote(parts.path)
+    if "id" in query:                                     # library view: the folder is in ?id=
+        path = urllib.parse.unquote(query["id"][0])
+    link = re.match(r"^/:[a-z]:/r(/.*)$", path, re.I)     # sharing link with the real path
+    if link:
+        path = link.group(1)
+    elif re.match(r"^/:[a-z]:/", path, re.I):             # /:f:/s/... has no path, only a token
+        return None
+    segs = [s for s in path.split("/") if s]
+    if len(segs) < 4 or segs[0].lower() not in ("sites", "teams"):
+        return None                                       # needs /sites|teams/<site>/<library>/<folder>
+    if any(s.lower() == "forms" or s.lower().endswith(".aspx") for s in segs[2:]):
+        return None                                       # a library view without a folder
+    return {"site": f"https://{host}/{segs[0]}/{segs[1]}", "folder": "/" + "/".join(segs[2:])}
+
+
+# ------------------------------------------------------------------ filling the definitions
+def fill(template_text, values):
+    """Replace the placeholders. Values are inserted as JSON string content, so quotes or
+    backslashes in a folder name cannot break the definition."""
+    out = template_text
+    for key, val in values.items():
+        out = out.replace(key, json.dumps(val)[1:-1])
+    left = sorted(set(re.findall(r"__[A-Z_]+__", out)))
+    if left:
+        raise ValueError("placeholders not filled: " + ", ".join(left))
+    return json.loads(out)
+
+
+def values_for(settings):
+    return {"__SITE_URL__": settings["site"], "__FOLDER__": settings["folder"], "__LIBRARY__": settings["library"]}
+
+
+# ------------------------------------------------------------------ small helpers (replaced in tests)
+def ask(prompt):
+    return input(prompt + " ").strip()
+
+
+def clipboard_set(text):
+    try:
+        if os.name == "nt":
+            subprocess.run(["clip"], input=text.encode("utf-16-le"), check=True)
+            return True
+        if sys.platform == "darwin":
+            subprocess.run(["pbcopy"], input=text.encode("utf-8"), check=True)
+            return True
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return False
+
+
+# ------------------------------------------------------------------ main
+def load_settings(local_file):
+    try:
+        return json.loads(local_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def get_settings(local_file):
+    data = load_settings(local_file)
+    flows = data.get("flows") or {}
+    if flows.get("site") and flows.get("folder") and flows.get("library"):
+        print(f"   Gespeicherter Daten-Ordner: {flows['folder']} (Bibliothek '{flows['library']}')")
+        if ask("   Weiter damit? [J/n]").lower() not in ("n", "nein"):
+            return flows
+    print("\n   Oeffne in Edge den Daten-Ordner des Tools in SharePoint (der Ordner, in dem")
+    print("   events, imports, stamps und state liegen) und kopiere die Adresse aus der Adresszeile.")
+    while True:
+        found = parse_folder_address(ask("   Adresse hier einfuegen (Rechtsklick), dann Enter:"))
+        if found:
+            break
+        print("   Das ist keine Ordner-Adresse. Bitte den Ordner selbst oeffnen (nicht nur 'Dokumente')")
+        print("   und die Adresse aus der Adresszeile kopieren.")
+    lib = ask("   Wie heisst die Bibliothek links im Menue der Site? [Enter = Dokumente]") or "Dokumente"
+    flows = {"site": found["site"], "folder": found["folder"], "library": lib}
+    data["flows"] = flows
+    local_file.parent.mkdir(exist_ok=True)
+    local_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    print(f"   Gespeichert (nur auf diesem Rechner): Ordner {flows['folder']}, Bibliothek '{lib}'")
+    return flows
+
+
+def main(argv=None, root=None):
+    root = Path(root or ROOT)
+    wanted = [a for a in (argv if argv is not None else sys.argv[1:]) if not a.startswith("-")]
+    unknown = [w for w in wanted if w not in dict(FLOWS)]
+    if unknown:
+        print("Unbekannt: " + ", ".join(unknown) + ". Moeglich: " + ", ".join(k for k, _ in FLOWS))
+        return 2
+    flows = [(k, t) for k, t in FLOWS if not wanted or k in wanted]
+    diag = root / "_diagnostics"
+    print("Flows fuer die Flow-Fabrik vorbereiten.")
+    settings = get_settings(diag / "automation.local.json")
+    out_dir = diag / "flows"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for i, (key, title) in enumerate(flows, 1):
+        definition = fill((DEFINITIONS / f"{key}.json").read_text(encoding="utf-8"), values_for(settings))
+        text = json.dumps(definition, separators=(",", ":"), ensure_ascii=True)
+        (out_dir / f"{key}.json").write_text(json.dumps(definition, indent=2), encoding="utf-8")
+        print(f"\n== Flow {i} von {len(flows)}: {title}  ({definition.get('displayName')})")
+        while True:
+            if clipboard_set(text):
+                print("   Liegt in der Zwischenablage. In Power Automate: 'ZZ Flow factory' -> Ausfuehren")
+                print("   -> ins Feld definitionJson klicken -> Strg+V -> Flow ausfuehren -> Fertig.")
+            else:
+                print(f"   Zwischenablage nicht verfuegbar. Inhalt von _diagnostics\\flows\\{key}.json kopieren.")
+            c = ask("   Danach Enter. (w = nochmal in die Zwischenablage, s = ueberspringen)").lower()
+            if c != "w":
+                break
+    print("\nFertig. Die neuen Flows stehen unter 'Meine Flows', ausgeschaltet. Einschalten erst nach")
+    print("dem Test in power-automate\\FLOWS-AUS-DER-FABRIK.md.")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        code = main()
+    except KeyboardInterrupt:
+        print("\nAbgebrochen.")
+        code = 1
+    if os.name == "nt" and sys.stdin and sys.stdin.isatty():
+        input("\nEnter zum Schliessen.")
+    sys.exit(code)
