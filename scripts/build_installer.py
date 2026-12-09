@@ -23,7 +23,7 @@ TARGET = ROOT / "install_access_approvals.py"
 # What the work machine needs. Tests, build scripts and git hooks stay out.
 INCLUDE = ["README.md", "app", "diagnostics", "docs", "power-automate", "fallback-lists", "samples"]
 # Design specs and plans are for building the tool, not for running it.
-EXCLUDE = ["docs/superpowers", "app/src"]
+EXCLUDE = ["docs/superpowers", "app/src", "mcp"]
 BINARY_SUFFIXES = {".xlsx"}
 
 HEADER = r'''r"""Installs Access Approvals: the tool, the diagnostic, the docs and the
