@@ -1,13 +1,11 @@
 {
   "displayName": "ZZ Automation probe - SharePoint",
-  "connectionReferences": {
-    "shared_sharepointonline": {
-      "connectionName": "__SHAREPOINT_CONNECTION__",
-      "source": "Embedded",
+  "connectionReferences": [
+    {
       "id": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
-      "tier": "NotSpecified"
+      "source": "Embedded"
     }
-  },
+  ],
   "definition": {
     "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
     "contentVersion": "1.0.0.0",

@@ -1,12 +1,11 @@
 {
   "displayName": "ZZ Connection probe",
-  "connectionReferences": {
-    "shared_office365users": {
-      "source": "Embedded",
+  "connectionReferences": [
+    {
       "id": "/providers/Microsoft.PowerApps/apis/shared_office365users",
-      "tier": "NotSpecified"
+      "source": "Embedded"
     }
-  },
+  ],
   "definition": {
     "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
     "contentVersion": "1.0.0.0",
