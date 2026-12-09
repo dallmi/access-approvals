@@ -20,6 +20,10 @@ Re-run it the same way to update. It never touches the tool's data (`events`, `i
 
 The installer is generated: after changing any file, run `python3 scripts/build_installer.py`. The pre-commit hook refuses commits with an outdated installer.
 
+## Next: Approval Desk
+
+This prototype becomes the first workflow of the **Approval Desk**, one approval engine for many workflows. Design: [`docs/superpowers/specs/2026-12-09-approval-desk-design.md`](docs/superpowers/specs/2026-12-09-approval-desk-design.md). Plans and their order: [`docs/superpowers/plans/README.md`](docs/superpowers/plans/README.md).
+
 ## Folder structure
 
 | Path | What |

@@ -8,7 +8,7 @@
 
 **Tech Stack:** Plain JavaScript (ES2020 modules), Node 22 `node:test` for core tests, Playwright (Chromium) for UI tests, Python 3 stdlib for the build, Power Automate standard SharePoint connector.
 
-**Spec:** `docs/superpowers/specs/2026-12-09-approval-desk-design.md` (sections 5.1–5.9 and delivery steps 1–2). Later plans: 2 native workflows and metrics (steps 3–4), 3 MCP demo (step 5), 4 rename (step 6).
+**Spec:** `docs/superpowers/specs/2026-12-09-approval-desk-design.md` (sections 5.1–5.9 and delivery steps 1–2). Overview of all plans, dependencies and what can run in parallel: [`README.md`](README.md).
 
 ## Global Constraints
 
