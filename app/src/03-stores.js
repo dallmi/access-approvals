@@ -33,6 +33,7 @@ class FolderStore {
   }
   // stamps/<eventId>.json are written by the identity stamp flow and overwritten on every change: re-read a file
   // whenever its lastModified moves. Returns only the stamps that are new or changed. No stamps/ folder = no stamps.
+  // stamps/_bootstrap.json (first admins, written by the site owner) comes back as `_bootstrap`; replay checks its form.
   async readStamps() {
     const out = {};
     let dh;
@@ -43,6 +44,8 @@ class FolderStore {
         const f = await h.getFile();
         if (this.stampSeen.get(name) === f.lastModified) continue;
         const j = JSON.parse(await f.text());
+        // the site owner's list of first admins (spec 5.5, R8); event ids never start with "_"
+        if (name === '_bootstrap.json') { this.stampSeen.set(name, f.lastModified); out._bootstrap = j; continue; }
         if (!j || j.eventId !== name.slice(0, -5)) { this.stampSeen.set(name, f.lastModified); this.unexpected++; continue; }
         this.stampSeen.set(name, f.lastModified); out[j.eventId] = j;
       } catch { /* not fully synced yet; retried on next poll */ }

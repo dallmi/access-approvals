@@ -18,9 +18,10 @@ const stampOf = (e, email, created = e.at, o = {}) => ({ eventId: e.id, fileName
 const T = (h, m = 0) => `2026-03-01T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00.000Z`;
 const person = (id, name, roles, at, signer = 'anna', extra = {}) => ev('p-' + id + '-' + at.slice(11, 16).replace(':', ''), at, 'person_upsert', { id, name, email: MAIL[id], roles, ...extra }, signer);
 const init = (signer = 'anna', at = T(7)) => ev('ws', at, 'workspace_initialized', {}, signer);
+// Anna is listed in stamps/_bootstrap.json (run's default); workspace_initialized is only a marker in stamp mode
 const setup = () => [
   init(),
-  person('anna', 'Anna Keller', ['r-lead'], T(8, 1)),
+  person('anna', 'Anna Keller', ['r-lead'], T(7, 30)),
   ev('r1', T(8), 'role_upsert', { id: 'r-lead', name: 'Lead', requestTypes: ['*'], platforms: ['*'] }, 'anna'),
   person('marc', 'Marc Weber', ['r-lead'], T(8, 10)), person('lea', 'Lea Brunner', [], T(8, 11)),
   person('jon', 'Jon Meier', ['r-lead'], T(8, 12)), person('paul', 'Paul Huber', [], T(8, 13)),
@@ -29,10 +30,11 @@ const setup = () => [
 const rec = (o = {}) => ({ requestId: 'REQ-1', account: '@ceo', platform: 'X', requestType: 'New access', requestedFor: 'Paul Huber', requestedBy: 'Nina Graf', requestedAt: '2026-02-28', status: 'pending', ...o });
 const IMPORTS = [{ id: 'i1', sourceId: 'portal', kind: 'request', importedAt: T(9), records: [rec()] }];
 
-// every event is stamped by its `signer` unless listed in `unstamped`; `stamps` overrides single stamps
-function run(events, { stamps = {}, mode = 'stamp', imports = IMPORTS, unstamped = [], base = setup() } = {}) {
+// every event is stamped by its `signer` unless listed in `unstamped`; `stamps` overrides single stamps;
+// `bootstrap` = the admins in the site owner's stamps/_bootstrap.json (null = no file)
+function run(events, { stamps = {}, mode = 'stamp', imports = IMPORTS, unstamped = [], base = setup(), bootstrap = [MAIL.anna] } = {}) {
   const all = [...base, ...events];
-  const st = {};
+  const st = bootstrap ? { _bootstrap: { admins: bootstrap } } : {};
   all.forEach(e => { if (e.signer && !unstamped.includes(e.id)) st[e.id] = stampOf(e, MAIL[e.signer] || e.signer); });
   Object.assign(st, stamps);
   const state = replay(all, bundled, st, mode, imports);
@@ -46,17 +48,31 @@ test('the built-in admin role is always present', () => {
   assert.equal(replay([], bundled, {}, 'demo').roles.admin.name, 'Admin');
 });
 
-test('bootstrap: the verified signer of workspace_initialized is the first admin, also for their later person record', () => {
+test('bootstrap: the e-mails in stamps/_bootstrap.json are admin; Anna\'s own first person_upsert applies', () => {
   const { state } = run([]);
-  assert.deepEqual(state.validity.ws, { status: 'valid' });
-  assert.equal(state.admin.email, MAIL.anna);
-  assert.equal(state.admin.via, 'workspace_initialized');
-  assert.ok(state.people.anna.roles.includes('admin'));
+  assert.equal(state.admin.via, 'bootstrap');
+  assert.deepEqual(state.admin.bootstrap, [MAIL.anna]);
+  assert.deepEqual(state.validity['p-anna-0730'], { status: 'valid' });
+  assert.ok(state.people.anna);
   assert.equal(isAdmin(state, 'anna', T(12)), true);
   assert.equal(isAdmin(state, 'jon', T(12)), false);
-  // the role_upsert before Anna's own record was applied: the e-mail is admin before the record exists
   assert.deepEqual(state.validity.r1, { status: 'valid' });
   assert.ok(state.roles['r-lead']);
+  assert.deepEqual(state.validity.ws, { status: 'valid' });   // a harmless marker
+});
+
+test('bootstrap e-mails match case-insensitively; a malformed file means no bootstrap', () => {
+  assert.equal(isAdmin(run([], { bootstrap: [' Anna.Keller@example.com '] }).state, 'anna', T(12)), true);
+  const bad = run([], { stamps: { _bootstrap: { admins: 'anna.keller@example.com' } } });
+  assert.equal(bad.state.admin.via, 'no-bootstrap');
+  assert.equal(bad.state.people.anna, undefined);
+});
+
+test('someone else cannot create the bootstrap admin\'s record', () => {
+  const fake = ev('pf', T(7), 'person_upsert', { id: 'anna2', name: 'Anna Keller', email: MAIL.anna, roles: [] }, 'jon');
+  const { state } = run([fake]);
+  assert.deepEqual(state.validity.pf, { status: 'invalid', reason: 'not-admin' });
+  assert.equal(state.people.anna2, undefined);
 });
 
 test('a non-admin role_upsert is invalid/not-admin and ignored; the admin\'s is valid and applied', () => {
@@ -89,14 +105,34 @@ test('every configuration type from a non-admin is ignored', () => {
   assert.equal(isAdmin(state, 'jon', T(12)), false);
 });
 
-test('removing admin from the last admin: invalid/last-admin, nothing changes', () => {
-  const drop = person('anna', 'Anna Keller', ['r-lead'], T(10));
+test('configuration cannot remove a bootstrap admin: invalid/bootstrap-admin', () => {
   const gone = ev('rm', T(10, 1), 'person_remove', { id: 'anna' }, 'anna');
-  const { state } = run([drop, gone]);
-  assert.deepEqual(state.validity[drop.id], { status: 'invalid', reason: 'last-admin' });
-  assert.deepEqual(state.validity.rm, { status: 'invalid', reason: 'last-admin' });
-  assert.ok(state.people.anna.roles.includes('admin'));
-  assert.equal(isAdmin(state, 'anna', T(12)), true);
+  const moved = person('anna', 'Anna Keller', ['r-lead'], T(10, 2), 'anna', { email: 'other@example.com' });
+  const { state } = run([gone, moved]);
+  assert.deepEqual(state.validity.rm, { status: 'invalid', reason: 'bootstrap-admin' });
+  assert.deepEqual(state.validity[moved.id], { status: 'invalid', reason: 'bootstrap-admin' });
+  assert.equal(state.people.anna.email, MAIL.anna);
+  // dropping the role changes nothing about her rights: the file makes her admin
+  const drop = person('anna', 'Anna Keller', ['r-lead'], T(10, 3));
+  const d = run([person('anna', 'Anna Keller', ['r-lead', 'admin'], T(10)), drop]);
+  assert.deepEqual(d.state.validity[drop.id], { status: 'valid' });
+  assert.equal(isAdmin(d.state, 'anna', T(12)), true);
+});
+
+test('last admin: bootstrap admins count; without one, removing the only admin is invalid/last-admin (author mode)', () => {
+  const grant = person('marc', 'Marc Weber', ['r-lead', 'admin'], T(10));
+  const strip = person('marc', 'Marc Weber', ['r-lead'], T(10, 5));
+  const { state } = run([grant, strip]);
+  assert.deepEqual(state.validity[strip.id], { status: 'valid' });   // Anna (bootstrap) remains
+  assert.equal(isAdmin(state, 'marc', T(12)), false);
+  // author mode: the first person is the only admin, and may not drop it
+  const base = setup().filter(e => e.id !== 'ws').map(e => ({ ...e, account: MAIL[e.signer] }));
+  const drop = { ...person('anna', 'Anna Keller', ['r-lead'], T(10)), account: MAIL.anna };
+  const gone = { ...ev('rm', T(10, 1), 'person_remove', { id: 'anna' }, 'anna'), account: MAIL.anna };
+  const a = run([drop, gone], { base, mode: 'author' });
+  assert.deepEqual(a.state.validity[drop.id], { status: 'invalid', reason: 'last-admin' });
+  assert.deepEqual(a.state.validity.rm, { status: 'invalid', reason: 'last-admin' });
+  assert.ok(a.state.people.anna.roles.includes('admin'));
 });
 
 test('the admin role cannot be removed or redefined', () => {
@@ -107,16 +143,21 @@ test('the admin role cannot be removed or redefined', () => {
   assert.deepEqual(state.roles.admin.grants, []);
 });
 
-test('with a second admin, the first may step down', () => {
+test('a granted admin may step down; their later configuration no longer counts', () => {
   const grant = person('marc', 'Marc Weber', ['r-lead', 'admin'], T(10));
-  const drop = person('anna', 'Anna Keller', ['r-lead'], T(10, 5));
-  const { state } = run([grant, drop]);
-  assert.deepEqual(state.validity[drop.id], { status: 'valid' });
-  assert.equal(isAdmin(state, 'anna', T(12)), false);
-  assert.equal(isAdmin(state, 'marc', T(12)), true);
-  // and Anna's configuration after that no longer counts
-  const after = run([grant, drop, role('z', T(11), 'anna')]);
-  assert.deepEqual(after.state.validity.z, { status: 'invalid', reason: 'not-admin' });
+  const down = person('marc', 'Marc Weber', ['r-lead'], T(10, 5), 'marc');
+  const { state } = run([grant, down, role('z', T(11), 'marc')]);
+  assert.deepEqual(state.validity[down.id], { status: 'valid' });
+  assert.equal(isAdmin(state, 'marc', T(12)), false);
+  assert.deepEqual(state.validity.z, { status: 'invalid', reason: 'not-admin' });
+});
+
+test('the site owner adds Jon to the bootstrap file: Jon is admin', () => {
+  const r = role('j', T(11), 'jon');
+  assert.deepEqual(run([r]).state.validity.j, { status: 'invalid', reason: 'not-admin' });
+  const { state } = run([r], { bootstrap: [MAIL.anna, MAIL.jon] });
+  assert.deepEqual(state.validity.j, { status: 'valid' });
+  assert.equal(isAdmin(state, 'jon', T(12)), true);
 });
 
 test('judged at stamp time: an earlier `at` than the admin grant, stamped after it, is valid', () => {
@@ -139,7 +180,7 @@ test('bootstrap fallback (author mode): without workspace_initialized the signer
   const { state } = run([{ ...role('x', T(10), 'jon'), account: MAIL.jon }], { base, mode: 'author' });
   assert.equal(state.admin.email, MAIL.anna);
   assert.equal(state.admin.via, 'first-person');
-  assert.deepEqual(state.validity.r1, { status: 'valid' });   // before the first person_upsert: legacy logs count from the start
+  assert.deepEqual(state.validity.r1, { status: 'valid' });
   assert.ok(state.people.anna.roles.includes('admin'));
   assert.deepEqual(state.validity.x, { status: 'invalid', reason: 'not-admin' });
 });
@@ -152,55 +193,41 @@ test('author mode: a workspace_initialized written later by a member does not ta
   assert.deepEqual(state.validity.x, { status: 'invalid', reason: 'not-admin' });
 });
 
-test('a tampered first workspace_initialized leaves the workspace without admin (fails closed)', () => {
-  const ws = init();
-  const { state } = run([], { stamps: { ws: stampOf(ws, MAIL.anna, ws.at, { versionLabel: '2.0' }) } });
-  assert.equal(state.admin.email, null);
-  assert.deepEqual(state.validity.ws, { status: 'tampered' });
+test('stamp mode without the bootstrap file: no admin, every configuration invalid/no-bootstrap', () => {
+  const { state } = run([], { bootstrap: null });
+  assert.equal(state.admin.via, 'no-bootstrap');
   assert.equal(state.people.anna, undefined);
+  assert.deepEqual(state.validity.r1, { status: 'invalid', reason: 'no-bootstrap' });
+  assert.deepEqual(state.validity.ws, { status: 'invalid', reason: 'no-bootstrap' });
 });
 
-test('stamp mode without any workspace_initialized: no admin, no configuration applied', () => {
-  const { state } = run([], { base: setup().filter(e => e.id !== 'ws') });
-  assert.equal(state.admin.email, null);
-  assert.equal(state.people.anna, undefined);
-  assert.deepEqual(state.validity.r1, { status: 'invalid', reason: 'not-admin' });
-});
-
-test('initialiser\'s workspace_initialized unstamped + a member\'s stamped one: no admin, member\'s configuration not applied', () => {
-  const jonInit = init('jon', T(7, 30)); jonInit.id = 'ws-j'; jonInit._file = 'ws-j.json';
+test('Anna is admin regardless of any workspace_initialized: a member\'s earlier stamped one grants nothing', () => {
+  const jonInit = init('jon', T(6)); jonInit.id = 'ws-j'; jonInit._file = 'ws-j.json';
   const fa = ev('fa', T(10), 'settings_set', { key: 'flowAccounts', value: [MAIL.jon] }, 'jon');
-  const jonSelf = ev('pj', T(10, 1), 'person_upsert', { id: 'jon', name: 'Jon Meier', email: MAIL.jon, roles: ['admin'] }, 'jon');
-  const pending = run([jonInit, fa, jonSelf], { unstamped: ['ws'] });
-  assert.equal(pending.state.admin.email, null);
-  assert.equal(pending.state.admin.via, 'pending');
-  assert.deepEqual(pending.state.validity.fa, { status: 'invalid', reason: 'not-admin' });
-  assert.deepEqual(pending.state.validity.pj, { status: 'invalid', reason: 'not-admin' });
-  assert.equal(pending.state.settings.flowAccounts, undefined);
-  assert.equal(pending.state.people.anna, undefined);
-  // once the initialiser's stamp arrives, the earliest verified workspace_initialized wins: Anna
-  const stamped = run([jonInit, fa, jonSelf]);
-  assert.equal(stamped.state.admin.email, MAIL.anna);
-  assert.deepEqual(stamped.state.validity.fa, { status: 'invalid', reason: 'not-admin' });
-  assert.equal(stamped.state.settings.flowAccounts, undefined);
-  assert.ok(stamped.state.people.anna.roles.includes('admin'));
+  const { state } = run([jonInit, fa], { unstamped: ['ws'] });
+  assert.deepEqual(state.validity['ws-j'], { status: 'invalid', reason: 'not-admin' });
+  assert.deepEqual(state.validity.fa, { status: 'invalid', reason: 'not-admin' });
+  assert.equal(state.settings.flowAccounts, undefined);
+  assert.equal(isAdmin(state, 'anna', T(12)), true);
+  assert.equal(isAdmin(state, 'jon', T(12)), false);
 });
 
-test('initialiser\'s workspace_initialized unstamped + a member\'s stamped person_upsert: no admin', () => {
-  const early = ev('pj', T(6), 'person_upsert', { id: 'jon', name: 'Jon Meier', email: MAIL.jon, roles: ['admin'] }, 'jon');
-  const { state } = run([early, role('x', T(10), 'jon')], { unstamped: ['ws'] });
-  assert.equal(state.admin.email, null);
-  assert.deepEqual(state.validity.pj, { status: 'invalid', reason: 'not-admin' });
-  assert.deepEqual(state.validity.x, { status: 'invalid', reason: 'not-admin' });
-  assert.equal(state.people.jon, undefined);
-});
-
-test('a tampered first workspace_initialized is no candidate: re-initialisation by the admin recovers', () => {
-  const ws = init(), again = init('anna', T(12)); again.id = 'ws2'; again._file = 'ws2.json';
-  const { state } = run([again, role('y', T(12, 5), 'anna')], { stamps: { ws: stampOf(ws, MAIL.anna, ws.at, { versionLabel: '2.0' }) } });
-  assert.equal(state.admin.email, MAIL.anna);
-  assert.equal(state.admin.eventId, 'ws2');
-  assert.deepEqual(state.validity.y, { status: 'valid' });
+test('R8: tamper, conflict and delete takeovers of workspace_initialized leave Jon without admin', () => {
+  const jonInit = init('jon', T(11)); jonInit.id = 'ws-j'; jonInit._file = 'ws-j.json';
+  const fa = ev('fa', T(11, 5), 'settings_set', { key: 'flowAccounts', value: [MAIL.jon] }, 'jon');
+  const check = (state, what) => {
+    assert.equal(isAdmin(state, 'jon', T(12)), false, what);
+    assert.deepEqual(state.validity.fa, { status: 'invalid', reason: 'not-admin' }, what);
+    assert.equal(state.settings.flowAccounts, undefined, what);
+    assert.equal(isAdmin(state, 'anna', T(12)), true, what);
+  };
+  const ws = init();
+  // tamper: Jon edits Anna's file, then saves his own
+  check(run([jonInit, fa], { stamps: { ws: stampOf(ws, MAIL.anna, ws.at, { modifiedBy: MAIL.jon, versionLabel: '2.0' }) } }).state, 'tamper');
+  // conflict: a copy of Anna's event id under another file name
+  check(run([{ ...ws, _file: 'copy.json', signer: 'jon' }, jonInit, fa]).state, 'conflict');
+  // delete: Anna's file is gone
+  check(run([jonInit, fa], { base: setup().filter(e => e.id !== 'ws') }).state, 'delete');
 });
 
 test('demo mode: configuration applies as before, no admin needed', () => {

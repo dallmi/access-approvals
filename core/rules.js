@@ -33,14 +33,20 @@ export const ADMIN_ROLE = 'admin';
 export const builtInAdminRole = () => ({ id: ADMIN_ROLE, name: 'Admin', description: 'May change the configuration', builtIn: true, grants: [] });
 
 // Does `personId` hold admin? The caller passes the state as of `at` (replay: the rule time of the event).
+// Admin = the role `admin`, or (stamp mode) an e-mail listed in the protected bootstrap file (`state.admin.bootstrap`).
 // An admin needs an e-mail: without one their configuration could never be verified.
 export function isAdmin(c, personId, at) {
   const person = personId ? (c.people || {})[personId] : null;
-  return !!person && !!lowerMail(person.email) && (person.roles || []).includes(ADMIN_ROLE) && !!(c.roles || {})[ADMIN_ROLE];
+  const email = person ? lowerMail(person.email) : '';
+  if (!email) return false;
+  return ((person.roles || []).includes(ADMIN_ROLE) && !!(c.roles || {})[ADMIN_ROLE]) || ((c.admin || {}).bootstrap || []).includes(email);
 }
 
-// Everyone who can still administer: people holding admin, plus the bootstrap e-mail while no record carries it yet.
+// Everyone who can still administer: people holding admin, bootstrap e-mails without a record yet, and the
+// author-mode bootstrap e-mail while no record carries it yet.
 export function adminCount(c) {
+  const people = Object.values(c.people || {});
   const holders = Object.keys(c.people || {}).filter(id => isAdmin(c, id)).length;
-  return holders + (c.admin && c.admin.email && !c.admin.bound ? 1 : 0);
+  const unrecorded = ((c.admin || {}).bootstrap || []).filter(em => !people.some(p => lowerMail(p.email) === em)).length;
+  return holders + unrecorded + (c.admin && c.admin.email && !c.admin.bound ? 1 : 0);
 }

@@ -29,9 +29,15 @@ const APP = path.join(__dirname, '..', 'app/access-approvals.html');
     await put('stamps', 'abc123.json', JSON.stringify({ ...st, versionLabel: '2.0' }));  // overwritten by the flow
     const n = await s.loadNew();
     out.changed = n.stamps.abc123 && n.stamps.abc123.versionLabel;
+    // the site owner's list of first admins comes back as `_bootstrap`, not counted as unexpected
+    const before = s.unexpected;
+    await put('stamps', '_bootstrap.json', JSON.stringify({ admins: ['anna@example.com'] }));
+    const b = await s.loadNew();
+    out.bootstrap = b.stamps._bootstrap; out.bootstrapUnexpected = s.unexpected - before;
+    out.bootstrapAgain = Object.keys((await s.loadNew()).stamps);
     return out;
   });
-  assert.deepStrictEqual(r, { identity: 'stamp', demo: 'demo', lists: 'author', noFolder: 0, hasStampsDir: true, first: ['abc123'], again: [], changed: '2.0' });
+  assert.deepStrictEqual(r, { identity: 'stamp', demo: 'demo', lists: 'author', noFolder: 0, hasStampsDir: true, first: ['abc123'], again: [], changed: '2.0', bootstrap: { admins: ['anna@example.com'] }, bootstrapUnexpected: 0, bootstrapAgain: [] });
   assert.deepStrictEqual(errors, []);
   console.log('stamps: ok');
   await browser.close(); srv.close();

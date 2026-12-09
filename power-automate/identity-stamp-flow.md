@@ -87,14 +87,26 @@ Stamps are only worth something if people cannot write them. A site owner can se
 
 OneDrive then syncs `stamps/` down read-only to the members. The tool never writes into it.
 
-## Setup order (who becomes admin)
+## First admins: `stamps/_bootstrap.json` (required)
 
-The first admin is whoever signed the workspace's `workspace_initialized` event, as the stamp says. The flow's trigger does not backfill files that existed before the flow, so the order matters:
+Members can edit, delete and copy files in `events/`, so the first admin cannot come from there. The site owner names the first admin(s) in a file in the protected `stamps/` folder:
 
-1. **Set up and test this flow first** (and protect `stamps/`).
-2. **Then initialise the folder** in the tool ("Set up this folder?"). The tool writes `workspace_initialized` only into a folder without any event file. Once its stamp arrives (a few minutes), that person is admin and their configuration counts.
-3. **Existing folder** (set up before the flow was live): after the flow is live, the intended admin saves a file into `events/` from their own synced folder, named like `2026-12-09T10-00-00-000Z_setup_init0001.json` with the content `{ "id": "init0001", "type": "workspace_initialized", "at": "2026-12-09T10:00:00.000Z", "by": "setup", "payload": {} }`. The tool has no button for this yet. Until a stamped `workspace_initialized` exists, nobody is admin and no configuration counts.
-4. **Recovery:** if the first `workspace_initialized` is tampered with or in conflict, it is ignored; re-initialising (step 3) restores an admin. While any `workspace_initialized` still has no stamp, nobody is admin, so a member's own event cannot win the race.
+```json
+{ "admins": ["anna.keller@example.com"] }
+```
+
+Setup order:
+
+1. Set up and test this flow.
+2. Protect `stamps/` (section above).
+3. **The site owner creates `stamps/_bootstrap.json`** with the e-mail addresses (the SharePoint sign-ins) of the first admins.
+4. Initialise the folder in the tool. Its `workspace_initialized` event is only a marker and grants nothing.
+
+How it works:
+- A listed e-mail is admin whenever its verified sign-in is on a configuration event, including the person's own first person record. The tool's configuration can grant `admin` to further people, but it cannot remove a listed admin: removing or re-mailing their person record is refused (`invalid/bootstrap-admin`).
+- **Change the list** by editing the file (site owner only). The tool re-reads it when it changes. It applies to the whole log: every configuration event is judged against the current list. So do not remove the person who made today's configuration before another admin has re-saved it.
+- **Missing or malformed file**: nobody is admin and every configuration event is `invalid/no-bootstrap`. Fix it by writing the file; nothing else needs repair.
+- Editing, deleting or copying an event file never changes who is admin.
 
 ## Residual risk
 

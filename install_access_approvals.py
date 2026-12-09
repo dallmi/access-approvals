@@ -565,16 +565,22 @@ const ADMIN_ROLE = 'admin';
 const builtInAdminRole = () => ({ id: ADMIN_ROLE, name: 'Admin', description: 'May change the configuration', builtIn: true, grants: [] });
 
 // Does `personId` hold admin? The caller passes the state as of `at` (replay: the rule time of the event).
+// Admin = the role `admin`, or (stamp mode) an e-mail listed in the protected bootstrap file (`state.admin.bootstrap`).
 // An admin needs an e-mail: without one their configuration could never be verified.
 function isAdmin(c, personId, at) {
   const person = personId ? (c.people || {})[personId] : null;
-  return !!person && !!lowerMail(person.email) && (person.roles || []).includes(ADMIN_ROLE) && !!(c.roles || {})[ADMIN_ROLE];
+  const email = person ? lowerMail(person.email) : \'';
+  if (!email) return false;
+  return ((person.roles || []).includes(ADMIN_ROLE) && !!(c.roles || {})[ADMIN_ROLE]) || ((c.admin || {}).bootstrap || []).includes(email);
 }
 
-// Everyone who can still administer: people holding admin, plus the bootstrap e-mail while no record carries it yet.
+// Everyone who can still administer: people holding admin, bootstrap e-mails without a record yet, and the
+// author-mode bootstrap e-mail while no record carries it yet.
 function adminCount(c) {
+  const people = Object.values(c.people || {});
   const holders = Object.keys(c.people || {}).filter(id => isAdmin(c, id)).length;
-  return holders + (c.admin && c.admin.email && !c.admin.bound ? 1 : 0);
+  const unrecorded = ((c.admin || {}).bootstrap || []).filter(em => !people.some(p => lowerMail(p.email) === em)).length;
+  return holders + unrecorded + (c.admin && c.admin.email && !c.admin.bound ? 1 : 0);
 }
 
 const CONFIG_TYPES = ['workspace_initialized', 'settings_set', 'workflow_upsert', 'source_upsert', 'source_remove', 'person_upsert', 'person_remove', 'role_upsert', 'role_remove', 'alias_set', 'alias_remove'];
@@ -616,7 +622,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   mode = mode || 'stamp';
   stamps = stamps || {};
   const enforced = mode !== 'demo';
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false } };
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
   const addVersion = (def, e, at) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
   (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { by: 'bundled', id: null }, \''); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
   function badDefinition(e, errors) { mark(e, { status: 'invalid', reason: 'bad-definition' }, errors); }
@@ -637,38 +643,40 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   // the sign-in without people: status, e-mail and server time do not depend on who is configured
   const signin = e => (dup.has(e.id) && enforced ? conflictOf(e) : resolveIdentity({ people: {} }, e, stamps[e.id], mode));
 
-  // Bootstrap (spec 5.5, ruling R4), failing closed. Stamp mode: only workspace_initialized events are
-  // candidates; while any of them has no stamp yet there is no admin ("pending"), so a member's stamped event can
-  // never win while the initialiser's stamp is on its way; otherwise the earliest verified one by the stamp's
-  // `created` wins (tampered / conflicting ones are no candidates: re-initialising is the recovery). No
-  // workspace_initialized at all: no admin (legacy folders get one written by an admin once the flow is live).
-  // Author mode (lists) keeps the earlier rule: the earliest of workspace_initialized and person_upsert by `at`.
-  // The bootstrap e-mail counts from the start of the log.
+  // Bootstrap (spec 5.5, ruling R8). Members can edit, delete and copy files in events/, so in stamp mode the
+  // first admins never come from there: they are listed in the protected file stamps/_bootstrap.json
+  // ({ "admins": [e-mail, ...] }, written by the site owner; FolderStore passes it as stamps._bootstrap).
+  // Missing or malformed: no admin, every configuration is invalid/no-bootstrap. workspace_initialized grants
+  // nothing in stamp mode. A bootstrap e-mail is admin whenever it signs, from the start of the log; configuration
+  // cannot take that away (removal = the site owner edits the file).
+  // Author mode (lists) keeps the earlier rule: the earliest of workspace_initialized and person_upsert by `at`
+  // is admin, and the first person record carrying that e-mail holds `admin` from then on.
   if (mode === 'stamp') {
-    const inits = events.filter(e => e.type === 'workspace_initialized');
-    if (inits.some(e => signin(e).status === 'pending')) c.admin.via = 'pending';
-    else {
-      const first = inits.filter(e => signin(e).status === 'verified').map(e => ({ e, t: isoTime(signin(e).time) })).sort((x, y) => x.t.localeCompare(y.t) || tie(x.e, y.e))[0];
-      if (first) c.admin = { email: signin(first.e).email, eventId: first.e.id, via: 'workspace_initialized', bound: false };
-    }
+    const b = stamps._bootstrap;
+    const ok = b && typeof b === 'object' && Array.isArray(b.admins) && b.admins.length && b.admins.every(x => typeof x === 'string' && x.trim());
+    c.admin = ok ? { ...c.admin, via: 'bootstrap', bootstrap: [...new Set(b.admins.map(lowerFlowMail))] } : { ...c.admin, via: 'no-bootstrap' };
   } else if (mode === 'author') {
     const first = events.filter(e => (e.type === 'workspace_initialized' || e.type === 'person_upsert') && e.account)
       .sort((x, y) => isoTime(x.at).localeCompare(isoTime(y.at)) || tie(x, y))[0];
     const id = first && signin(first);
-    if (id && id.status === 'verified') c.admin = { email: id.email, eventId: first.id, via: first.type === 'workspace_initialized' ? 'workspace_initialized' : 'first-person', bound: false };
+    if (id && id.status === 'verified') c.admin = { ...c.admin, email: id.email, eventId: first.id, via: first.type === 'workspace_initialized' ? 'workspace_initialized' : 'first-person' };
   }
-  // a configuration event counts only from a verified admin at its rule time: a person holding admin, or the
-  // bootstrap e-mail while no person record carries it yet
-  const byAdmin = (id, t) => id.status === 'verified' && ((!c.admin.bound && !!c.admin.email && id.email === c.admin.email) || isAdmin(c, id.personId, t));
+  const isBootstrap = email => !!email && c.admin.bootstrap.includes(lowerFlowMail(email));
+  // a configuration event counts only from a verified admin at its rule time: a person holding admin, a bootstrap
+  // e-mail (stamp mode), or the author-mode bootstrap e-mail while no person record carries it yet
+  const byAdmin = (id, t) => id.status === 'verified' && (isBootstrap(id.email) || (!c.admin.bound && !!c.admin.email && id.email === c.admin.email) || isAdmin(c, id.personId, t));
   const configValidity = (e, id, t) => {
-    const v = enforced ? signinValidity(id) || (byAdmin(id, t) ? null : { status: 'invalid', reason: 'not-admin' }) : null;
+    const v = enforced ? signinValidity(id) || (byAdmin(id, t) ? null : { status: 'invalid', reason: c.admin.via === 'no-bootstrap' ? 'no-bootstrap' : 'not-admin' }) : null;
     if (v) return v;
     if ((e.type === 'role_upsert' || e.type === 'role_remove') && (e.payload || {}).id === ADMIN_ROLE) return { status: 'invalid', reason: 'built-in' };
     return null;
   };
-  // People change only through here. The bootstrap admin's record holds admin from its first appearance; a
-  // change that leaves nobody able to administer is refused (not in demo mode, which has no admins).
+  // People change only through here. A bootstrap admin's record cannot be removed or moved to another e-mail;
+  // the author-mode bootstrap record holds admin from its first appearance; a change that leaves nobody able to
+  // administer is refused (not in demo mode, which has no admins).
   const changePeople = (e, p) => {
+    const old = c.people[p.id];
+    if (enforced && old && isBootstrap(old.email) && (e.type === 'person_remove' || lowerFlowMail(p.email) !== lowerFlowMail(old.email))) { mark(e, { status: 'invalid', reason: 'bootstrap-admin' }); return; }
     const people = { ...c.people };
     let bound = c.admin.bound;
     if (e.type === 'person_remove') delete people[p.id];
@@ -1010,6 +1018,7 @@ class FolderStore {
   }
   // stamps/<eventId>.json are written by the identity stamp flow and overwritten on every change: re-read a file
   // whenever its lastModified moves. Returns only the stamps that are new or changed. No stamps/ folder = no stamps.
+  // stamps/_bootstrap.json (first admins, written by the site owner) comes back as `_bootstrap`; replay checks its form.
   async readStamps() {
     const out = {};
     let dh;
@@ -1020,6 +1029,8 @@ class FolderStore {
         const f = await h.getFile();
         if (this.stampSeen.get(name) === f.lastModified) continue;
         const j = JSON.parse(await f.text());
+        // the site owner's list of first admins (spec 5.5, R8); event ids never start with "_"
+        if (name === '_bootstrap.json') { this.stampSeen.set(name, f.lastModified); out._bootstrap = j; continue; }
         if (!j || j.eventId !== name.slice(0, -5)) { this.stampSeen.set(name, f.lastModified); this.unexpected++; continue; }
         this.stampSeen.set(name, f.lastModified); out[j.eventId] = j;
       } catch { /* not fully synced yet; retried on next poll */ }
@@ -3084,6 +3095,7 @@ Default roles (editable): **Social Media Lead** (all types, all platforms), **Se
   imports/<sourceId>/<iso>_<person>_<id>.json   normalized import snapshot, never edited
   state/digest.json                   derived summary for Power Automate reminders (overwritten)
   stamps/<eventId>.json               identity stamp per event, written by the Power Automate identity stamp flow (overwritten on change)
+  stamps/_bootstrap.json              first admins { "admins": [e-mail] }, written by the site owner
 ```
 
 Event: `{ id, type, at, by, payload }`. Types: `workspace_initialized` (payload `{}`, the first event of a new workspace), `settings_set`, `source_upsert`, `source_remove`, `person_upsert`, `person_remove`, `role_upsert`, `role_remove`, `alias_set`, `alias_remove`, `note_added`, `item_assigned`, `decision_recorded`.
@@ -3121,8 +3133,8 @@ An identity holds `email` (trimmed, lower-cased), `personId` (the person whose e
 
 - A decision (`decision_recorded`) counts only when valid: sign-in `verified` (or `demo`), counted for the signed-in person (never the label), and `canDecide` (`core/rules.js`) allows it at its rule time, against the people and roles of that time and the import latest at that time. Reasons: `conflict`, `unknown-person`, `unknown-decision`, `unknown-item`, `no-email`, `self`, `already-decided`, `item-closed`, `no-role`. Separation-of-duty switches come from the item's pinned definition (`sod`).
 - A flow result (`approval_completed`) counts only when its file was created by an account in `settings.flowAccounts` (else `invalid/not-flow-account`); each response then counts as the responder's own decision, matched by e-mail and checked like a decision.
-- Configuration events (`workspace_initialized`, `settings_set`, `workflow_upsert`, `source_*`, `person_*`, `role_*`, `alias_*`) are **applied only when valid**: sign-in `verified` and the signed-in person holds `admin` at the event's rule time. Otherwise they are kept, marked and ignored: `pending` (no stamp yet; applied once the stamp arrives), `tampered`, `invalid/conflict`, `invalid/not-admin`, `invalid/last-admin` (the change would leave nobody holding admin), `invalid/built-in` (`role_upsert`/`role_remove` of `admin`), `invalid/bad-definition`. People therefore come only from applied person events. Demo mode applies configuration as before.
-- First admin (bootstrap), failing closed. Stamp mode: only `workspace_initialized` events are candidates. While any of them has no stamp yet there is no admin (`State.admin.via = "pending"`). Otherwise the earliest verified one by the stamp's `created` wins; tampered or conflicting ones are no candidates. Without any `workspace_initialized` there is no admin. Author mode (lists) keeps the earliest of `workspace_initialized` and `person_upsert` by `at`; demo enforces nothing. The tool writes `workspace_initialized` only into a folder without any event file (or fresh lists). The winning e-mail is admin from the start of the log; the first person record carrying it holds `admin` from then on (`State.admin = { email, eventId, via, bound }`). **Setup order:** set up the identity stamp flow first, then initialise the folder. For an existing folder an admin writes `workspace_initialized` after the flow is live; re-initialising is also the recovery when the first one is tampered or in conflict (see `power-automate/identity-stamp-flow.md`).
+- Configuration events (`workspace_initialized`, `settings_set`, `workflow_upsert`, `source_*`, `person_*`, `role_*`, `alias_*`) are **applied only when valid**: sign-in `verified` and the signed-in person holds `admin` at the event's rule time. Otherwise they are kept, marked and ignored: `pending` (no stamp yet; applied once the stamp arrives), `tampered`, `invalid/conflict`, `invalid/not-admin`, `invalid/no-bootstrap` (stamp mode without `stamps/_bootstrap.json`), `invalid/bootstrap-admin` (removing or re-mailing a bootstrap admin's record), `invalid/last-admin` (the change would leave nobody holding admin), `invalid/built-in` (`role_upsert`/`role_remove` of `admin`), `invalid/bad-definition`. People therefore come only from applied person events. Demo mode applies configuration as before.
+- First admins (bootstrap, ruling R8). Stamp mode: only the protected file `stamps/_bootstrap.json` = `{ "admins": [e-mail, ...] }`, written by the site owner, names them. FolderStore passes it as `stamps._bootstrap`. A listed e-mail (matched case-insensitively) is admin whenever its verified sign-in is on an event, including its own first person record. Configuration cannot remove it (`invalid/bootstrap-admin` for removing or re-mailing that person record); the site owner edits the file instead. The file applies to the whole log as it currently reads. Missing or malformed: no admin, every configuration is `invalid/no-bootstrap`. `workspace_initialized` is a marker and grants nothing in stamp mode; the tool writes it only into a folder without any event file. Further admins come only from applied admin configuration (`admin` in a person's roles). The last-admin rule counts bootstrap admins. Author mode (lists) keeps the earliest of `workspace_initialized` and `person_upsert` by `at`, whose first person record then holds `admin`. Demo enforces nothing. `State.admin = { via, bootstrap[], email, eventId, bound }`. Setup order: stamp flow, protect `stamps/`, the site owner writes `_bootstrap.json`, then initialise the folder (see `power-automate/identity-stamp-flow.md`).
 
 ## Storage in SharePoint lists (Option A)
 
@@ -5029,14 +5041,26 @@ Stamps are only worth something if people cannot write them. A site owner can se
 
 OneDrive then syncs `stamps/` down read-only to the members. The tool never writes into it.
 
-## Setup order (who becomes admin)
+## First admins: `stamps/_bootstrap.json` (required)
 
-The first admin is whoever signed the workspace's `workspace_initialized` event, as the stamp says. The flow's trigger does not backfill files that existed before the flow, so the order matters:
+Members can edit, delete and copy files in `events/`, so the first admin cannot come from there. The site owner names the first admin(s) in a file in the protected `stamps/` folder:
 
-1. **Set up and test this flow first** (and protect `stamps/`).
-2. **Then initialise the folder** in the tool ("Set up this folder?"). The tool writes `workspace_initialized` only into a folder without any event file. Once its stamp arrives (a few minutes), that person is admin and their configuration counts.
-3. **Existing folder** (set up before the flow was live): after the flow is live, the intended admin saves a file into `events/` from their own synced folder, named like `2026-12-09T10-00-00-000Z_setup_init0001.json` with the content `{ "id": "init0001", "type": "workspace_initialized", "at": "2026-12-09T10:00:00.000Z", "by": "setup", "payload": {} }`. The tool has no button for this yet. Until a stamped `workspace_initialized` exists, nobody is admin and no configuration counts.
-4. **Recovery:** if the first `workspace_initialized` is tampered with or in conflict, it is ignored; re-initialising (step 3) restores an admin. While any `workspace_initialized` still has no stamp, nobody is admin, so a member's own event cannot win the race.
+```json
+{ "admins": ["anna.keller@example.com"] }
+```
+
+Setup order:
+
+1. Set up and test this flow.
+2. Protect `stamps/` (section above).
+3. **The site owner creates `stamps/_bootstrap.json`** with the e-mail addresses (the SharePoint sign-ins) of the first admins.
+4. Initialise the folder in the tool. Its `workspace_initialized` event is only a marker and grants nothing.
+
+How it works:
+- A listed e-mail is admin whenever its verified sign-in is on a configuration event, including the person's own first person record. The tool's configuration can grant `admin` to further people, but it cannot remove a listed admin: removing or re-mailing their person record is refused (`invalid/bootstrap-admin`).
+- **Change the list** by editing the file (site owner only). The tool re-reads it when it changes. It applies to the whole log: every configuration event is judged against the current list. So do not remove the person who made today's configuration before another admin has re-saved it.
+- **Missing or malformed file**: nobody is admin and every configuration event is `invalid/no-bootstrap`. Fix it by writing the file; nothing else needs repair.
+- Editing, deleting or copying an event file never changes who is admin.
 
 ## Residual risk
 

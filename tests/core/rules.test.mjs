@@ -15,9 +15,9 @@ const MAIL = { anna: 'anna.keller@example.com', marc: 'marc.weber@example.com', 
 const ev = (id, at, type, payload, by = 'Admin') => ({ id, at, type, by, payload, _file: id + '.json' });
 const stampOf = (e, email, created = e.at, o = {}) => ({ eventId: e.id, fileName: e._file, createdBy: email, modifiedBy: email, created, modified: created, versionLabel: '1.0', stampedAt: created, ...o });
 const person = (id, name, roles, at = '2026-03-01T08:10:00.000Z', extra = {}) => ev('p-' + id, at, 'person_upsert', { id, name, email: MAIL[id], roles, ...extra });
-// the admin initialised the workspace (stamped below like every setup event), so the admin's configuration counts
+// the admin is listed in the site owner's stamps/_bootstrap.json (BOOT), so the admin's configuration counts
+const BOOT = { _bootstrap: { admins: [MAIL.admin] } };
 const setup = () => [
-  ev('ws', '2026-03-01T07:00:00.000Z', 'workspace_initialized', {}, 'setup'),
   ev('r1', '2026-03-01T08:00:00.000Z', 'role_upsert', { id: 'r-lead', name: 'Lead', requestTypes: ['*'], platforms: ['*'] }),
   ev('r2', '2026-03-01T08:00:01.000Z', 'role_upsert', { id: 'r-comms', name: 'Comms', requestTypes: ['New access'], platforms: ['*'] }),
   person('anna', 'Anna Keller', ['r-lead']), person('marc', 'Marc Weber', ['r-lead']), person('lea', 'Lea Brunner', ['r-comms']),
@@ -32,7 +32,7 @@ const decide = (id, at, who, decision = 'approved', key = KEY) => ev(id, at, 'de
 // stamps every event: setup by the admin, decisions by the person they name (unless `stamps` overrides)
 function run(events, { stamps = {}, mode = 'stamp', imports = IMPORTS, unstamped = [] } = {}) {
   const all = [...setup(), ...events];
-  const st = {};
+  const st = { ...BOOT };
   all.forEach(e => { if (!unstamped.includes(e.id)) st[e.id] = stampOf(e, e.type === 'decision_recorded' ? MAIL[e.payload.byId] : MAIL.admin); });
   Object.assign(st, stamps);
   const state = replay(all, bundled, st, mode, imports);
@@ -195,7 +195,7 @@ test('a flow response from a person without the role is not counted', () => {
 test('the result is independent of arrival order', () => {
   const removal = person('marc', 'Marc Weber', [], '2026-03-03T10:00:00.000Z'); removal.id = 'p-marc-2'; removal._file = 'p-marc-2.json';
   const events = [...setup(), removal, decide('d1', '2026-03-02T10:00:00.000Z', 'anna'), decide('d2', '2026-03-02T11:00:00.000Z', 'anna'), decide('d3', '2026-03-02T09:00:00.000Z', 'marc'), decide('d4', '2026-03-02T12:00:00.000Z', 'jon')];
-  const st = {}; events.forEach(e => { st[e.id] = stampOf(e, e.type === 'decision_recorded' ? MAIL[e.payload.byId] : MAIL.admin); });
+  const st = { ...BOOT }; events.forEach(e => { st[e.id] = stampOf(e, e.type === 'decision_recorded' ? MAIL[e.payload.byId] : MAIL.admin); });
   st.d3 = stampOf(events.find(e => e.id === 'd3'), MAIL.marc, '2026-03-04T00:00:00Z');
   const a = replay(events, bundled, st, 'stamp', IMPORTS), b = replay([...events].reverse(), bundled, st, 'stamp', IMPORTS);
   assert.deepEqual(a.validity, b.validity);

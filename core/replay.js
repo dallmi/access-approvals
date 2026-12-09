@@ -43,7 +43,7 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
   mode = mode || 'stamp';
   stamps = stamps || {};
   const enforced = mode !== 'demo';
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false } };
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
   const addVersion = (def, e, at) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
   (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { by: 'bundled', id: null }, ''); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
   function badDefinition(e, errors) { mark(e, { status: 'invalid', reason: 'bad-definition' }, errors); }
@@ -64,38 +64,40 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
   // the sign-in without people: status, e-mail and server time do not depend on who is configured
   const signin = e => (dup.has(e.id) && enforced ? conflictOf(e) : resolveIdentity({ people: {} }, e, stamps[e.id], mode));
 
-  // Bootstrap (spec 5.5, ruling R4), failing closed. Stamp mode: only workspace_initialized events are
-  // candidates; while any of them has no stamp yet there is no admin ("pending"), so a member's stamped event can
-  // never win while the initialiser's stamp is on its way; otherwise the earliest verified one by the stamp's
-  // `created` wins (tampered / conflicting ones are no candidates: re-initialising is the recovery). No
-  // workspace_initialized at all: no admin (legacy folders get one written by an admin once the flow is live).
-  // Author mode (lists) keeps the earlier rule: the earliest of workspace_initialized and person_upsert by `at`.
-  // The bootstrap e-mail counts from the start of the log.
+  // Bootstrap (spec 5.5, ruling R8). Members can edit, delete and copy files in events/, so in stamp mode the
+  // first admins never come from there: they are listed in the protected file stamps/_bootstrap.json
+  // ({ "admins": [e-mail, ...] }, written by the site owner; FolderStore passes it as stamps._bootstrap).
+  // Missing or malformed: no admin, every configuration is invalid/no-bootstrap. workspace_initialized grants
+  // nothing in stamp mode. A bootstrap e-mail is admin whenever it signs, from the start of the log; configuration
+  // cannot take that away (removal = the site owner edits the file).
+  // Author mode (lists) keeps the earlier rule: the earliest of workspace_initialized and person_upsert by `at`
+  // is admin, and the first person record carrying that e-mail holds `admin` from then on.
   if (mode === 'stamp') {
-    const inits = events.filter(e => e.type === 'workspace_initialized');
-    if (inits.some(e => signin(e).status === 'pending')) c.admin.via = 'pending';
-    else {
-      const first = inits.filter(e => signin(e).status === 'verified').map(e => ({ e, t: isoTime(signin(e).time) })).sort((x, y) => x.t.localeCompare(y.t) || tie(x.e, y.e))[0];
-      if (first) c.admin = { email: signin(first.e).email, eventId: first.e.id, via: 'workspace_initialized', bound: false };
-    }
+    const b = stamps._bootstrap;
+    const ok = b && typeof b === 'object' && Array.isArray(b.admins) && b.admins.length && b.admins.every(x => typeof x === 'string' && x.trim());
+    c.admin = ok ? { ...c.admin, via: 'bootstrap', bootstrap: [...new Set(b.admins.map(lowerFlowMail))] } : { ...c.admin, via: 'no-bootstrap' };
   } else if (mode === 'author') {
     const first = events.filter(e => (e.type === 'workspace_initialized' || e.type === 'person_upsert') && e.account)
       .sort((x, y) => isoTime(x.at).localeCompare(isoTime(y.at)) || tie(x, y))[0];
     const id = first && signin(first);
-    if (id && id.status === 'verified') c.admin = { email: id.email, eventId: first.id, via: first.type === 'workspace_initialized' ? 'workspace_initialized' : 'first-person', bound: false };
+    if (id && id.status === 'verified') c.admin = { ...c.admin, email: id.email, eventId: first.id, via: first.type === 'workspace_initialized' ? 'workspace_initialized' : 'first-person' };
   }
-  // a configuration event counts only from a verified admin at its rule time: a person holding admin, or the
-  // bootstrap e-mail while no person record carries it yet
-  const byAdmin = (id, t) => id.status === 'verified' && ((!c.admin.bound && !!c.admin.email && id.email === c.admin.email) || isAdmin(c, id.personId, t));
+  const isBootstrap = email => !!email && c.admin.bootstrap.includes(lowerFlowMail(email));
+  // a configuration event counts only from a verified admin at its rule time: a person holding admin, a bootstrap
+  // e-mail (stamp mode), or the author-mode bootstrap e-mail while no person record carries it yet
+  const byAdmin = (id, t) => id.status === 'verified' && (isBootstrap(id.email) || (!c.admin.bound && !!c.admin.email && id.email === c.admin.email) || isAdmin(c, id.personId, t));
   const configValidity = (e, id, t) => {
-    const v = enforced ? signinValidity(id) || (byAdmin(id, t) ? null : { status: 'invalid', reason: 'not-admin' }) : null;
+    const v = enforced ? signinValidity(id) || (byAdmin(id, t) ? null : { status: 'invalid', reason: c.admin.via === 'no-bootstrap' ? 'no-bootstrap' : 'not-admin' }) : null;
     if (v) return v;
     if ((e.type === 'role_upsert' || e.type === 'role_remove') && (e.payload || {}).id === ADMIN_ROLE) return { status: 'invalid', reason: 'built-in' };
     return null;
   };
-  // People change only through here. The bootstrap admin's record holds admin from its first appearance; a
-  // change that leaves nobody able to administer is refused (not in demo mode, which has no admins).
+  // People change only through here. A bootstrap admin's record cannot be removed or moved to another e-mail;
+  // the author-mode bootstrap record holds admin from its first appearance; a change that leaves nobody able to
+  // administer is refused (not in demo mode, which has no admins).
   const changePeople = (e, p) => {
+    const old = c.people[p.id];
+    if (enforced && old && isBootstrap(old.email) && (e.type === 'person_remove' || lowerFlowMail(p.email) !== lowerFlowMail(old.email))) { mark(e, { status: 'invalid', reason: 'bootstrap-admin' }); return; }
     const people = { ...c.people };
     let bound = c.admin.bound;
     if (e.type === 'person_remove') delete people[p.id];
