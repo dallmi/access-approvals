@@ -242,10 +242,51 @@ function defVersionAt(c, id, at) {
   return v;
 }
 
+// Who really acted. mode "stamp": a Power Automate flow stamps every event file with the SharePoint sign-in
+// (stamps/<eventId>.json). mode "author": the lists adapter supplies event.account. mode "demo": no sign-in.
+// Computes only; which actions count is decided elsewhere (decision validation, admin rights).
+const mail = s => String(s == null ? '' : s).trim().toLowerCase();
+
+function personByEmail(state, email) {
+  if (!email) return null;
+  return Object.values(state.people || {}).find(p => mail(p.email) === email) || null;
+}
+
+// The person the event's label names: payload.byId if present, else the person whose name equals event.by.
+function namedPerson(state, event) {
+  const p = event.payload || {};
+  const people = Object.values(state.people || {});
+  if (p.byId) return people.find(x => x.id === p.byId) || null;
+  return people.find(x => norm(x.name) === norm(event.by)) || null;
+}
+
+function resolveIdentity(state, event, stamp, mode) {
+  const out = { status: 'pending', email: null, personId: null, labelMismatch: false, time: event.at };
+  if (mode === 'demo') return { ...out, status: 'demo' };
+  let email;
+  if (mode === 'author') {
+    email = mail(event.account);
+    if (!email) return out;
+  } else {
+    if (!stamp) return out;
+    email = mail(stamp.createdBy);
+    out.email = email || null;
+    if (!email || mail(stamp.modifiedBy) !== email || String(stamp.versionLabel) !== '1.0') return { ...out, status: 'tampered' };
+    out.time = stamp.created || event.at;
+  }
+  const person = personByEmail(state, email);
+  out.status = 'verified';
+  out.email = email;
+  out.personId = person ? person.id : null;
+  if (person) { const named = namedPerson(state, event); out.labelMismatch = !named || named.id !== person.id; }
+  return out;
+}
+
 // events -> State (configuration). `workflows` = bundled definitions (version 1 each); workflow_upsert and
 // the legacy settings requiredApprovals/approvalMode add versions on top.
-function replay(events, workflows) {
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: {}, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [] };
+// `stamps`: eventId -> stamp file (Power Automate identity stamps); `mode`: "demo" | "stamp" | "author" (see identity.js).
+function replay(events, workflows, stamps = {}, mode = 'demo') {
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: {}, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {} };
   const addVersion = (def, e) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at: e.at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
   (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { at: '', by: 'bundled', id: null }); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
   const override = (key, value, e) => {
@@ -276,6 +317,8 @@ function replay(events, workflows) {
       case 'approval_completed': (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).completed = { at: e.at, outcome: p.outcome, responses: p.responses || [] }; break;
     }
   });
+  // after the full pass, so people are as configured at the end of the log
+  events.forEach(e => { c.identity[e.id] = resolveIdentity(c, e, (stamps || {})[e.id], mode); });
   return c;
 }
 
@@ -592,13 +635,13 @@ const kv = (() => {
 })();
 
 class DemoStore {
-  constructor() { this.mode = 'demo'; this.label = 'Demo data'; this.seed = buildDemo(); this.done = false; this.unexpected = 0; }
-  async loadNew() { if (this.done) return { events: [], imports: [] }; this.done = true; return this.seed; }
+  constructor() { this.mode = 'demo'; this.identity = 'demo'; this.label = 'Demo data'; this.seed = buildDemo(); this.done = false; this.unexpected = 0; }
+  async loadNew() { if (this.done) return { events: [], imports: [], stamps: {} }; this.done = true; return { ...this.seed, stamps: {} }; }
   async writeEvent() {} async writeImport() {} async writeDigest() {}
 }
 const NAME_RE = /^\d{4}-\d{2}-\d{2}T[\d-]+Z_[a-z0-9-]+_[a-z0-9]+\.json$/;
 class FolderStore {
-  constructor(root) { this.root = root; this.mode = 'folder'; this.shared = true; this.label = root.name; this.cache = new Map(); this.unexpected = 0; }
+  constructor(root) { this.root = root; this.mode = 'folder'; this.identity = 'stamp'; this.shared = true; this.label = root.name; this.cache = new Map(); this.stampSeen = new Map(); this.unexpected = 0; }
   async dir(path, create = true) { let d = this.root; for (const p of path.split('/').filter(Boolean)) d = await d.getDirectoryHandle(p, { create }); return d; }
   async readNew(dh, prefix, out) {
     for await (const [name, h] of dh.entries()) {
@@ -610,12 +653,30 @@ class FolderStore {
       catch { /* not fully synced yet; retried on next poll */ }
     }
   }
+  // stamps/<eventId>.json are written by the identity stamp flow and overwritten on every change: re-read a file
+  // whenever its lastModified moves. Returns only the stamps that are new or changed. No stamps/ folder = no stamps.
+  async readStamps() {
+    const out = {};
+    let dh;
+    try { dh = await this.dir('stamps', false); } catch { return out; }
+    for await (const [name, h] of dh.entries()) {
+      if (h.kind !== 'file' || !/^[A-Za-z0-9_-]+\.json$/.test(name)) continue;
+      try {
+        const f = await h.getFile();
+        if (this.stampSeen.get(name) === f.lastModified) continue;
+        const j = JSON.parse(await f.text());
+        if (!j || j.eventId !== name.slice(0, -5)) { this.stampSeen.set(name, f.lastModified); this.unexpected++; continue; }
+        this.stampSeen.set(name, f.lastModified); out[j.eventId] = j;
+      } catch { /* not fully synced yet; retried on next poll */ }
+    }
+    return out;
+  }
   async loadNew() {
     const events = [], imports = [];
     await this.readNew(await this.dir('events'), 'events/', events);
     const imp = await this.dir('imports');
     for await (const [n, h] of imp.entries()) if (h.kind === 'directory') await this.readNew(h, 'imports/' + n + '/', imports);
-    return { events, imports };
+    return { events, imports, stamps: await this.readStamps() };
   }
   fileName(by, id) { return `${new Date().toISOString().replace(/[:.]/g, '-')}_${slug(by)}_${id}.json`; }
   async write(path, name, obj) {
@@ -632,7 +693,7 @@ class FolderStore {
   }
   async readWorkspace() { try { return JSON.parse(await (await (await this.root.getFileHandle('workspace.json')).getFile()).text()); } catch { return null; } }
   async initWorkspace() {
-    for (const p of ['events', 'imports', 'state']) await this.dir(p);
+    for (const p of ['events', 'imports', 'state', 'stamps']) await this.dir(p);
     const w = await (await this.root.getFileHandle('workspace.json', { create: true })).createWritable();
     await w.write(JSON.stringify({ app: 'access-approvals', version: 1, createdAt: new Date().toISOString() }, null, 1)); await w.close();
   }
@@ -656,7 +717,7 @@ const spSiteGuess = () => {
 };
 class ListStore {
   constructor(siteUrl) {
-    this.site = String(siteUrl).trim().replace(/\/+$/, ''); this.mode = 'lists'; this.shared = true; this.label = this.site;
+    this.site = String(siteUrl).trim().replace(/\/+$/, ''); this.mode = 'lists'; this.identity = 'author'; this.shared = true; this.label = this.site;
     this.last = { events: 0, imports: 0 }; this.seen = new Set(); this.types = {}; this.digest = null; this.state = null; this.user = null; this.unexpected = 0;
   }
   url(p) { return /^https?:/i.test(p) ? p : this.site + '/_api/' + p; }
@@ -755,7 +816,7 @@ class ListStore {
         else { this.last.imports = Math.min(this.last.imports, it.Id - 1); } // retry on next poll
       }
     }
-    return { events, imports };
+    return { events, imports, stamps: {} };
   }
   async writeEvent(e) {
     const payload = JSON.stringify(e.payload);
@@ -795,7 +856,7 @@ function spMsg(t) { try { const j = JSON.parse(t); const m = j['odata.error'] ||
    State: events are replayed into configuration; imports give the records
    ========================================================================= */
 let store = null;
-const data = { events: [], imports: [] };
+const data = { events: [], imports: [], stamps: {} };  // stamps: eventId -> identity stamp (folder mode)
 let cfg = null, view = null;
 const BUNDLED_WORKFLOWS = [
   {
@@ -833,7 +894,7 @@ function canDecide(req, person) {
 }
 
 function derive() {
-  cfg = replay(data.events, BUNDLED_WORKFLOWS);
+  cfg = replay(data.events, BUNDLED_WORKFLOWS, data.stamps, store ? store.identity : 'demo');
   view = deriveAccess(cfg, data.imports, new Date());
   return view;
 }
@@ -1426,9 +1487,9 @@ function exportCSV(tab) {
    ========================================================================= */
 let pollTimer = null;
 async function useStore(s) {
-  store = s; data.events = []; data.imports = []; closeDrawer();
+  store = s; data.events = []; data.imports = []; data.stamps = {}; closeDrawer();
   const n = await store.loadNew();
-  data.events.push(...n.events); data.imports.push(...n.imports);
+  data.events.push(...n.events); data.imports.push(...n.imports); Object.assign(data.stamps, n.stamps);
   ui.tab = 'overview';
   refresh();
   clearInterval(pollTimer);
@@ -1440,10 +1501,11 @@ async function poll() {
     const n = await store.loadNew();
     const info = document.getElementById('syncInfo');
     if (info) info.textContent = 'synced ' + new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-    if (n.events.length || n.imports.length) {
-      data.events.push(...n.events); data.imports.push(...n.imports);
+    const ns = Object.keys(n.stamps || {}).length;
+    if (n.events.length || n.imports.length || ns) {
+      data.events.push(...n.events); data.imports.push(...n.imports); Object.assign(data.stamps, n.stamps);
       if (!$('#overlay').classList.contains('open')) refresh();
-      toast(`${n.events.length + n.imports.length} update(s) from the team`);
+      if (n.events.length || n.imports.length) toast(`${n.events.length + n.imports.length} update(s) from the team`);
     }
   } catch (e) {
     const info = document.getElementById('syncInfo');
@@ -1733,7 +1795,7 @@ function buildDemo() {
 }
 
 /* ---------- start ---------- */
-if (location.hash === '#golden') window.__aa = { replay: events => replay(events, BUNDLED_WORKFLOWS), derive, buildDigest: () => buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown'), data };  // test hook: golden reference
+if (location.hash === '#golden') window.__aa = { replay: events => replay(events, BUNDLED_WORKFLOWS), derive, stores: { FolderStore, DemoStore, ListStore }, buildDigest: () => buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown'), data };  // test hook: golden reference
 derive(); renderView(); checkRemembered();
 })();
 </script>

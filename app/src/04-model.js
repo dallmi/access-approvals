@@ -2,7 +2,7 @@
    State: events are replayed into configuration; imports give the records
    ========================================================================= */
 let store = null;
-const data = { events: [], imports: [] };
+const data = { events: [], imports: [], stamps: {} };  // stamps: eventId -> identity stamp (folder mode)
 let cfg = null, view = null;
 const BUNDLED_WORKFLOWS = [];  // filled by scripts/build_app.py from workflows/*.json
 const ui = { tab: 'overview', f: {}, sort: {}, drawer: null, showAll: false, sheet: 0 };
@@ -16,7 +16,7 @@ function canDecide(req, person) {
 }
 
 function derive() {
-  cfg = replay(data.events, BUNDLED_WORKFLOWS);
+  cfg = replay(data.events, BUNDLED_WORKFLOWS, data.stamps, store ? store.identity : 'demo');
   view = deriveAccess(cfg, data.imports, new Date());
   return view;
 }

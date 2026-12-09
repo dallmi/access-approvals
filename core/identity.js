@@ -1,0 +1,41 @@
+import { norm } from './util.js';
+
+// Who really acted. mode "stamp": a Power Automate flow stamps every event file with the SharePoint sign-in
+// (stamps/<eventId>.json). mode "author": the lists adapter supplies event.account. mode "demo": no sign-in.
+// Computes only; which actions count is decided elsewhere (decision validation, admin rights).
+const mail = s => String(s == null ? '' : s).trim().toLowerCase();
+
+function personByEmail(state, email) {
+  if (!email) return null;
+  return Object.values(state.people || {}).find(p => mail(p.email) === email) || null;
+}
+
+// The person the event's label names: payload.byId if present, else the person whose name equals event.by.
+function namedPerson(state, event) {
+  const p = event.payload || {};
+  const people = Object.values(state.people || {});
+  if (p.byId) return people.find(x => x.id === p.byId) || null;
+  return people.find(x => norm(x.name) === norm(event.by)) || null;
+}
+
+export function resolveIdentity(state, event, stamp, mode) {
+  const out = { status: 'pending', email: null, personId: null, labelMismatch: false, time: event.at };
+  if (mode === 'demo') return { ...out, status: 'demo' };
+  let email;
+  if (mode === 'author') {
+    email = mail(event.account);
+    if (!email) return out;
+  } else {
+    if (!stamp) return out;
+    email = mail(stamp.createdBy);
+    out.email = email || null;
+    if (!email || mail(stamp.modifiedBy) !== email || String(stamp.versionLabel) !== '1.0') return { ...out, status: 'tampered' };
+    out.time = stamp.created || event.at;
+  }
+  const person = personByEmail(state, email);
+  out.status = 'verified';
+  out.email = email;
+  out.personId = person ? person.id : null;
+  if (person) { const named = namedPerson(state, event); out.labelMismatch = !named || named.id !== person.id; }
+  return out;
+}

@@ -13,13 +13,13 @@ const kv = (() => {
 })();
 
 class DemoStore {
-  constructor() { this.mode = 'demo'; this.label = 'Demo data'; this.seed = buildDemo(); this.done = false; this.unexpected = 0; }
-  async loadNew() { if (this.done) return { events: [], imports: [] }; this.done = true; return this.seed; }
+  constructor() { this.mode = 'demo'; this.identity = 'demo'; this.label = 'Demo data'; this.seed = buildDemo(); this.done = false; this.unexpected = 0; }
+  async loadNew() { if (this.done) return { events: [], imports: [], stamps: {} }; this.done = true; return { ...this.seed, stamps: {} }; }
   async writeEvent() {} async writeImport() {} async writeDigest() {}
 }
 const NAME_RE = /^\d{4}-\d{2}-\d{2}T[\d-]+Z_[a-z0-9-]+_[a-z0-9]+\.json$/;
 class FolderStore {
-  constructor(root) { this.root = root; this.mode = 'folder'; this.shared = true; this.label = root.name; this.cache = new Map(); this.unexpected = 0; }
+  constructor(root) { this.root = root; this.mode = 'folder'; this.identity = 'stamp'; this.shared = true; this.label = root.name; this.cache = new Map(); this.stampSeen = new Map(); this.unexpected = 0; }
   async dir(path, create = true) { let d = this.root; for (const p of path.split('/').filter(Boolean)) d = await d.getDirectoryHandle(p, { create }); return d; }
   async readNew(dh, prefix, out) {
     for await (const [name, h] of dh.entries()) {
@@ -31,12 +31,30 @@ class FolderStore {
       catch { /* not fully synced yet; retried on next poll */ }
     }
   }
+  // stamps/<eventId>.json are written by the identity stamp flow and overwritten on every change: re-read a file
+  // whenever its lastModified moves. Returns only the stamps that are new or changed. No stamps/ folder = no stamps.
+  async readStamps() {
+    const out = {};
+    let dh;
+    try { dh = await this.dir('stamps', false); } catch { return out; }
+    for await (const [name, h] of dh.entries()) {
+      if (h.kind !== 'file' || !/^[A-Za-z0-9_-]+\.json$/.test(name)) continue;
+      try {
+        const f = await h.getFile();
+        if (this.stampSeen.get(name) === f.lastModified) continue;
+        const j = JSON.parse(await f.text());
+        if (!j || j.eventId !== name.slice(0, -5)) { this.stampSeen.set(name, f.lastModified); this.unexpected++; continue; }
+        this.stampSeen.set(name, f.lastModified); out[j.eventId] = j;
+      } catch { /* not fully synced yet; retried on next poll */ }
+    }
+    return out;
+  }
   async loadNew() {
     const events = [], imports = [];
     await this.readNew(await this.dir('events'), 'events/', events);
     const imp = await this.dir('imports');
     for await (const [n, h] of imp.entries()) if (h.kind === 'directory') await this.readNew(h, 'imports/' + n + '/', imports);
-    return { events, imports };
+    return { events, imports, stamps: await this.readStamps() };
   }
   fileName(by, id) { return `${new Date().toISOString().replace(/[:.]/g, '-')}_${slug(by)}_${id}.json`; }
   async write(path, name, obj) {
@@ -53,7 +71,7 @@ class FolderStore {
   }
   async readWorkspace() { try { return JSON.parse(await (await (await this.root.getFileHandle('workspace.json')).getFile()).text()); } catch { return null; } }
   async initWorkspace() {
-    for (const p of ['events', 'imports', 'state']) await this.dir(p);
+    for (const p of ['events', 'imports', 'state', 'stamps']) await this.dir(p);
     const w = await (await this.root.getFileHandle('workspace.json', { create: true })).createWritable();
     await w.write(JSON.stringify({ app: 'access-approvals', version: 1, createdAt: new Date().toISOString() }, null, 1)); await w.close();
   }
@@ -77,7 +95,7 @@ const spSiteGuess = () => {
 };
 class ListStore {
   constructor(siteUrl) {
-    this.site = String(siteUrl).trim().replace(/\/+$/, ''); this.mode = 'lists'; this.shared = true; this.label = this.site;
+    this.site = String(siteUrl).trim().replace(/\/+$/, ''); this.mode = 'lists'; this.identity = 'author'; this.shared = true; this.label = this.site;
     this.last = { events: 0, imports: 0 }; this.seen = new Set(); this.types = {}; this.digest = null; this.state = null; this.user = null; this.unexpected = 0;
   }
   url(p) { return /^https?:/i.test(p) ? p : this.site + '/_api/' + p; }
@@ -176,7 +194,7 @@ class ListStore {
         else { this.last.imports = Math.min(this.last.imports, it.Id - 1); } // retry on next poll
       }
     }
-    return { events, imports };
+    return { events, imports, stamps: {} };
   }
   async writeEvent(e) {
     const payload = JSON.stringify(e.payload);

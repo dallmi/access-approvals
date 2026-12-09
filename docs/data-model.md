@@ -89,6 +89,7 @@ Default roles (editable): **Social Media Lead** (all types, all platforms), **Se
   events/<iso>_<person>_<id>.json     one file per team action, never edited
   imports/<sourceId>/<iso>_<person>_<id>.json   normalized import snapshot, never edited
   state/digest.json                   derived summary for Power Automate reminders (overwritten)
+  stamps/<eventId>.json               identity stamp per event, written by the Power Automate identity stamp flow (overwritten on change)
 ```
 
 Event: `{ id, type, at, by, payload }`. Types: `settings_set`, `source_upsert`, `source_remove`, `person_upsert`, `person_remove`, `role_upsert`, `role_remove`, `alias_set`, `alias_remove`, `note_added`, `item_assigned`, `decision_recorded`.
@@ -96,6 +97,28 @@ Event: `{ id, type, at, by, payload }`. Types: `settings_set`, `source_upsert`, 
 Import snapshot: `{ id, sourceId, sourceName, kind, importedAt, importedBy, fileName, rowCount, records[] }`.
 
 Item keys: `rot:<sourceId>:<accountKey>`, `req:<sourceId>:<requestId>`, `acc:<sourceId>:<person>|<accountKey>|<accessRole>`. `accountKey` = canonical account (after aliases), lowercased, leading `@` removed, plus `|` + lowercased platform.
+
+## Stamps (`stamps/<eventId>.json`) — who really acted
+
+Written **only by the Power Automate identity stamp flow** (`power-automate/identity-stamp-flow.md`), never by the tool. The folder has its own permissions (members read, the flow's account writes). One file per event, named by the event `id`; the flow overwrites it whenever the event file changes.
+
+```json
+{ "eventId": "k3j9x2ab", "fileName": "<event file name>", "createdBy": "anna.keller@example.com", "modifiedBy": "anna.keller@example.com",
+  "created": "2026-12-09T10:03:10Z", "modified": "2026-12-09T10:03:10Z", "versionLabel": "1.0", "stampedAt": "2026-12-09T10:05:02Z" }
+```
+
+`createdBy` / `modifiedBy` are the SharePoint sign-ins (e-mail addresses, lower-cased by the flow). Missing `stamps/` folder means no stamps.
+
+How the core uses it: `replay(events, workflows, stamps, mode)` computes `State.identity[eventId]` with `resolveIdentity` (`core/identity.js`). `mode` follows the store: `stamp` (synced folder), `author` (lists, `event.account`), `demo`.
+
+| status | when |
+|---|---|
+| `verified` | stamp present, `modifiedBy` equals `createdBy`, `versionLabel` is `1.0` (`author` mode: `event.account` present) |
+| `pending` | no stamp yet |
+| `tampered` | `modifiedBy` differs from `createdBy`, or `versionLabel` is not `1.0` |
+| `demo` | demo mode, no sign-in |
+
+An identity holds `email` (trimmed, lower-cased), `personId` (the person whose e-mail matches, else `null`), `labelMismatch` (the person found by e-mail is not the one the event names, by `payload.byId` or else `by`) and `time` (`stamp.created` when verified, else the event's own `at`). E-mail matching ignores case and spaces. The result depends only on the full sets of events and stamps, so the order in which files arrive does not matter. Identity is computed and shown; which actions count is decided by the rules for decisions and admin rights.
 
 ## Storage in SharePoint lists (Option A)
 

@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 TARGET = ROOT / "app" / "access-approvals.html"
 MARKER = "<!--APP-SCRIPT-->\n"
 # Every core module, after the modules it imports.
-CORE_ORDER = ['util', 'workflows', 'replay', 'access', 'digest']
+CORE_ORDER = ['util', 'workflows', 'identity', 'replay', 'access', 'digest']
 IMPORT_RE = re.compile(r"^import .* from '\./[a-z-]+\.js';$")
 PLACEHOLDER = "const BUNDLED_WORKFLOWS = [];"
 

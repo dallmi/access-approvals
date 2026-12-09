@@ -571,9 +571,9 @@ function exportCSV(tab) {
    ========================================================================= */
 let pollTimer = null;
 async function useStore(s) {
-  store = s; data.events = []; data.imports = []; closeDrawer();
+  store = s; data.events = []; data.imports = []; data.stamps = {}; closeDrawer();
   const n = await store.loadNew();
-  data.events.push(...n.events); data.imports.push(...n.imports);
+  data.events.push(...n.events); data.imports.push(...n.imports); Object.assign(data.stamps, n.stamps);
   ui.tab = 'overview';
   refresh();
   clearInterval(pollTimer);
@@ -585,10 +585,11 @@ async function poll() {
     const n = await store.loadNew();
     const info = document.getElementById('syncInfo');
     if (info) info.textContent = 'synced ' + new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-    if (n.events.length || n.imports.length) {
-      data.events.push(...n.events); data.imports.push(...n.imports);
+    const ns = Object.keys(n.stamps || {}).length;
+    if (n.events.length || n.imports.length || ns) {
+      data.events.push(...n.events); data.imports.push(...n.imports); Object.assign(data.stamps, n.stamps);
       if (!$('#overlay').classList.contains('open')) refresh();
-      toast(`${n.events.length + n.imports.length} update(s) from the team`);
+      if (n.events.length || n.imports.length) toast(`${n.events.length + n.imports.length} update(s) from the team`);
     }
   } catch (e) {
     const info = document.getElementById('syncInfo');

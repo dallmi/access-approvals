@@ -394,10 +394,51 @@ function defVersionAt(c, id, at) {
   return v;
 }
 
+// Who really acted. mode "stamp": a Power Automate flow stamps every event file with the SharePoint sign-in
+// (stamps/<eventId>.json). mode "author": the lists adapter supplies event.account. mode "demo": no sign-in.
+// Computes only; which actions count is decided elsewhere (decision validation, admin rights).
+const mail = s => String(s == null ? \'' : s).trim().toLowerCase();
+
+function personByEmail(state, email) {
+  if (!email) return null;
+  return Object.values(state.people || {}).find(p => mail(p.email) === email) || null;
+}
+
+// The person the event's label names: payload.byId if present, else the person whose name equals event.by.
+function namedPerson(state, event) {
+  const p = event.payload || {};
+  const people = Object.values(state.people || {});
+  if (p.byId) return people.find(x => x.id === p.byId) || null;
+  return people.find(x => norm(x.name) === norm(event.by)) || null;
+}
+
+function resolveIdentity(state, event, stamp, mode) {
+  const out = { status: 'pending', email: null, personId: null, labelMismatch: false, time: event.at };
+  if (mode === 'demo') return { ...out, status: 'demo' };
+  let email;
+  if (mode === 'author') {
+    email = mail(event.account);
+    if (!email) return out;
+  } else {
+    if (!stamp) return out;
+    email = mail(stamp.createdBy);
+    out.email = email || null;
+    if (!email || mail(stamp.modifiedBy) !== email || String(stamp.versionLabel) !== '1.0') return { ...out, status: 'tampered' };
+    out.time = stamp.created || event.at;
+  }
+  const person = personByEmail(state, email);
+  out.status = 'verified';
+  out.email = email;
+  out.personId = person ? person.id : null;
+  if (person) { const named = namedPerson(state, event); out.labelMismatch = !named || named.id !== person.id; }
+  return out;
+}
+
 // events -> State (configuration). `workflows` = bundled definitions (version 1 each); workflow_upsert and
 // the legacy settings requiredApprovals/approvalMode add versions on top.
-function replay(events, workflows) {
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: {}, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [] };
+// `stamps`: eventId -> stamp file (Power Automate identity stamps); `mode`: "demo" | "stamp" | "author" (see identity.js).
+function replay(events, workflows, stamps = {}, mode = 'demo') {
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: {}, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {} };
   const addVersion = (def, e) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at: e.at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
   (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { at: \'', by: 'bundled', id: null }); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
   const override = (key, value, e) => {
@@ -428,6 +469,8 @@ function replay(events, workflows) {
       case 'approval_completed': (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).completed = { at: e.at, outcome: p.outcome, responses: p.responses || [] }; break;
     }
   });
+  // after the full pass, so people are as configured at the end of the log
+  events.forEach(e => { c.identity[e.id] = resolveIdentity(c, e, (stamps || {})[e.id], mode); });
   return c;
 }
 
@@ -744,13 +787,13 @@ const kv = (() => {
 })();
 
 class DemoStore {
-  constructor() { this.mode = 'demo'; this.label = 'Demo data'; this.seed = buildDemo(); this.done = false; this.unexpected = 0; }
-  async loadNew() { if (this.done) return { events: [], imports: [] }; this.done = true; return this.seed; }
+  constructor() { this.mode = 'demo'; this.identity = 'demo'; this.label = 'Demo data'; this.seed = buildDemo(); this.done = false; this.unexpected = 0; }
+  async loadNew() { if (this.done) return { events: [], imports: [], stamps: {} }; this.done = true; return { ...this.seed, stamps: {} }; }
   async writeEvent() {} async writeImport() {} async writeDigest() {}
 }
 const NAME_RE = /^\\d{4}-\\d{2}-\\d{2}T[\\d-]+Z_[a-z0-9-]+_[a-z0-9]+\\.json$/;
 class FolderStore {
-  constructor(root) { this.root = root; this.mode = 'folder'; this.shared = true; this.label = root.name; this.cache = new Map(); this.unexpected = 0; }
+  constructor(root) { this.root = root; this.mode = 'folder'; this.identity = 'stamp'; this.shared = true; this.label = root.name; this.cache = new Map(); this.stampSeen = new Map(); this.unexpected = 0; }
   async dir(path, create = true) { let d = this.root; for (const p of path.split('/').filter(Boolean)) d = await d.getDirectoryHandle(p, { create }); return d; }
   async readNew(dh, prefix, out) {
     for await (const [name, h] of dh.entries()) {
@@ -762,12 +805,30 @@ class FolderStore {
       catch { /* not fully synced yet; retried on next poll */ }
     }
   }
+  // stamps/<eventId>.json are written by the identity stamp flow and overwritten on every change: re-read a file
+  // whenever its lastModified moves. Returns only the stamps that are new or changed. No stamps/ folder = no stamps.
+  async readStamps() {
+    const out = {};
+    let dh;
+    try { dh = await this.dir('stamps', false); } catch { return out; }
+    for await (const [name, h] of dh.entries()) {
+      if (h.kind !== 'file' || !/^[A-Za-z0-9_-]+\\.json$/.test(name)) continue;
+      try {
+        const f = await h.getFile();
+        if (this.stampSeen.get(name) === f.lastModified) continue;
+        const j = JSON.parse(await f.text());
+        if (!j || j.eventId !== name.slice(0, -5)) { this.stampSeen.set(name, f.lastModified); this.unexpected++; continue; }
+        this.stampSeen.set(name, f.lastModified); out[j.eventId] = j;
+      } catch { /* not fully synced yet; retried on next poll */ }
+    }
+    return out;
+  }
   async loadNew() {
     const events = [], imports = [];
     await this.readNew(await this.dir('events'), 'events/', events);
     const imp = await this.dir('imports');
     for await (const [n, h] of imp.entries()) if (h.kind === 'directory') await this.readNew(h, 'imports/' + n + '/', imports);
-    return { events, imports };
+    return { events, imports, stamps: await this.readStamps() };
   }
   fileName(by, id) { return `${new Date().toISOString().replace(/[:.]/g, '-')}_${slug(by)}_${id}.json`; }
   async write(path, name, obj) {
@@ -784,7 +845,7 @@ class FolderStore {
   }
   async readWorkspace() { try { return JSON.parse(await (await (await this.root.getFileHandle('workspace.json')).getFile()).text()); } catch { return null; } }
   async initWorkspace() {
-    for (const p of ['events', 'imports', 'state']) await this.dir(p);
+    for (const p of ['events', 'imports', 'state', 'stamps']) await this.dir(p);
     const w = await (await this.root.getFileHandle('workspace.json', { create: true })).createWritable();
     await w.write(JSON.stringify({ app: 'access-approvals', version: 1, createdAt: new Date().toISOString() }, null, 1)); await w.close();
   }
@@ -808,7 +869,7 @@ const spSiteGuess = () => {
 };
 class ListStore {
   constructor(siteUrl) {
-    this.site = String(siteUrl).trim().replace(/\\/+$/, \''); this.mode = 'lists'; this.shared = true; this.label = this.site;
+    this.site = String(siteUrl).trim().replace(/\\/+$/, \''); this.mode = 'lists'; this.identity = 'author'; this.shared = true; this.label = this.site;
     this.last = { events: 0, imports: 0 }; this.seen = new Set(); this.types = {}; this.digest = null; this.state = null; this.user = null; this.unexpected = 0;
   }
   url(p) { return /^https?:/i.test(p) ? p : this.site + '/_api/' + p; }
@@ -907,7 +968,7 @@ class ListStore {
         else { this.last.imports = Math.min(this.last.imports, it.Id - 1); } // retry on next poll
       }
     }
-    return { events, imports };
+    return { events, imports, stamps: {} };
   }
   async writeEvent(e) {
     const payload = JSON.stringify(e.payload);
@@ -947,7 +1008,7 @@ function spMsg(t) { try { const j = JSON.parse(t); const m = j['odata.error'] ||
    State: events are replayed into configuration; imports give the records
    ========================================================================= */
 let store = null;
-const data = { events: [], imports: [] };
+const data = { events: [], imports: [], stamps: {} };  // stamps: eventId -> identity stamp (folder mode)
 let cfg = null, view = null;
 const BUNDLED_WORKFLOWS = [
   {
@@ -985,7 +1046,7 @@ function canDecide(req, person) {
 }
 
 function derive() {
-  cfg = replay(data.events, BUNDLED_WORKFLOWS);
+  cfg = replay(data.events, BUNDLED_WORKFLOWS, data.stamps, store ? store.identity : 'demo');
   view = deriveAccess(cfg, data.imports, new Date());
   return view;
 }
@@ -1578,9 +1639,9 @@ function exportCSV(tab) {
    ========================================================================= */
 let pollTimer = null;
 async function useStore(s) {
-  store = s; data.events = []; data.imports = []; closeDrawer();
+  store = s; data.events = []; data.imports = []; data.stamps = {}; closeDrawer();
   const n = await store.loadNew();
-  data.events.push(...n.events); data.imports.push(...n.imports);
+  data.events.push(...n.events); data.imports.push(...n.imports); Object.assign(data.stamps, n.stamps);
   ui.tab = 'overview';
   refresh();
   clearInterval(pollTimer);
@@ -1592,10 +1653,11 @@ async function poll() {
     const n = await store.loadNew();
     const info = document.getElementById('syncInfo');
     if (info) info.textContent = 'synced ' + new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-    if (n.events.length || n.imports.length) {
-      data.events.push(...n.events); data.imports.push(...n.imports);
+    const ns = Object.keys(n.stamps || {}).length;
+    if (n.events.length || n.imports.length || ns) {
+      data.events.push(...n.events); data.imports.push(...n.imports); Object.assign(data.stamps, n.stamps);
       if (!$('#overlay').classList.contains('open')) refresh();
-      toast(`${n.events.length + n.imports.length} update(s) from the team`);
+      if (n.events.length || n.imports.length) toast(`${n.events.length + n.imports.length} update(s) from the team`);
     }
   } catch (e) {
     const info = document.getElementById('syncInfo');
@@ -1885,7 +1947,7 @@ function buildDemo() {
 }
 
 /* ---------- start ---------- */
-if (location.hash === '#golden') window.__aa = { replay: events => replay(events, BUNDLED_WORKFLOWS), derive, buildDigest: () => buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown'), data };  // test hook: golden reference
+if (location.hash === '#golden') window.__aa = { replay: events => replay(events, BUNDLED_WORKFLOWS), derive, stores: { FolderStore, DemoStore, ListStore }, buildDigest: () => buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown'), data };  // test hook: golden reference
 derive(); renderView(); checkRemembered();
 })();
 </script>
@@ -2797,6 +2859,7 @@ Default roles (editable): **Social Media Lead** (all types, all platforms), **Se
   events/<iso>_<person>_<id>.json     one file per team action, never edited
   imports/<sourceId>/<iso>_<person>_<id>.json   normalized import snapshot, never edited
   state/digest.json                   derived summary for Power Automate reminders (overwritten)
+  stamps/<eventId>.json               identity stamp per event, written by the Power Automate identity stamp flow (overwritten on change)
 ```
 
 Event: `{ id, type, at, by, payload }`. Types: `settings_set`, `source_upsert`, `source_remove`, `person_upsert`, `person_remove`, `role_upsert`, `role_remove`, `alias_set`, `alias_remove`, `note_added`, `item_assigned`, `decision_recorded`.
@@ -2804,6 +2867,28 @@ Event: `{ id, type, at, by, payload }`. Types: `settings_set`, `source_upsert`, 
 Import snapshot: `{ id, sourceId, sourceName, kind, importedAt, importedBy, fileName, rowCount, records[] }`.
 
 Item keys: `rot:<sourceId>:<accountKey>`, `req:<sourceId>:<requestId>`, `acc:<sourceId>:<person>|<accountKey>|<accessRole>`. `accountKey` = canonical account (after aliases), lowercased, leading `@` removed, plus `|` + lowercased platform.
+
+## Stamps (`stamps/<eventId>.json`) \u2014 who really acted
+
+Written **only by the Power Automate identity stamp flow** (`power-automate/identity-stamp-flow.md`), never by the tool. The folder has its own permissions (members read, the flow's account writes). One file per event, named by the event `id`; the flow overwrites it whenever the event file changes.
+
+```json
+{ "eventId": "k3j9x2ab", "fileName": "<event file name>", "createdBy": "anna.keller@example.com", "modifiedBy": "anna.keller@example.com",
+  "created": "2026-12-09T10:03:10Z", "modified": "2026-12-09T10:03:10Z", "versionLabel": "1.0", "stampedAt": "2026-12-09T10:05:02Z" }
+```
+
+`createdBy` / `modifiedBy` are the SharePoint sign-ins (e-mail addresses, lower-cased by the flow). Missing `stamps/` folder means no stamps.
+
+How the core uses it: `replay(events, workflows, stamps, mode)` computes `State.identity[eventId]` with `resolveIdentity` (`core/identity.js`). `mode` follows the store: `stamp` (synced folder), `author` (lists, `event.account`), `demo`.
+
+| status | when |
+|---|---|
+| `verified` | stamp present, `modifiedBy` equals `createdBy`, `versionLabel` is `1.0` (`author` mode: `event.account` present) |
+| `pending` | no stamp yet |
+| `tampered` | `modifiedBy` differs from `createdBy`, or `versionLabel` is not `1.0` |
+| `demo` | demo mode, no sign-in |
+
+An identity holds `email` (trimmed, lower-cased), `personId` (the person whose e-mail matches, else `null`), `labelMismatch` (the person found by e-mail is not the one the event names, by `payload.byId` or else `by`) and `time` (`stamp.created` when verified, else the event's own `at`). E-mail matching ignores case and spaces. The result depends only on the full sets of events and stamps, so the order in which files arrive does not matter. Identity is computed and shown; which actions count is decided by the rules for decisions and admin rights.
 
 ## Storage in SharePoint lists (Option A)
 
@@ -4619,6 +4704,103 @@ Use this instead of steps 1\u20138 when the tool is connected to **SharePoint li
 
 The tool picks the result up within 15 seconds. In the Activity view it shows *Power Automate* and, below it, the account the flow runs under.
 
+'''
+
+FILES['power-automate/identity-stamp-flow.md'] = '''# Identity stamp flow (Power Automate)
+
+Status: draft, 2026-12-09 \u2014 not yet tested in the real tenant. Specified in the design, section 5.6.
+
+The tool runs from disk and cannot read who a file was uploaded by. SharePoint can: every file in a document library records *Created By* and *Modified By* from the real Microsoft 365 sign-in. This flow copies those two fields into a small **stamp file** next to the event log. The tool reads the stamps and decides who really acted. The name picked under "You are" is only a label.
+
+Standard connector only: SharePoint. No premium licence, no HTTP trigger.
+
+## How it works
+
+```
+Tool: person decides
+   \u2514\u2500 writes events/<time>_<person>_<id>.json
+        \u2514\u2500 OneDrive syncs the file up to SharePoint (about 2 min)
+             \u2514\u2500 Flow: "When a file is created or modified (properties only)" in events/
+                  \u2514\u2500 writes stamps/<eventId>.json   (overwrites it on every later change)
+                       \u2514\u2500 OneDrive syncs the stamp down (about 2 min)
+                            \u2514\u2500 the tool shows the action as verified
+```
+
+**Expect 5 to 8 minutes** until an action counts. The tool shows it at once as *awaiting confirmation*.
+
+## What the flow writes (`stamps/<eventId>.json`)
+
+The file name is the event id (the `id` inside the event file, not the event file's name).
+
+```json
+{
+  "eventId": "k3j9x2ab",
+  "fileName": "2026-12-09T10-00-00-123Z_anna-keller_k3j9x2ab.json",
+  "createdBy": "anna.keller@example.com",
+  "modifiedBy": "anna.keller@example.com",
+  "created": "2026-12-09T10:03:10Z",
+  "modified": "2026-12-09T10:03:10Z",
+  "versionLabel": "1.0",
+  "stampedAt": "2026-12-09T10:05:02Z"
+}
+```
+
+E-mail addresses are lower-cased. The tool treats an event as untouched only when `modifiedBy` equals `createdBy` and `versionLabel` is `1.0`; anything else is shown as *tampered*.
+
+## Build it (about 30 minutes)
+
+| # | Action | Settings |
+|---|---|---|
+| 1 | **SharePoint \u2014 When a file is created or modified (properties only)** | Site Address: your site. Library: the library of the shared folder. Folder: `/<Folder>/events` |
+| 2 | **SharePoint \u2014 Get file content** | File Identifier: `Identifier` from the trigger |
+| 3 | **Compose**, rename to `Event` | `json(base64ToString(body('Get_file_content')?['$content']))` \u2014 if that fails with "base64", use `json(body('Get_file_content'))` |
+| 4 | **Condition** | `empty(outputs('Event')?['id'])` is equal to `false`. **No** branch: nothing (a file that is not an event ends here) |
+| 5 | (Yes) **Compose**, rename to `Stamp` | See block A |
+| 6 | (Yes) **SharePoint \u2014 Get files (properties only)** | Library: same library. Filter Query: `FileLeafRef eq '@{outputs('Event')?['id']}.json'`. Folder: `/<Folder>/stamps`. Top Count: 1 |
+| 7 | (Yes) **Condition** | `length(body('Get_files_(properties_only)')?['value'])` is greater than `0` |
+| 8 | (Yes, Yes) **SharePoint \u2014 Update file** | File Identifier: `body('Get_files_(properties_only)')?['value'][0]?['{Identifier}']`. File Content: `outputs('Stamp')` |
+| 9 | (Yes, No) **SharePoint \u2014 Create file** | Folder Path: `/<Library>/<Folder>/stamps`. File Name: `concat(outputs('Event')?['id'], '.json')`. File Content: `outputs('Stamp')` |
+
+The trigger watches `events/` only, so writing into `stamps/` does not start the flow again.
+
+**Block A \u2014 `Stamp`:**
+
+```json
+{
+  "eventId": "@{outputs('Event')?['id']}",
+  "fileName": "@{triggerOutputs()?['body/{FilenameWithExtension}']}",
+  "createdBy": "@{toLower(triggerOutputs()?['body/Author/Email'])}",
+  "modifiedBy": "@{toLower(triggerOutputs()?['body/Editor/Email'])}",
+  "created": "@{triggerOutputs()?['body/Created']}",
+  "modified": "@{triggerOutputs()?['body/Modified']}",
+  "versionLabel": "@{triggerOutputs()?['body/{VersionNumber}']}",
+  "stampedAt": "@{utcNow()}"
+}
+```
+
+If a field name differs in your tenant, open the trigger output of a test run and copy the property name from there. `versionLabel` must read `1.0` for an untouched file; if the connector returns it differently (for example `1`), adjust here so that an untouched file stamps as `1.0`.
+
+## Protect the stamp folder (required)
+
+Stamps are only worth something if people cannot write them. A site owner can set this without IT:
+
+1. In SharePoint, open the library, select the folder `stamps`, **Manage access**, **Advanced** (opens permission settings).
+2. **Stop inheriting permissions** on `stamps`.
+3. Remove edit rights from the site members group: give **Members** and **Visitors** **Read** only.
+4. Give the account the flow runs under **Contribute** on this folder (it can create and overwrite files, not change permissions).
+5. Check with a normal member account: the folder opens, files can be read, but a file cannot be added or edited.
+
+OneDrive then syncs `stamps/` down read-only to the members. The tool never writes into it.
+
+## Residual risk
+
+Whoever owns the flow's account could write stamps. Acceptable and documented for the proof of concept. For operation the flow runs under a dedicated service account, or the check moves to the later server with its own sign-in.
+
+## Test
+
+1. Use the tool as Anna Keller (a person with an e-mail address) and record a decision. Wait for sync.
+2. `stamps/<eventId>.json` appears; `createdBy` is Anna's sign-in.
+3. Edit the event file by hand (or have another account touch it): the flow rewrites the stamp, `modifiedBy` or `versionLabel` changes, and the tool shows the action as tampered.
 '''
 
 FILES['power-automate/reminder-flow.md'] = '''# Reminder flow (Power Automate) for the HTML tool

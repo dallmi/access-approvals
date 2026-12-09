@@ -17,18 +17,18 @@ test('runs in UTC like the golden capture', () => {
 });
 
 test('replay carries an invalid list', () => {
-  assert.deepEqual(replay(g.events, []).invalid, []);
+  assert.deepEqual(replay(g.events, [], {}, 'demo').invalid, []);
 });
 
 test('deriveAccess matches the golden view', () => {
-  const state = replay(g.events, []);
+  const state = replay(g.events, [], {}, 'demo');
   // the golden went through JSON (as -0 -> 0), so compare the JSON form
   const got = JSON.parse(JSON.stringify(reduceView(deriveAccess(state, g.imports, now))));
   assert.deepEqual(got, g.view);
 });
 
 test('buildDigest matches the golden digest (without generatedAt)', () => {
-  const state = replay(g.events, []);
+  const state = replay(g.events, [], {}, 'demo');
   const view = deriveAccess(state, g.imports, now);
   const { generatedAt, ...got } = reduceDigest(buildDigest(state, view, now, 'Lea Brunner'));
   const { generatedAt: _g, ...want } = g.digest;

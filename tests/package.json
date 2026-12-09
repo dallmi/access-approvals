@@ -3,7 +3,7 @@
   "private": true,
   "description": "Browser tests for the Access Approvals tool (Playwright, Chromium)",
   "scripts": {
-    "test": "node diagnostic.test.js && node diagnostic-folder.test.js && node app.test.js && node flow.test.js && node lists.test.js",
+    "test": "node diagnostic.test.js && node diagnostic-folder.test.js && node app.test.js && node flow.test.js && node lists.test.js && node stamps.test.js",
     "test:core": "TZ=UTC node --test ../tests/core/*.test.mjs",
     "test:app": "node app.test.js",
     "test:flow": "node flow.test.js",

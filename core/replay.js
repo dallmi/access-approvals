@@ -1,10 +1,12 @@
 import { DEFAULT_SETTINGS, norm } from './util.js';
 import { defineWorkflow, migrateRole } from './workflows.js';
+import { resolveIdentity } from './identity.js';
 
 // events -> State (configuration). `workflows` = bundled definitions (version 1 each); workflow_upsert and
 // the legacy settings requiredApprovals/approvalMode add versions on top.
-export function replay(events, workflows) {
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: {}, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [] };
+// `stamps`: eventId -> stamp file (Power Automate identity stamps); `mode`: "demo" | "stamp" | "author" (see identity.js).
+export function replay(events, workflows, stamps = {}, mode = 'demo') {
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: {}, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {} };
   const addVersion = (def, e) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at: e.at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
   (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { at: '', by: 'bundled', id: null }); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
   const override = (key, value, e) => {
@@ -35,5 +37,7 @@ export function replay(events, workflows) {
       case 'approval_completed': (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).completed = { at: e.at, outcome: p.outcome, responses: p.responses || [] }; break;
     }
   });
+  // after the full pass, so people are as configured at the end of the log
+  events.forEach(e => { c.identity[e.id] = resolveIdentity(c, e, (stamps || {})[e.id], mode); });
   return c;
 }
