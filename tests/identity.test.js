@@ -62,8 +62,9 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   assert.ok(/e-mail address/.test(await text(a, '#toast')), 'role without e-mail refused');
   assert.ok(await a.$('#modal #pe-n'), 'editor stays open');
   await a.click('[data-action=modalNo]');
-  for (const [n, e, r] of [['Anna Keller', ANNA, 'r-lead'], ['Lea Brunner', LEA, 'r-comms']]) {
-    await a.click('[data-action=editPerson]'); await a.fill('#pe-n', n); await a.fill('#pe-e', e); await a.check(`.pe-r[value=${r}]`); await a.click('[data-action=savePerson]'); await a.waitForTimeout(200);
+  // Anna imports below, so she holds `importer` (R14)
+  for (const [n, e, rs] of [['Anna Keller', ANNA, ['r-lead', 'importer']], ['Lea Brunner', LEA, ['r-comms']]]) {
+    await a.click('[data-action=editPerson]'); await a.fill('#pe-n', n); await a.fill('#pe-e', e); for (const r of rs) await a.check(`.pe-r[value=${r}]`); await a.click('[data-action=savePerson]'); await a.waitForTimeout(200);
     await stampAll(a, FOLDER, ANNA);
   }
   assert.ok(!(await text(a, '#view')).includes('Nomail Person'), 'the refused person was not written');

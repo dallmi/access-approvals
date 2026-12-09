@@ -32,8 +32,9 @@ const log = (...a) => console.log(...a);
   const stamp = () => stampAll(a, 'flowtest', 'lea@example.com');
   await a.goto('http://localhost:8768/#golden'); await a.click('[data-action=connect]'); await a.click('[data-action=modalYes]'); await a.waitForTimeout(400);
   await stamp();
-  for (const [n, e, r] of [['Lea Brunner', 'lea@example.com', 'r-comms'], ['Marc Weber', 'marc@example.com', 'r-sec']]) {
-    await a.click('[data-action=editPerson]'); await a.fill('#pe-n', n); await a.fill('#pe-e', e); await a.check(`.pe-r[value=${r}]`); await a.click('[data-action=savePerson]'); await a.waitForTimeout(250);
+  // Lea imports below, so she holds `importer` (R14)
+  for (const [n, e, rs] of [['Lea Brunner', 'lea@example.com', ['r-comms', 'importer']], ['Marc Weber', 'marc@example.com', ['r-sec']]]) {
+    await a.click('[data-action=editPerson]'); await a.fill('#pe-n', n); await a.fill('#pe-e', e); for (const r of rs) await a.check(`.pe-r[value=${r}]`); await a.click('[data-action=savePerson]'); await a.waitForTimeout(250);
     await stamp();
   }
   await a.selectOption('#s-mode', 'flow'); await a.click('[data-action=saveSettings]'); await a.waitForTimeout(200);

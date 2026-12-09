@@ -26,7 +26,7 @@ const sp = require('./sp-mock.js')(PORT, APP);
   // add team: Ben first (no auto-me), then Anna (matches the signed-in e-mail)
   await a.click('[data-action=editPerson]'); await a.fill('#pe-n', 'Ben Roth'); await a.fill('#pe-e', 'ben@example.com'); await a.check('.pe-r[value=r-sec]'); await a.click('[data-action=savePerson]'); await a.waitForTimeout(300);
   await a.evaluate(() => localStorage.removeItem('aa_me'));
-  await a.click('[data-action=editPerson]'); await a.fill('#pe-n', 'Anna Keller'); await a.fill('#pe-e', 'anna@example.com'); await a.check('.pe-r[value=r-lead]'); await a.click('[data-action=savePerson]'); await a.waitForTimeout(300);
+  await a.click('[data-action=editPerson]'); await a.fill('#pe-n', 'Anna Keller'); await a.fill('#pe-e', 'anna@example.com'); await a.check('.pe-r[value=r-lead]'); await a.check('.pe-r[value=importer]'); await a.click('[data-action=savePerson]'); await a.waitForTimeout(300);   // Anna imports below (R14)
   log('A "you are":', await a.$eval('[data-change=me]', s => s.options[s.selectedIndex].text));
   await a.click('nav [data-tab=import]');
   for (const [f, kind, name] of [['sample-rotations.csv', null, 'Rotation report'], ['sample-requests.json', 'request', 'Request portal'], ['sample-access.xlsx', 'access', 'Access register']]) {

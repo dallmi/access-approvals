@@ -29,6 +29,11 @@ export async function makeDemoFolder(target) {
     const r = REATTRIBUTE[e.id];
     await store.writeEvent(r ? { ...e, by: r.by, payload: { ...e.payload, byId: r.byId } } : e);
   }
+  // R14: only an Importer's imports count, and stamper.mjs signs the imports as Sara (the demo admin). Admin does
+  // not imply Importer, so Sara gives herself `importer` (signed by her, as she is named in `by`) before the first import.
+  const sara = golden.events.filter(e => e.type === 'person_upsert' && e.payload.email === ADMIN).sort((a, b) => a.at.localeCompare(b.at)).pop().payload;
+  const firstImport = golden.imports.map(i => i.importedAt).sort()[0];
+  await store.writeEvent({ id: newId(), at: new Date(Date.parse(firstImport) - 60000).toISOString(), by: 'Sara Rossi', type: 'person_upsert', payload: { ...sara, roles: [...sara.roles, 'importer'] } });
   for (const i of golden.imports) await store.writeImport(i);
   await stampFolder(target);
 }

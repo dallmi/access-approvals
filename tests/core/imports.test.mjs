@@ -18,7 +18,9 @@ const person = (id, name, roles) => ev('p' + id, '2026-03-01T08:10:00.000Z', 'pe
 const setup = () => [
   ev('r1', '2026-03-01T08:00:00.000Z', 'role_upsert', { id: 'r-lead', name: 'Lead', requestTypes: ['*'], platforms: ['*'] }),
   ev('r2', '2026-03-01T08:00:01.000Z', 'role_upsert', { id: 'r-comms', name: 'Comms', requestTypes: ['New access'], platforms: ['*'] }),
-  person('anna', 'Anna Keller', ['r-lead']), person('lea', 'Lea Brunner', ['r-comms']), person('paul', 'Paul Huber', ['r-lead']),
+  // everyone who signs an import holds `importer` (R14); the admin signs most of them
+  person('anna', 'Anna Keller', ['r-lead', 'importer']), person('lea', 'Lea Brunner', ['r-comms', 'importer']), person('paul', 'Paul Huber', ['r-lead']),
+  ev('pimp', '2026-03-01T08:10:00.000Z', 'person_upsert', { id: 'adm', name: 'Ada Admin', email: MAIL.admin, roles: ['importer'] }),
   ev('s1', '2026-03-01T08:20:00.000Z', 'source_upsert', { id: 'portal', name: 'Portal', kind: 'request' })
 ];
 const rec = (o = {}) => ({ requestId: 'REQ-1', account: '@ceo', platform: 'X', requestType: 'New access', requestedFor: 'Paul Huber', requestedBy: 'Nina Graf', requestedAt: '2026-02-28', status: 'pending', ...o });
@@ -204,7 +206,7 @@ test('R12: a member reopens a rejected request with their own import, then appro
 });
 
 test('R12: an admin may decide on their own import', () => {
-  const adminP = ev('padm', '2026-03-01T08:15:00.000Z', 'person_upsert', { id: 'adm', name: 'Ada Admin', email: MAIL.admin, roles: ['r-lead'] });
+  const adminP = ev('padm', '2026-03-01T08:15:00.000Z', 'person_upsert', { id: 'adm', name: 'Ada Admin', email: MAIL.admin, roles: ['r-lead', 'importer'] });
   const i1 = imp('i1', '2026-03-01T09:00:00.000Z', [rec()]);
   const d = decide('d1', D_AT, 'adm');
   const { state, item } = run([adminP, d], { imports: [i1], stamps: { d1: stampOf(d, MAIL.admin, D_AT) } });

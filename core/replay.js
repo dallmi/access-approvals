@@ -2,7 +2,7 @@ import { DEFAULT_SETTINGS, norm, list, isoTime, codeOrder } from './util.js';
 import { defineWorkflow, migrateRole, defVersionAt, approvalModeOf } from './workflows.js';
 import { resolveIdentity } from './identity.js';
 import { itemKey, importOrder, recordList } from './access.js';
-import { canDecide, isAdmin, adminCount, bootstrapAdminsAt, ADMIN_ROLE, builtInAdminRole } from './rules.js';
+import { canDecide, isAdmin, isImporter, adminCount, bootstrapAdminsAt, ADMIN_ROLE, builtInAdminRole, IMPORTER_ROLE, builtInImporterRole } from './rules.js';
 
 export const CONFIG_TYPES = ['workspace_initialized', 'settings_set', 'workflow_upsert', 'source_upsert', 'source_remove', 'person_upsert', 'person_remove', 'role_upsert', 'role_remove', 'alias_set', 'alias_remove'];
 
@@ -81,7 +81,7 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
   mode = mode || 'stamp';
   stamps = stamps || {};
   const enforced = mode !== 'demo';
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
   const addVersion = (def, e, at) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
   (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { by: 'bundled', id: null }, ''); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
   function badDefinition(e, errors) { mark(e, { status: 'invalid', reason: 'bad-definition' }, errors); }
@@ -171,7 +171,7 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
   const configValidity = (e, id, t) => {
     const v = enforced ? signinValidity(id) || (byAdmin(id, t) ? null : { status: 'invalid', reason: c.admin.via === 'no-bootstrap' ? 'no-bootstrap' : 'not-admin' }) : null;
     if (v) return v;
-    if ((e.type === 'role_upsert' || e.type === 'role_remove') && (e.payload || {}).id === ADMIN_ROLE) return { status: 'invalid', reason: 'built-in' };
+    if ((e.type === 'role_upsert' || e.type === 'role_remove') && [ADMIN_ROLE, IMPORTER_ROLE].includes((e.payload || {}).id)) return { status: 'invalid', reason: 'built-in' };
     return null;
   };
   // People change only through here. A bootstrap admin's record cannot be removed or moved to another e-mail;
@@ -201,9 +201,13 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
   // import (the file is only shown; copies under another file name are conflict), and a source whose newer import
   // exists but cannot be trusted never falls back to an older one (`blocked`, see itemAt).
   // `State.imports` = what the display uses: the stamp's content where there is one, else the files as before.
+  // R14: in stamp and author mode a verified import counts only if its signer holds `importer` at its rule time.
+  // People change during the pass, so each verified import is a pass entry (`gated`) at its rule time, before the
+  // events of that time; one whose signer is no Importer is not trusted, does not block its source, and moves from
+  // State.imports to State.ignoredImports (the lists show only what an Importer brought in).
   const strict = mode === 'stamp';
   const impFiles = (imports || []).filter(i => i && typeof i === 'object');
-  const trusted = {}, unstampedSources = new Set(), blocked = {};
+  const trusted = {}, unstampedSources = new Set(), blocked = {}, gated = [];
   const addTrusted = (i, s) => (trusted[i.sourceId] = trusted[i.sourceId] || []).push({ i, t: isoTime(s.time), email: s.email });
   const block = (srcId, time) => (blocked[srcId] = blocked[srcId] || []).push(isoTime(time));
   const serverTime = (st, fallback) => (st && st.created && !isNaN(Date.parse(st.created)) ? st.created : fallback);
@@ -214,6 +218,7 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
     const s = !enforced ? { status: 'demo', email: null, time: i.importedAt } : { status: email ? 'verified' : 'pending', email: email || null, time: i.importedAt };
     c.importTrust[id] = s;
     if (s.status === 'pending') unstampedSources.add(i.sourceId);
+    else if (enforced) gated.push({ i, s });
     else addTrusted(i, s);
   });
   else {
@@ -244,7 +249,7 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
       }
       c.importTrust[id] = s;
       if (s.status === 'pending') fs.forEach(i => unstampedSources.add(i.sourceId));
-      else if (s.status === 'verified') addTrusted(eff, s);
+      else if (s.status === 'verified') gated.push({ i: eff, s });
       // exists but cannot be trusted: never fall back past it (bad ids are anyone's junk, the flow never stamps them)
       else if (s.status !== 'bad-id') (eff ? [eff] : fs).forEach(i => block(i.sourceId, serverTime(st, i.importedAt)));
     });
@@ -272,8 +277,19 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
     return v;
   };
   const count = (key, d) => (c.counted[key] = c.counted[key] || []).push(d);
-  const timed = entries.map(x => { const s = signin(x); return { x, t: isoTime(s.status === 'verified' ? s.time : x.e.at) }; });
-  timed.sort((a, b) => codeOrder(a.t, b.t) || tie(a.x, b.x)).forEach(({ x, t }) => {
+  c.ignoredImports = [];
+  const admitImport = ({ i, s }, t) => {
+    if (isImporter(c, s.email, t)) return addTrusted(i, s);
+    const id = idText(i);
+    c.importTrust[id] = { status: 'invalid', reason: 'not-importer', email: s.email, time: s.time };
+    c.ignoredImports.push(...c.imports.filter(x => idText(x) === id));
+    c.imports = c.imports.filter(x => idText(x) !== id);
+  };
+  const timed = [...entries.map(x => { const s = signin(x); return { x, t: isoTime(s.status === 'verified' ? s.time : x.e.at) }; }),
+    ...gated.map(g => ({ g, t: isoTime(g.s.time) }))];
+  // rule time, then imports before events (in trusted order, so `trusted` stays sorted), then events by id
+  timed.sort((a, b) => codeOrder(a.t, b.t) || (!!b.g - !!a.g) || (a.g ? importOrder(a.g.i, b.g.i) : tie(a.x, b.x))).forEach(({ x, g, t }) => {
+    if (g) { admitImport(g, t); return; }
     const e = x.e;
     const p = e.payload && typeof e.payload === 'object' ? e.payload : {};
     // who signed in, with the people applied up to this rule time, so later e-mail changes never re-attribute it

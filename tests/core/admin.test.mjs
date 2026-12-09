@@ -21,7 +21,7 @@ const init = (signer = 'anna', at = T(7)) => ev('ws', at, 'workspace_initialized
 // Anna is listed in stamps/_bootstrap.json (run's default); workspace_initialized is only a marker in stamp mode
 const setup = () => [
   init(),
-  person('anna', 'Anna Keller', ['r-lead'], T(7, 30)),
+  person('anna', 'Anna Keller', ['r-lead', 'importer'], T(7, 30)),   // Anna signs the imports (R14)
   ev('r1', T(8), 'role_upsert', { id: 'r-lead', name: 'Lead', requestTypes: ['*'], platforms: ['*'] }, 'anna'),
   person('marc', 'Marc Weber', ['r-lead'], T(8, 10)), person('lea', 'Lea Brunner', [], T(8, 11)),
   person('jon', 'Jon Meier', ['r-lead'], T(8, 12)), person('paul', 'Paul Huber', [], T(8, 13)),

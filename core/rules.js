@@ -34,6 +34,17 @@ export function canDecide(c, workflowId, stageId, item, personId, at) {
 export const ADMIN_ROLE = 'admin';
 export const builtInAdminRole = () => ({ id: ADMIN_ROLE, name: 'Admin', description: 'May change the configuration', builtIn: true, grants: [] });
 
+// The built-in role `importer` (spec 10, rule R14): an import counts only if its signer holds it at the import's rule
+// time. It grants no decisions and no configuration; admin does not imply it.
+export const IMPORTER_ROLE = 'importer';
+export const builtInImporterRole = () => ({ id: IMPORTER_ROLE, name: 'Importer', description: 'May import exports from source tools', builtIn: true, grants: [] });
+
+// Does a person with `email` hold importer? The caller passes the state as of `at` (replay: the import's rule time).
+export function isImporter(c, email, at) {
+  const em = lowerMail(email);
+  return !!em && !!(c.roles || {})[IMPORTER_ROLE] && Object.values(c.people || {}).some(p => lowerMail(p.email) === em && (p.roles || []).includes(IMPORTER_ROLE));
+}
+
 // Bootstrap e-mails valid at `at` (state.admin.bootstrap = [{ email, from, until }], ISO or null; from <= at < until).
 export function bootstrapAdminsAt(c, at) {
   const t = String(at == null ? '' : at);

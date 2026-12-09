@@ -1,5 +1,5 @@
 import { defineWorkflow, approvalModeOf, requiredOf } from './workflows.js';
-import { canDecide, isAdmin, bootstrapAdminsAt, ADMIN_ROLE } from './rules.js';
+import { canDecide, isAdmin, isImporter, bootstrapAdminsAt, ADMIN_ROLE, IMPORTER_ROLE } from './rules.js';
 import { approverEmailsFor } from './digest.js';
 import { list } from './util.js';
 
@@ -18,6 +18,7 @@ import { list } from './util.js';
 // a configuration command's fields (all but `type`) are the event payload.
 const AGENT_ERROR = 'agents may not decide or configure';
 const NOT_ADMIN = 'only admins may change the configuration';
+const NOT_IMPORTER = 'only Importers may import';
 const FLOW_ERROR = 'approvals for this workflow are decided via Power Automate';
 const lower = s => String(s == null ? '' : s).trim().toLowerCase();
 const fail = error => ({ error });
@@ -30,6 +31,8 @@ const REASONS = {
   'no-email': 'your person record has no e-mail address'
 };
 
+const builtIn = id => ([ADMIN_ROLE, IMPORTER_ROLE].includes(id) ? `the ${id} role is built-in` : null);
+
 // Validation of the configuration commands (light: replay re-checks everything). Returns an error string or null.
 const CONFIG_COMMANDS = {
   workspace_initialized: () => null,
@@ -40,8 +43,8 @@ const CONFIG_COMMANDS = {
   // spec 5.6: deciding and administering need an e-mail (the sign-in is matched by it)
   person_upsert: (p) => (!p.id || !String(p.name || '').trim() ? 'person needs an id and a name' : list(p.roles).length && !lower(p.email) ? 'a person holding a role needs an e-mail address' : null),
   person_remove: (p, c) => (!p.id || !c.people[p.id] ? 'unknown person' : null),
-  role_upsert: (p) => (p.id === ADMIN_ROLE ? 'the admin role is built-in' : !p.id || !String(p.name || '').trim() ? 'role needs an id and a name' : null),
-  role_remove: (p) => (p.id === ADMIN_ROLE ? 'the admin role is built-in' : !p.id ? 'role id is required' : null),
+  role_upsert: (p) => (builtIn(p.id) ? builtIn(p.id) : !p.id || !String(p.name || '').trim() ? 'role needs an id and a name' : null),
+  role_remove: (p) => (builtIn(p.id) ? builtIn(p.id) : !p.id ? 'role id is required' : null),
   alias_set: (p) => (!p.alias || !p.canonical ? 'alias and canonical name are required' : null),
   alias_remove: (p) => (!p.alias ? 'alias is required' : null)
 };
@@ -83,8 +86,12 @@ export function execute(state, actor, command, { now, newId, setup } = {}) {
 
   if (type === 'import') {
     const snap = cmd.snapshot || {}, events = [];
+    // a changed source is configuration (admin); the import itself needs `importer` (R14, mirrors replay at `now`
+    // with the claimed identity). Demo mode and the set-up routine are exempt.
+    if (cmd.source && !mayConfigure(c, who, now, setup)) return fail(NOT_ADMIN);
+    const person = who.id ? c.people[who.id] : null;
+    if (!setup && c.admin.via !== 'demo' && !(person && isImporter(c, person.email, now))) return fail(NOT_IMPORTER);
     if (cmd.source) {
-      if (!mayConfigure(c, who, now, setup)) return fail(NOT_ADMIN);
       const err = CONFIG_COMMANDS.source_upsert(cmd.source);
       if (err) return fail(err);
       events.push({ id: newId(), type: 'source_upsert', at: now, by: who.name || 'unknown', payload: cmd.source });

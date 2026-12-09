@@ -51,7 +51,7 @@ const log = (...a) => console.log(...a);
   log('landed on tab:', await a.$eval('nav button.active', e => e.textContent));
   log('stamped setup events:', await stamp());
   await a.click('[data-action=editPerson]'); await a.fill('#pe-n', 'Anna Keller'); await a.fill('#pe-e', 'anna@example.com');
-  await a.check('.pe-r[value=r-lead]'); await a.click('[data-action=savePerson]'); await a.waitForTimeout(300);
+  await a.check('.pe-r[value=r-lead]'); await a.check('.pe-r[value=importer]'); await a.click('[data-action=savePerson]'); await a.waitForTimeout(300);   // Anna imports below (R14)
   await stamp();
   log('me set to:', await a.$eval('[data-change=me]', s => s.options[s.selectedIndex].text));
   await a.click('nav [data-tab=import]');

@@ -14,9 +14,10 @@ const MAIL = { anna: 'anna.keller@example.com', marc: 'marc.weber@example.com', 
 const T = (h, m = 0) => `2026-03-01T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00.000Z`;
 const ev = (id, at, type, payload, by = 'Someone') => ({ id, at, type, by, payload });
 const person = (id, name, roles, at) => ev('pe' + id, at, 'person_upsert', { id: 'p-' + id, name, email: MAIL[id], roles });
+// Anna signs the imports in the stamp-mode cases, so she holds `importer` (R14)
 const base = () => [
   ev('r1', T(7), 'role_upsert', { id: 'r-lead', name: 'Lead', requestTypes: ['*'], platforms: ['*'] }),
-  person('anna', 'Anna Keller', ['r-lead'], T(7, 30)), person('marc', 'Marc Weber', ['r-lead'], T(7, 31)),
+  person('anna', 'Anna Keller', ['r-lead', 'importer'], T(7, 30)), person('marc', 'Marc Weber', ['r-lead'], T(7, 31)),
   person('lea', 'Lea Brunner', [], T(7, 32)), person('paul', 'Paul Huber', ['r-lead'], T(7, 33)),
   ev('s1', T(8), 'source_upsert', { id: 'portal', name: 'Portal', kind: 'request' })
 ];
