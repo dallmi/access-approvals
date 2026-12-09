@@ -1,6 +1,7 @@
 import { norm, list } from './util.js';
 
 export const ORIGINS = ['mirrored', 'native'];
+export const APPROVAL_MODES = ['tool', 'flow'];
 
 // Validates a workflow definition (spec 5.3). Pure: returns the problems, never throws.
 export function defineWorkflow(def) {
@@ -10,6 +11,8 @@ export function defineWorkflow(def) {
   if (!d.name || typeof d.name !== 'string') errors.push('missing name');
   if (!d.origin) errors.push('missing origin');
   else if (!ORIGINS.includes(d.origin)) errors.push('unknown origin: ' + d.origin);
+  // optional: without it the legacy setting `approvalMode` applies (approvalModeOf)
+  if (d.approvalMode != null && !APPROVAL_MODES.includes(d.approvalMode)) errors.push('unknown approval mode: ' + d.approvalMode);
   if (!Array.isArray(d.stages) || !d.stages.length) errors.push('stages must not be empty');
   else {
     const seen = new Set();

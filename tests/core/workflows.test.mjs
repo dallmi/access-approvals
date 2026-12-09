@@ -107,3 +107,10 @@ test('missing field: migrated grants match, native grants do not', () => {
   assert.equal(grantMatches(nat, 'press-release', 'legal', {}), false);
   assert.equal(grantMatches(nat, 'press-release', 'legal', { division: 'Investment Bank' }), true);
 });
+
+test('defineWorkflow: approvalMode is optional, else tool or flow', () => {
+  assert.equal(defineWorkflow({ ...bundled[0], approvalMode: 'flow' }).ok, true);
+  const { approvalMode, ...without } = bundled[0];
+  assert.equal(defineWorkflow(without).ok, true);
+  assert.deepEqual(defineWorkflow({ ...bundled[0], approvalMode: 'email' }).errors, ['unknown approval mode: email']);
+});
