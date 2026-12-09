@@ -27,7 +27,7 @@ Fachliche Regeln und was der Tool mit den Ergebnissen macht: `identity-stamp-flo
    ```
    python power-automate\scripts\prepare_flows.py
    ```
-3. Das Skript fragt **einmal** nach der Adresse des Daten-Ordners: in Edge den Ordner aus Schritt 1 in SharePoint öffnen und die **Adresse aus der Adresszeile** einfügen. Dann nach dem Namen der Bibliothek: **Enter** (= „Documents“). Die Standard-Bibliothek heißt intern fast immer „Documents“, auch wenn SharePoint sie deutsch als „Dokumente“ anzeigt. In der echten Umgebung meldete die Fabrik mit „Dokumente“: *List not found* (09.12.2026). Beides bleibt nur auf diesem Rechner (`_diagnostics\automation.local.json`).
+3. Das Skript fragt **einmal** nach der Adresse des Daten-Ordners: in Edge den Ordner aus Schritt 1 in SharePoint öffnen und die **Adresse aus der Adresszeile** einfügen. Dann nach der **ID der Bibliothek**: Bibliothek öffnen → Zahnrad → **Bibliothekseinstellungen** → Adresse aus der Adresszeile einfügen (sie enthält `List=…`); das Skript liest die ID selbst heraus. Mit dem Namen „Dokumente“ meldete die Fabrik *List not found* (09.12.2026); die ID ist eindeutig.
 4. Für jeden der vier Flows: Er liegt in der Zwischenablage → in Power Automate **„ZZ Flow factory“** → **Ausführen** → Feld **definitionJson** → **Strg+V** → **Flow ausführen** → im Skript **Enter**.
 5. Unter **Meine Flows** stehen danach vier neue Flows, **ausgeschaltet**.
 
@@ -46,7 +46,6 @@ Diese Punkte stehen nicht auf Microsofts Connector-Seiten; die Definitionen nehm
 
 - Genehmigungstyp `Basic` (= „Genehmigen/Ablehnen – Erste Antwort“) und die Felder `WebhookApprovalCreationInput/title`, `/assignedTo`, `/details`.
 - Outlook-Felder `emailMessage/To`, `/Subject`, `/Body`.
-- Die Bibliothek wird mit ihrem **internen Namen** angegeben („Documents“; laut Microsoft möglich, außer bei Namen mit Punkt). Geht das nicht, die ID der Bibliothek nehmen (Bibliothekseinstellungen, in der Adresse nach `List=`).
 - Ob der Trigger für `imports/` auch Dateien in Unterordnern meldet (`identity-stamp-flow.md`, Test Schritt 6).
 
 Schlägt ein Lauf der Fabrik mit einer Meldung fehl: Foto der Meldung; die Definition wird im Generator (`scripts/build_flow_definitions.py`) korrigiert, nicht von Hand.

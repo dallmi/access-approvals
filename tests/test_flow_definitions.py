@@ -103,9 +103,28 @@ for path in sorted(DEFS.glob("*.json")):
     ok("__" not in t.replace("__ORG__", ""), f"{path.stem}: filled completely")
     ok('/Shared Documents/A \\"q\\"/B' in t, f"{path.stem}: quotes in a folder name stay valid JSON")
 
+for raw, want in [("https://c.sharepoint.com/teams/X/_layouts/15/listedit.aspx?List=%7B1A2B3C4D-0000-4000-8000-1234567890AB%7D", "1a2b3c4d-0000-4000-8000-1234567890ab"),
+                  ("{1a2b3c4d-0000-4000-8000-1234567890ab}", "1a2b3c4d-0000-4000-8000-1234567890ab"), ("1a2b3c4d-0000-4000-8000-1234567890ab", "1a2b3c4d-0000-4000-8000-1234567890ab"), ("Dokumente", None),
+                  ("https://c.sharepoint.com/teams/X/Shared%20Documents/Forms/AllItems.aspx", None)]:
+    ok(pf.library_id(raw) == want, "library id from " + raw[-30:])
+
+# a saved library name from the first version is not reused: it was not found
+with tempfile.TemporaryDirectory() as d:
+    Path(d, "_diagnostics").mkdir()
+    Path(d, "_diagnostics", "automation.local.json").write_text(json.dumps(
+        {"flows": {"site": host + "/teams/X", "folder": "/Shared Documents/Desk", "library": "Dokumente"}}))
+    asked = []
+    seq = iter([host + "/teams/X/Shared%20Documents/Desk", "1a2b3c4d-0000-4000-8000-1234567890ab"])
+    pf.ask = lambda prompt: asked.append(prompt) or next(seq)
+    with redirect_stdout(io.StringIO()):
+        s2 = pf.get_settings(Path(d, "_diagnostics", "automation.local.json"))
+    ok(s2["library"] == "1a2b3c4d-0000-4000-8000-1234567890ab" and not any("Weiter damit" in a for a in asked), "old saved library name is asked again")
+
 # the script end to end, with answers and clipboard replaced
 with tempfile.TemporaryDirectory() as d:
-    answers = iter([host + "/:f:/r/teams/X/Shared%20Documents/Desk?e=1", "", "", "w", "", "", ""])
+    answers = iter([host + "/:f:/r/teams/X/Shared%20Documents/Desk?e=1",
+                    "Dokumente",  # a name is refused: the id is needed
+                    host + "/teams/X/_layouts/15/listedit.aspx?List=%7B1A2B3C4D-0000-4000-8000-1234567890AB%7D", "", "w", "", "", ""])
     clips = []
     pf.ask = lambda prompt: next(answers)
     pf.clipboard_set = lambda text: clips.append(text) or True
@@ -113,7 +132,7 @@ with tempfile.TemporaryDirectory() as d:
         code = pf.main([], root=d)
     saved = json.loads(Path(d, "_diagnostics", "automation.local.json").read_text())
     ok(code == 0 and len(clips) == 5, "four flows on the clipboard, one of them twice ('w')")
-    ok(saved["flows"] == {"site": host + "/teams/X", "folder": "/Shared Documents/Desk", "library": "Documents"},
+    ok(saved["flows"] == {"site": host + "/teams/X", "folder": "/Shared Documents/Desk", "library": "1a2b3c4d-0000-4000-8000-1234567890ab"},
        "settings kept on the machine")
     ok(all("__" not in c for c in clips) and json.loads(clips[0])["displayName"].endswith("events"), "clipboard holds filled JSON")
     ok(len(list(Path(d, "_diagnostics", "flows").glob("*.json"))) == 4, "filled copies written to _diagnostics/flows")

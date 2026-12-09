@@ -64,6 +64,20 @@ def parse_folder_address(raw):
     return {"site": f"https://{host}/{segs[0]}/{segs[1]}", "folder": "/" + "/".join(segs[2:])}
 
 
+GUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+
+
+def library_id(raw):
+    """The library's id from the address of its settings page (...listedit.aspx?List=%7B<id>%7D)
+    or from the id itself. Power Automate stores this id when a library is picked in the designer;
+    the library's name was not found by the factory (2026-12-09)."""
+    text = urllib.parse.unquote(raw.strip().strip('"'))
+    m = re.search(r"[?&]List=\{?(" + GUID.pattern + r")\}?", text, re.I) or GUID.fullmatch(text.strip("{} "))
+    if not m:
+        return None
+    return (m.group(1) if m.re is not GUID else m.group(0)).lower()
+
+
 # ------------------------------------------------------------------ filling the definitions
 def fill(template_text, values):
     """Replace the placeholders. Values are inserted as JSON string content, so quotes or
@@ -110,8 +124,8 @@ def load_settings(local_file):
 def get_settings(local_file):
     data = load_settings(local_file)
     flows = data.get("flows") or {}
-    if flows.get("site") and flows.get("folder") and flows.get("library"):
-        print(f"   Gespeicherter Daten-Ordner: {flows['folder']} (Bibliothek '{flows['library']}')")
+    if flows.get("site") and flows.get("folder") and GUID.fullmatch(flows.get("library") or ""):
+        print(f"   Gespeichert: Daten-Ordner {flows['folder']}, Bibliothek-ID {flows['library']}")
         if ask("   Weiter damit? [J/n]").lower() not in ("n", "nein"):
             return flows
     print("\n   Oeffne in Edge den Daten-Ordner des Tools in SharePoint (der Ordner, in dem")
@@ -122,15 +136,19 @@ def get_settings(local_file):
             break
         print("   Das ist keine Ordner-Adresse. Bitte den Ordner selbst oeffnen (nicht nur 'Dokumente')")
         print("   und die Adresse aus der Adresszeile kopieren.")
-    print("   Name der Bibliothek, wie SharePoint ihn intern fuehrt. Bei der Standard-Bibliothek")
-    print("   ('Dokumente' / 'Freigegebene Dokumente') ist das fast immer 'Documents', auch wenn")
-    print("   die Seite deutsch angezeigt wird. Meldet die Fabrik 'List not found', den Namen hier aendern.")
-    lib = ask("   Bibliothek [Enter = Documents]:") or "Documents"
+    print("\n   Jetzt die ID der Bibliothek: in Edge die Bibliothek oeffnen (z.B. 'Dokumente') ->")
+    print("   Zahnrad oben rechts -> 'Bibliothekseinstellungen' (ggf. 'Weitere Bibliothekseinstellungen').")
+    print("   Die Adresse dieser Seite enthaelt 'List=...'. Sie aus der Adresszeile kopieren.")
+    while True:
+        lib = library_id(ask("   Adresse der Bibliothekseinstellungen hier einfuegen (Rechtsklick), dann Enter:"))
+        if lib:
+            break
+        print("   Darin ist keine ID zu finden. Es muss die Seite 'Bibliothekseinstellungen' sein (Adresse mit 'List=').")
     flows = {"site": found["site"], "folder": found["folder"], "library": lib}
     data["flows"] = flows
     local_file.parent.mkdir(exist_ok=True)
     local_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    print(f"   Gespeichert (nur auf diesem Rechner): Ordner {flows['folder']}, Bibliothek '{lib}'")
+    print(f"   Gespeichert (nur auf diesem Rechner): Ordner {flows['folder']}, Bibliothek-ID {lib}")
     return flows
 
 
