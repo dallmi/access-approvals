@@ -40,6 +40,7 @@
         "type": "OpenApiConnection",
         "inputs": {
           "host": {
+            "connectionReferenceName": "shared_sharepointonline",
             "connectionName": "shared_sharepointonline",
             "operationId": "GetTables",
             "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"

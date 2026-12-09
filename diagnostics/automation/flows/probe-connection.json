@@ -39,6 +39,7 @@
         "type": "OpenApiConnection",
         "inputs": {
           "host": {
+            "connectionReferenceName": "shared_office365users",
             "connectionName": "shared_office365users",
             "operationId": "MyProfile_V2",
             "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365users"
