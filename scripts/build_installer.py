@@ -156,9 +156,22 @@ def embed_binary(name, data):
     return f"\nBINARY[{name!r}] = (\n{body}\n)\n"
 
 
+def tracked():
+    """Paths git knows (committed or staged), or None outside a git checkout.
+    Untracked drafts stay out of the installer."""
+    import subprocess
+    try:
+        out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return {x for x in out.decode("utf-8").split("\0") if x}
+
+
 def bundled():
-    """(text files, binary files): installer key (posix path) -> content. Dotfiles left out."""
+    """(text files, binary files): installer key (posix path) -> content.
+    Dotfiles and files git does not track are left out."""
     texts, bins = {}, {}
+    known = tracked()
     for entry in INCLUDE:
         p = ROOT / entry
         paths = [p] if p.is_file() else sorted(x for x in p.rglob("*") if x.is_file())
@@ -167,6 +180,8 @@ def bundled():
             if any(part.startswith(".") for part in rel.parts):
                 continue
             key = rel.as_posix()
+            if known is not None and key not in known:
+                continue
             data = f.read_bytes()
             try:
                 if f.suffix.lower() in BINARY_SUFFIXES:

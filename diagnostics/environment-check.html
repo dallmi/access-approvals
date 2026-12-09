@@ -169,7 +169,14 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.78rem;background:var
   const errText = e => (e && (e.name ? e.name + ': ' : '') + (e.message || String(e))) || 'unknown error';
 
   // ---------- redaction ----------
+  // A SharePoint library synced by OneDrive for Business lands in <home>/<org>/<site> - <library>/...
+  const SP_SYNC_ROOT = /^\/?(?:[A-Za-z]:)?\/Users\/[^/]+\/[^/]+\/[^/]+ - [^/]+\//i;
   function redactPath(p) {
+    if (SP_SYNC_ROOT.test(p)) {
+      const parts = p.split('/'), i = parts.findIndex(x => /^users$/i.test(x)) + 3;
+      const library = parts[i].replace(/^.* - /, '');
+      return `<home>/<org>/<site> - ${library}/` + (parts.length - i > 2 ? '…/' : '') + parts[parts.length - 1];
+    }
     return p
       .replace(/^\/?([A-Za-z]:)?\/Users\/[^/]+/i, '<home>')
       .replace(/^\/home\/[^/]+/, '<home>')
@@ -224,7 +231,7 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.78rem;background:var
 
     if (isFile) {
       const path = decodeURIComponent(location.pathname);
-      const inSync = /OneDrive|CloudStorage|SharePoint/i.test(path);
+      const inSync = /OneDrive|CloudStorage|SharePoint/i.test(path) || SP_SYNC_ROOT.test(path);
       set('path', 'env', 'File lies in a synced folder', inSync ? 'pass' : 'warn',
         (inSync ? 'Yes. ' : 'Path does not look like a OneDrive/SharePoint sync folder. ') + path,
         (inSync ? 'Yes. ' : 'Not detected. ') + redactPath(path));
@@ -728,15 +735,20 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.78rem;background:var
 
   function describeTable(fileName, label, rows, fromXlsx) {
     if (!rows.length) { set('imp_' + label, 'imp', label, 'warn', 'No rows found.'); return; }
-    const header = rows[0], body = rows.slice(1);
+    // Some exports put a title above the column names: take the first row that is about as wide as the table.
+    const top = rows.slice(0, 15), width = r => r.filter(x => String(x).trim()).length;
+    const max = Math.max(...top.map(width), 0);
+    const h = Math.max(0, top.findIndex(r => width(r) >= Math.max(2, max * 0.6)));
+    const header = rows[h], body = rows.slice(h + 1);
     const cols = header.map((h, i) => {
       const vals = body.map(r => r[i] === undefined ? '' : r[i]);
       const filled = vals.filter(x => x !== '').length;
       return `${h || '(no name)'}: ${colType(vals, fromXlsx)}, ${body.length ? Math.round(100 * filled / body.length) : 0}% filled`;
     });
-    const widths = new Set(rows.map(r => r.length));
+    const widths = new Set(rows.slice(h).map(r => r.length));
     set('imp_' + label, 'imp', label, 'pass',
-      `${body.length} data rows, ${header.length} columns` + (widths.size > 1 ? ' (rows have different lengths)' : '') + '\n' + cols.join(' | '));
+      `${body.length} data rows, ${header.length} columns` + (h ? `, column names in row ${h + 1} (${h} title row${h > 1 ? 's' : ''} above)` : '')
+      + (widths.size > 1 ? ' (rows have different lengths)' : '') + '\n' + cols.join(' | '));
   }
 
   async function inspectFile(file) {
