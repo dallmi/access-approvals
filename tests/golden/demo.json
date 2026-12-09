@@ -1,0 +1,3345 @@
+{
+ "now": "2026-12-09T09:00:00.000Z",
+ "events": [
+  {
+   "id": "002k0m47",
+   "type": "role_upsert",
+   "at": "2026-10-10T09:00:00.000Z",
+   "by": "setup",
+   "payload": {
+    "id": "r-lead",
+    "name": "Social Media Lead",
+    "description": "Approves everything for all platforms",
+    "requestTypes": [
+     "*"
+    ],
+    "platforms": [
+     "*"
+    ]
+   }
+  },
+  {
+   "id": "x5b6tc84",
+   "type": "role_upsert",
+   "at": "2026-10-10T09:30:00.000Z",
+   "by": "setup",
+   "payload": {
+    "id": "r-sec",
+    "name": "Security Officer",
+    "description": "Approves all request types",
+    "requestTypes": [
+     "*"
+    ],
+    "platforms": [
+     "*"
+    ]
+   }
+  },
+  {
+   "id": "aeunise4",
+   "type": "role_upsert",
+   "at": "2026-10-10T09:43:00.000Z",
+   "by": "setup",
+   "payload": {
+    "id": "r-comms",
+    "name": "Communications Manager",
+    "description": "New access and removals",
+    "requestTypes": [
+     "New access",
+     "Removal"
+    ],
+    "platforms": [
+     "*"
+    ]
+   }
+  },
+  {
+   "id": "7kvgp70w",
+   "type": "role_upsert",
+   "at": "2026-10-10T09:15:00.000Z",
+   "by": "setup",
+   "payload": {
+    "id": "r-admin",
+    "name": "Platform Admin",
+    "description": "Credential rotations",
+    "requestTypes": [
+     "Rotation"
+    ],
+    "platforms": [
+     "*"
+    ]
+   }
+  },
+  {
+   "id": "q99imt6s",
+   "type": "settings_set",
+   "at": "2026-10-10T09:22:00.000Z",
+   "by": "setup",
+   "payload": {
+    "key": "platformRotationDays",
+    "value": {
+     "x": 60
+    }
+   }
+  },
+  {
+   "id": "j6ebgvq6",
+   "type": "person_upsert",
+   "at": "2026-10-11T09:11:00.000Z",
+   "by": "setup",
+   "payload": {
+    "id": "p-anna",
+    "name": "Anna Keller",
+    "email": "anna.keller@example.com",
+    "roles": [
+     "r-lead"
+    ]
+   }
+  },
+  {
+   "id": "buse8b22",
+   "type": "person_upsert",
+   "at": "2026-10-11T09:57:00.000Z",
+   "by": "setup",
+   "payload": {
+    "id": "p-marc",
+    "name": "Marc Weber",
+    "email": "marc.weber@example.com",
+    "roles": [
+     "r-sec"
+    ]
+   }
+  },
+  {
+   "id": "r2nsa5hk",
+   "type": "person_upsert",
+   "at": "2026-10-11T09:30:00.000Z",
+   "by": "setup",
+   "payload": {
+    "id": "p-lea",
+    "name": "Lea Brunner",
+    "email": "lea.brunner@example.com",
+    "roles": [
+     "r-comms"
+    ]
+   }
+  },
+  {
+   "id": "r6krs7xm",
+   "type": "person_upsert",
+   "at": "2026-10-11T09:31:00.000Z",
+   "by": "setup",
+   "payload": {
+    "id": "p-tom",
+    "name": "Tom Fischer",
+    "email": "tom.fischer@example.com",
+    "roles": [
+     "r-admin"
+    ]
+   }
+  },
+  {
+   "id": "jjj802a3",
+   "type": "person_upsert",
+   "at": "2026-10-11T09:15:00.000Z",
+   "by": "setup",
+   "payload": {
+    "id": "p-sara",
+    "name": "Sara Rossi",
+    "email": "sara.rossi@example.com",
+    "roles": [
+     "r-comms",
+     "r-admin"
+    ]
+   }
+  },
+  {
+   "id": "on4pksp0",
+   "type": "person_upsert",
+   "at": "2026-10-11T09:06:00.000Z",
+   "by": "setup",
+   "payload": {
+    "id": "p-jon",
+    "name": "Jon Meier",
+    "email": "jon.meier@example.com",
+    "roles": []
+   }
+  },
+  {
+   "id": "mw58ce86",
+   "type": "source_upsert",
+   "at": "2026-11-09T09:48:00.000Z",
+   "by": "setup",
+   "payload": {
+    "id": "vault",
+    "name": "Credential vault export",
+    "kind": "rotation",
+    "headers": [
+     "Account Name",
+     "Network",
+     "Spokesperson",
+     "Owner",
+     "Password Last Changed",
+     "Next Rotation",
+     "State",
+     "Object ID"
+    ],
+    "mapping": {
+     "account": "Account Name",
+     "platform": "Network",
+     "spokesperson": "Spokesperson",
+     "owner": "Owner",
+     "lastRotated": "Password Last Changed",
+     "nextDue": "Next Rotation",
+     "status": "State",
+     "sourceRef": "Object ID"
+    },
+    "dateFormat": "auto",
+    "statusMap": {}
+   }
+  },
+  {
+   "id": "teimu2pv",
+   "type": "source_upsert",
+   "at": "2026-11-09T09:53:00.000Z",
+   "by": "setup",
+   "payload": {
+    "id": "portal",
+    "name": "Access request portal",
+    "kind": "request",
+    "headers": [
+     "Request #",
+     "Target Account",
+     "Platform",
+     "Type",
+     "Requested For",
+     "Requested By",
+     "Created",
+     "Status",
+     "Current Approver"
+    ],
+    "mapping": {
+     "requestId": "Request #",
+     "account": "Target Account",
+     "platform": "Platform",
+     "requestType": "Type",
+     "requestedFor": "Requested For",
+     "requestedBy": "Requested By",
+     "requestedAt": "Created",
+     "status": "Status",
+     "approver": "Current Approver"
+    },
+    "dateFormat": "dmy",
+    "statusMap": {}
+   }
+  },
+  {
+   "id": "8pmz38lm",
+   "type": "source_upsert",
+   "at": "2026-11-09T09:26:00.000Z",
+   "by": "setup",
+   "payload": {
+    "id": "register",
+    "name": "Access register",
+    "kind": "access",
+    "headers": [
+     "User",
+     "Account",
+     "Platform",
+     "Role",
+     "Granted On",
+     "Valid Until",
+     "Granted By"
+    ],
+    "mapping": {
+     "person": "User",
+     "account": "Account",
+     "platform": "Platform",
+     "accessRole": "Role",
+     "grantedAt": "Granted On",
+     "expiresAt": "Valid Until",
+     "grantedBy": "Granted By"
+    },
+    "dateFormat": "auto",
+    "statusMap": {}
+   }
+  },
+  {
+   "id": "omchfjd4",
+   "type": "item_assigned",
+   "at": "2026-12-08T10:43:00.000Z",
+   "by": "Anna Keller",
+   "payload": {
+    "itemKey": "rot:vault:ceo_office|linkedin",
+    "personId": "p-tom"
+   }
+  },
+  {
+   "id": "gue51hi4",
+   "type": "note_added",
+   "at": "2026-12-08T11:23:00.000Z",
+   "by": "Tom Fischer",
+   "payload": {
+    "itemKey": "rot:vault:ceo_office|linkedin",
+    "text": "Spokesperson travelling until Friday — rotate on Monday together with the assistant."
+   }
+  },
+  {
+   "id": "x7fkuv3b",
+   "type": "note_added",
+   "at": "2026-12-04T14:28:00.000Z",
+   "by": "Lea Brunner",
+   "payload": {
+    "itemKey": "req:portal:REQ-4101",
+    "text": "Asked the requester why Admin is needed; Editor should be enough."
+   }
+  },
+  {
+   "id": "t2eh1vsi",
+   "type": "decision_recorded",
+   "at": "2026-12-07T15:07:00.000Z",
+   "by": "Lea Brunner",
+   "payload": {
+    "itemKey": "req:portal:REQ-4106",
+    "decision": "approved",
+    "comment": "OK for the campaign period.",
+    "byId": "p-lea"
+   }
+  },
+  {
+   "id": "4f725fet",
+   "type": "alias_set",
+   "at": "2026-11-19T09:03:00.000Z",
+   "by": "setup",
+   "payload": {
+    "alias": "CEO Office LinkedIn",
+    "canonical": "@ceo_office"
+   }
+  },
+  {
+   "id": "igx45xgb",
+   "type": "approval_requested",
+   "at": "2026-12-08T09:11:00.000Z",
+   "by": "Lea Brunner",
+   "payload": {
+    "itemKey": "req:portal:REQ-4108",
+    "approverEmails": [
+     "anna.keller@example.com",
+     "marc.weber@example.com",
+     "lea.brunner@example.com"
+    ]
+   }
+  },
+  {
+   "id": "x8fc4vyw",
+   "type": "approval_completed",
+   "at": "2026-12-08T11:44:00.000Z",
+   "by": "Power Automate",
+   "payload": {
+    "itemKey": "req:portal:REQ-4108",
+    "outcome": "approved",
+    "responses": [
+     {
+      "name": "Marc Weber",
+      "email": "marc.weber@example.com",
+      "response": "Approve",
+      "comments": "Approved for the conference week.",
+      "at": "2026-12-08T11:49:00.000Z"
+     }
+    ]
+   }
+  },
+  {
+   "id": "osaq1fno",
+   "type": "approval_requested",
+   "at": "2026-12-09T08:18:00.000Z",
+   "by": "Lea Brunner",
+   "payload": {
+    "itemKey": "req:portal:REQ-4109",
+    "approverEmails": [
+     "anna.keller@example.com",
+     "marc.weber@example.com"
+    ]
+   }
+  },
+  {
+   "id": "n6azww4r",
+   "type": "decision_recorded",
+   "at": "2026-12-09T09:00:00.000Z",
+   "by": "Lea Brunner",
+   "payload": {
+    "itemKey": "req:portal:REQ-4101",
+    "decision": "approved",
+    "comment": "Fine for Q1",
+    "byId": "p-lea"
+   }
+  },
+  {
+   "id": "kscp9g5i",
+   "type": "note_added",
+   "at": "2026-12-09T09:00:00.000Z",
+   "by": "Lea Brunner",
+   "payload": {
+    "itemKey": "req:portal:REQ-4101",
+    "text": "Checked with requester"
+   }
+  }
+ ],
+ "imports": [
+  {
+   "id": "dh054fqa",
+   "sourceId": "vault",
+   "sourceName": "Credential vault export",
+   "kind": "rotation",
+   "importedAt": "2026-12-07T08:34:00.000Z",
+   "importedBy": "Tom Fischer",
+   "fileName": "vault_export.xlsx",
+   "rowCount": 30,
+   "records": [
+    {
+     "account": "@ceo_office",
+     "platform": "LinkedIn",
+     "spokesperson": "Group CEO",
+     "owner": "Anna Keller",
+     "lastRotated": "2026-08-29",
+     "status": "Overdue",
+     "sourceRef": "OBJ-1000"
+    },
+    {
+     "account": "@ceo_office",
+     "platform": "X",
+     "spokesperson": "Group CEO",
+     "owner": "Anna Keller",
+     "lastRotated": "2026-10-08",
+     "status": "Overdue",
+     "sourceRef": "OBJ-1001",
+     "nextDue": "2026-12-07"
+    },
+    {
+     "account": "@ceo_office",
+     "platform": "Instagram",
+     "spokesperson": "Group CEO",
+     "owner": "Sara Rossi",
+     "lastRotated": "2026-09-12",
+     "status": "Active",
+     "sourceRef": "OBJ-1002",
+     "nextDue": "2026-12-11"
+    },
+    {
+     "account": "@ceo_office",
+     "platform": "YouTube",
+     "spokesperson": "Group CEO",
+     "owner": "Tom Fischer",
+     "lastRotated": "2026-09-18",
+     "status": "Active",
+     "sourceRef": "OBJ-1003",
+     "nextDue": "2026-12-17"
+    },
+    {
+     "account": "@ceo_office",
+     "platform": "Threads",
+     "spokesperson": "Group CEO",
+     "owner": "Sara Rossi",
+     "lastRotated": "2026-09-18",
+     "status": "Active",
+     "sourceRef": "OBJ-1004"
+    },
+    {
+     "account": "@cfo_office",
+     "platform": "X",
+     "spokesperson": "Group CFO",
+     "owner": "Anna Keller",
+     "lastRotated": "2026-10-22",
+     "status": "Active",
+     "sourceRef": "OBJ-1005",
+     "nextDue": "2026-12-21"
+    },
+    {
+     "account": "@cfo_office",
+     "platform": "Threads",
+     "spokesperson": "Group CFO",
+     "owner": "Anna Keller",
+     "lastRotated": "2026-09-28",
+     "status": "Active",
+     "sourceRef": "OBJ-1006",
+     "nextDue": "2026-12-27"
+    },
+    {
+     "account": "@cfo_office",
+     "platform": "LinkedIn",
+     "spokesperson": "Group CFO",
+     "owner": "Tom Fischer",
+     "lastRotated": "2026-10-07",
+     "status": "Active",
+     "sourceRef": "OBJ-1007",
+     "nextDue": "2027-01-05"
+    },
+    {
+     "account": "@chief_economist",
+     "platform": "LinkedIn",
+     "spokesperson": "Chief Economist",
+     "owner": "Tom Fischer",
+     "lastRotated": "2026-10-09",
+     "status": "Active",
+     "sourceRef": "OBJ-1008"
+    },
+    {
+     "account": "@chief_economist",
+     "platform": "X",
+     "spokesperson": "Chief Economist",
+     "owner": "Sara Rossi",
+     "lastRotated": "2026-11-16",
+     "status": "Active",
+     "sourceRef": "OBJ-1009",
+     "nextDue": "2027-01-15"
+    },
+    {
+     "account": "@chief_economist",
+     "platform": "YouTube",
+     "spokesperson": "Chief Economist",
+     "owner": "Sara Rossi",
+     "lastRotated": "2026-10-27",
+     "status": "Active",
+     "sourceRef": "OBJ-1010",
+     "nextDue": "2027-01-25"
+    },
+    {
+     "account": "@chief_economist",
+     "platform": "Threads",
+     "spokesperson": "Chief Economist",
+     "owner": "Tom Fischer",
+     "lastRotated": "2026-11-03",
+     "status": "Active",
+     "sourceRef": "OBJ-1011",
+     "nextDue": "2027-02-01"
+    },
+    {
+     "account": "@research_head",
+     "platform": "LinkedIn",
+     "spokesperson": "Head of Research",
+     "owner": "Sara Rossi",
+     "lastRotated": "2026-11-15",
+     "status": "Active",
+     "sourceRef": "OBJ-1012"
+    },
+    {
+     "account": "@research_head",
+     "platform": "X",
+     "spokesperson": "Head of Research",
+     "owner": "Tom Fischer",
+     "lastRotated": "2026-12-22",
+     "status": "Active",
+     "sourceRef": "OBJ-1013",
+     "nextDue": "2027-02-20"
+    },
+    {
+     "account": "@research_head",
+     "platform": "Instagram",
+     "spokesperson": "Head of Research",
+     "owner": "Anna Keller",
+     "lastRotated": "2026-12-02",
+     "status": "Active",
+     "sourceRef": "OBJ-1014",
+     "nextDue": "2027-03-02"
+    },
+    {
+     "account": "@research_head",
+     "platform": "YouTube",
+     "spokesperson": "Head of Research",
+     "owner": "Sara Rossi",
+     "lastRotated": "2026-12-08",
+     "status": "Active",
+     "sourceRef": "OBJ-1015",
+     "nextDue": "2027-03-08"
+    },
+    {
+     "account": "@emea_ceo",
+     "platform": "LinkedIn",
+     "spokesperson": "Regional CEO EMEA",
+     "owner": "Sara Rossi",
+     "lastRotated": "2026-09-01",
+     "status": "Overdue",
+     "sourceRef": "OBJ-1016"
+    },
+    {
+     "account": "@apac_ceo",
+     "platform": "LinkedIn",
+     "spokesperson": "Regional CEO APAC",
+     "owner": "Tom Fischer",
+     "lastRotated": "2026-09-10",
+     "status": "Active",
+     "sourceRef": "OBJ-1017",
+     "nextDue": "2026-12-09"
+    },
+    {
+     "account": "@apac_ceo",
+     "platform": "X",
+     "spokesperson": "Regional CEO APAC",
+     "owner": "Anna Keller",
+     "lastRotated": "2026-10-15",
+     "status": "Active",
+     "sourceRef": "OBJ-1018",
+     "nextDue": "2026-12-14"
+    },
+    {
+     "account": "@apac_ceo",
+     "platform": "Instagram",
+     "spokesperson": "Regional CEO APAC",
+     "owner": "Sara Rossi",
+     "lastRotated": "2026-09-17",
+     "status": "Active",
+     "sourceRef": "OBJ-1019",
+     "nextDue": "2026-12-16"
+    },
+    {
+     "account": "@apac_ceo",
+     "platform": "YouTube",
+     "spokesperson": "Regional CEO APAC",
+     "owner": "Sara Rossi",
+     "lastRotated": "2026-09-19",
+     "status": "Active",
+     "sourceRef": "OBJ-1020"
+    },
+    {
+     "account": "@sustainability_lead",
+     "platform": "LinkedIn",
+     "spokesperson": "Head of Sustainability",
+     "owner": "Sara Rossi",
+     "lastRotated": "2026-09-22",
+     "status": "Active",
+     "sourceRef": "OBJ-1021",
+     "nextDue": "2026-12-21"
+    },
+    {
+     "account": "@sustainability_lead",
+     "platform": "X",
+     "spokesperson": "Head of Sustainability",
+     "owner": "Sara Rossi",
+     "lastRotated": "2026-10-29",
+     "status": "Active",
+     "sourceRef": "OBJ-1022",
+     "nextDue": "2026-12-28"
+    },
+    {
+     "account": "@sustainability_lead",
+     "platform": "Instagram",
+     "spokesperson": "Head of Sustainability",
+     "owner": "Sara Rossi",
+     "lastRotated": "2026-10-06",
+     "status": "Active",
+     "sourceRef": "OBJ-1023",
+     "nextDue": "2027-01-04"
+    },
+    {
+     "account": "@sustainability_lead",
+     "platform": "YouTube",
+     "spokesperson": "Head of Sustainability",
+     "owner": "Sara Rossi",
+     "lastRotated": "2026-10-09",
+     "status": "Active",
+     "sourceRef": "OBJ-1024"
+    },
+    {
+     "account": "@sustainability_lead",
+     "platform": "Threads",
+     "spokesperson": "Head of Sustainability",
+     "owner": "Tom Fischer",
+     "lastRotated": "2026-10-16",
+     "status": "Active",
+     "sourceRef": "OBJ-1025",
+     "nextDue": "2027-01-14"
+    },
+    {
+     "account": "@cio_views",
+     "platform": "LinkedIn",
+     "spokesperson": "Chief Investment Officer",
+     "owner": "Sara Rossi",
+     "lastRotated": "2026-10-29",
+     "status": "Active",
+     "sourceRef": "OBJ-1026",
+     "nextDue": "2027-01-27"
+    },
+    {
+     "account": "@cio_views",
+     "platform": "X",
+     "spokesperson": "Chief Investment Officer",
+     "owner": "Anna Keller",
+     "lastRotated": "2026-12-02",
+     "status": "Active",
+     "sourceRef": "OBJ-1027",
+     "nextDue": "2027-01-31"
+    },
+    {
+     "account": "@cio_views",
+     "platform": "Instagram",
+     "spokesperson": "Chief Investment Officer",
+     "owner": "Sara Rossi",
+     "lastRotated": "2026-11-12",
+     "status": "Active",
+     "sourceRef": "OBJ-1028"
+    },
+    {
+     "account": "@cio_views",
+     "platform": "Threads",
+     "spokesperson": "Chief Investment Officer",
+     "owner": "Sara Rossi",
+     "lastRotated": "2026-11-20",
+     "status": "Active",
+     "sourceRef": "OBJ-1029",
+     "nextDue": "2027-02-18"
+    }
+   ]
+  },
+  {
+   "id": "phfuftle",
+   "sourceId": "portal",
+   "sourceName": "Access request portal",
+   "kind": "request",
+   "importedAt": "2026-12-01T09:15:00.000Z",
+   "importedBy": "Lea Brunner",
+   "fileName": "requests_open.csv",
+   "rowCount": 7,
+   "records": [
+    {
+     "requestId": "REQ-4101",
+     "account": "@ceo_office",
+     "platform": "YouTube",
+     "requestType": "New access",
+     "requestedFor": "Paul Huber",
+     "requestedBy": "Lea Brunner",
+     "requestedAt": "2026-11-19",
+     "status": "pending",
+     "statusRaw": "Awaiting approval",
+     "approver": ""
+    },
+    {
+     "requestId": "REQ-4102",
+     "account": "@cfo_office",
+     "platform": "Threads",
+     "requestType": "Removal",
+     "requestedFor": "Eva Schmid",
+     "requestedBy": "Anna Keller",
+     "requestedAt": "2026-11-24",
+     "status": "pending",
+     "statusRaw": "Awaiting approval",
+     "approver": ""
+    },
+    {
+     "requestId": "REQ-4103",
+     "account": "@chief_economist",
+     "platform": "X",
+     "requestType": "Rotation",
+     "requestedFor": "Luca Bianchi",
+     "requestedBy": "Nina Graf",
+     "requestedAt": "2026-11-27",
+     "status": "pending",
+     "statusRaw": "Awaiting approval",
+     "approver": ""
+    },
+    {
+     "requestId": "REQ-4104",
+     "account": "@research_head",
+     "platform": "LinkedIn",
+     "requestType": "Role change",
+     "requestedFor": "Mia Frei",
+     "requestedBy": "Nina Graf",
+     "requestedAt": "2026-11-30",
+     "status": "pending",
+     "statusRaw": "Awaiting approval",
+     "approver": ""
+    },
+    {
+     "requestId": "REQ-4105",
+     "account": "@research_head",
+     "platform": "YouTube",
+     "requestType": "New access",
+     "requestedFor": "Jon Meier",
+     "requestedBy": "Lea Brunner",
+     "requestedAt": "2026-12-02",
+     "status": "approved",
+     "statusRaw": "Approved",
+     "approver": ""
+    },
+    {
+     "requestId": "REQ-4106",
+     "account": "@apac_ceo",
+     "platform": "X",
+     "requestType": "New access",
+     "requestedFor": "Sara Rossi",
+     "requestedBy": "Anna Keller",
+     "requestedAt": "2026-12-03",
+     "status": "pending",
+     "statusRaw": "Awaiting approval",
+     "approver": ""
+    },
+    {
+     "requestId": "REQ-4107",
+     "account": "@sustainability_lead",
+     "platform": "LinkedIn",
+     "requestType": "Removal",
+     "requestedFor": "Nina Graf",
+     "requestedBy": "Nina Graf",
+     "requestedAt": "2026-12-05",
+     "status": "pending",
+     "statusRaw": "Awaiting approval",
+     "approver": ""
+    }
+   ]
+  },
+  {
+   "id": "p4o0pgjb",
+   "sourceId": "portal",
+   "sourceName": "Access request portal",
+   "kind": "request",
+   "importedAt": "2026-12-08T09:18:00.000Z",
+   "importedBy": "Lea Brunner",
+   "fileName": "requests_open.csv",
+   "rowCount": 10,
+   "records": [
+    {
+     "requestId": "REQ-4101",
+     "account": "@ceo_office",
+     "platform": "YouTube",
+     "requestType": "New access",
+     "requestedFor": "Paul Huber",
+     "requestedBy": "Anna Keller",
+     "requestedAt": "2026-11-19",
+     "status": "pending",
+     "statusRaw": "Awaiting approval",
+     "approver": ""
+    },
+    {
+     "requestId": "REQ-4102",
+     "account": "@cfo_office",
+     "platform": "Threads",
+     "requestType": "Removal",
+     "requestedFor": "Eva Schmid",
+     "requestedBy": "Lea Brunner",
+     "requestedAt": "2026-11-24",
+     "status": "approved",
+     "statusRaw": "Approved",
+     "approver": ""
+    },
+    {
+     "requestId": "REQ-4103",
+     "account": "@chief_economist",
+     "platform": "X",
+     "requestType": "Rotation",
+     "requestedFor": "Luca Bianchi",
+     "requestedBy": "Anna Keller",
+     "requestedAt": "2026-11-27",
+     "status": "pending",
+     "statusRaw": "Awaiting approval",
+     "approver": ""
+    },
+    {
+     "requestId": "REQ-4104",
+     "account": "@research_head",
+     "platform": "LinkedIn",
+     "requestType": "Role change",
+     "requestedFor": "Mia Frei",
+     "requestedBy": "Lea Brunner",
+     "requestedAt": "2026-11-30",
+     "status": "pending",
+     "statusRaw": "Awaiting approval",
+     "approver": ""
+    },
+    {
+     "requestId": "REQ-4106",
+     "account": "@apac_ceo",
+     "platform": "X",
+     "requestType": "New access",
+     "requestedFor": "Sara Rossi",
+     "requestedBy": "Nina Graf",
+     "requestedAt": "2026-12-03",
+     "status": "pending",
+     "statusRaw": "Awaiting approval",
+     "approver": ""
+    },
+    {
+     "requestId": "REQ-4107",
+     "account": "@sustainability_lead",
+     "platform": "LinkedIn",
+     "requestType": "Removal",
+     "requestedFor": "Nina Graf",
+     "requestedBy": "Anna Keller",
+     "requestedAt": "2026-12-05",
+     "status": "pending",
+     "statusRaw": "Awaiting approval",
+     "approver": ""
+    },
+    {
+     "requestId": "REQ-4108",
+     "account": "@sustainability_lead",
+     "platform": "YouTube",
+     "requestType": "Rotation",
+     "requestedFor": "Paul Huber",
+     "requestedBy": "Lea Brunner",
+     "requestedAt": "2026-12-07",
+     "status": "pending",
+     "statusRaw": "Awaiting approval",
+     "approver": ""
+    },
+    {
+     "requestId": "REQ-4109",
+     "account": "@cio_views",
+     "platform": "X",
+     "requestType": "Role change",
+     "requestedFor": "Eva Schmid",
+     "requestedBy": "Anna Keller",
+     "requestedAt": "2026-12-08",
+     "status": "pending",
+     "statusRaw": "Awaiting approval",
+     "approver": ""
+    },
+    {
+     "requestId": "REQ-4110",
+     "account": "@ceo_office",
+     "platform": "LinkedIn",
+     "requestType": "New access",
+     "requestedFor": "Luca Bianchi",
+     "requestedBy": "Anna Keller",
+     "requestedAt": "2026-12-09",
+     "status": "pending",
+     "statusRaw": "Awaiting approval",
+     "approver": ""
+    },
+    {
+     "requestId": "REQ-4111",
+     "account": "@ceo_office",
+     "platform": "YouTube",
+     "requestType": "New access",
+     "requestedFor": "Mia Frei",
+     "requestedBy": "Lea Brunner",
+     "requestedAt": "2026-12-06",
+     "status": "rejected",
+     "statusRaw": "Rejected",
+     "approver": ""
+    }
+   ]
+  },
+  {
+   "id": "1xu5z6cf",
+   "sourceId": "register",
+   "sourceName": "Access register",
+   "kind": "access",
+   "importedAt": "2026-11-29T10:57:00.000Z",
+   "importedBy": "Marc Weber",
+   "fileName": "access_register.json",
+   "rowCount": 63,
+   "records": [
+    {
+     "person": "Nina Graf",
+     "account": "@ceo_office",
+     "platform": "LinkedIn",
+     "accessRole": "Editor",
+     "grantedAt": "2026-06-22",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2027-02-22"
+    },
+    {
+     "person": "Eva Schmid",
+     "account": "@ceo_office",
+     "platform": "LinkedIn",
+     "accessRole": "Admin",
+     "grantedAt": "2026-08-30",
+     "grantedBy": "Marc Weber"
+    },
+    {
+     "person": "Paul Huber",
+     "account": "@ceo_office",
+     "platform": "X",
+     "accessRole": "Editor",
+     "grantedAt": "2026-06-25",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2026-12-21"
+    },
+    {
+     "person": "Luca Bianchi",
+     "account": "@ceo_office",
+     "platform": "X",
+     "accessRole": "Analyst",
+     "grantedAt": "2026-09-08",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2027-01-04"
+    },
+    {
+     "person": "Jon Meier",
+     "account": "@ceo_office",
+     "platform": "X",
+     "accessRole": "Editor",
+     "grantedAt": "2026-07-16",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2027-04-08"
+    },
+    {
+     "person": "Eva Schmid",
+     "account": "@ceo_office",
+     "platform": "Instagram",
+     "accessRole": "Editor",
+     "grantedAt": "2026-07-10",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2027-03-09"
+    },
+    {
+     "person": "Mia Frei",
+     "account": "@ceo_office",
+     "platform": "Instagram",
+     "accessRole": "Editor",
+     "grantedAt": "2026-07-23",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2026-12-21"
+    },
+    {
+     "person": "Luca Bianchi",
+     "account": "@ceo_office",
+     "platform": "YouTube",
+     "accessRole": "Admin",
+     "grantedAt": "2026-09-30",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2027-04-08"
+    },
+    {
+     "person": "Jon Meier",
+     "account": "@ceo_office",
+     "platform": "YouTube",
+     "accessRole": "Analyst",
+     "grantedAt": "2026-06-26",
+     "grantedBy": "Marc Weber"
+    },
+    {
+     "person": "Mia Frei",
+     "account": "@ceo_office",
+     "platform": "Threads",
+     "accessRole": "Analyst",
+     "grantedAt": "2026-10-17",
+     "grantedBy": "Anna Keller"
+    },
+    {
+     "person": "Jon Meier",
+     "account": "@cfo_office",
+     "platform": "X",
+     "accessRole": "Analyst",
+     "grantedAt": "2026-06-10",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2027-06-27"
+    },
+    {
+     "person": "Nina Graf",
+     "account": "@cfo_office",
+     "platform": "X",
+     "accessRole": "Analyst",
+     "grantedAt": "2026-06-11",
+     "grantedBy": "Anna Keller"
+    },
+    {
+     "person": "Sara Rossi",
+     "account": "@cfo_office",
+     "platform": "Threads",
+     "accessRole": "Admin",
+     "grantedAt": "2026-08-06",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2027-05-18"
+    },
+    {
+     "person": "Nina Graf",
+     "account": "@cfo_office",
+     "platform": "LinkedIn",
+     "accessRole": "Admin",
+     "grantedAt": "2026-07-12",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2027-01-23"
+    },
+    {
+     "person": "Eva Schmid",
+     "account": "@cfo_office",
+     "platform": "LinkedIn",
+     "accessRole": "Analyst",
+     "grantedAt": "2026-08-17",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2027-03-09"
+    },
+    {
+     "person": "Mia Frei",
+     "account": "@cfo_office",
+     "platform": "LinkedIn",
+     "accessRole": "Analyst",
+     "grantedAt": "2026-08-04",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2027-06-27"
+    },
+    {
+     "person": "Paul Huber",
+     "account": "@chief_economist",
+     "platform": "LinkedIn",
+     "accessRole": "Admin",
+     "grantedAt": "2026-08-16",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2027-07-17"
+    },
+    {
+     "person": "Eva Schmid",
+     "account": "@chief_economist",
+     "platform": "X",
+     "accessRole": "Admin",
+     "grantedAt": "2026-09-22",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2027-03-09"
+    },
+    {
+     "person": "Mia Frei",
+     "account": "@chief_economist",
+     "platform": "X",
+     "accessRole": "Editor",
+     "grantedAt": "2026-05-31",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2027-06-27"
+    },
+    {
+     "person": "Luca Bianchi",
+     "account": "@chief_economist",
+     "platform": "YouTube",
+     "accessRole": "Analyst",
+     "grantedAt": "2026-06-23",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2026-12-21"
+    },
+    {
+     "person": "Jon Meier",
+     "account": "@chief_economist",
+     "platform": "YouTube",
+     "accessRole": "Editor",
+     "grantedAt": "2026-10-14",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2027-03-09"
+    },
+    {
+     "person": "Nina Graf",
+     "account": "@chief_economist",
+     "platform": "YouTube",
+     "accessRole": "Editor",
+     "grantedAt": "2026-07-19",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2026-12-05"
+    },
+    {
+     "person": "Mia Frei",
+     "account": "@chief_economist",
+     "platform": "Threads",
+     "accessRole": "Analyst",
+     "grantedAt": "2026-09-26",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2027-02-22"
+    },
+    {
+     "person": "Sara Rossi",
+     "account": "@chief_economist",
+     "platform": "Threads",
+     "accessRole": "Admin",
+     "grantedAt": "2026-09-09",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2027-05-18"
+    },
+    {
+     "person": "Jon Meier",
+     "account": "@research_head",
+     "platform": "LinkedIn",
+     "accessRole": "Editor",
+     "grantedAt": "2026-08-26",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2026-12-05"
+    },
+    {
+     "person": "Nina Graf",
+     "account": "@research_head",
+     "platform": "LinkedIn",
+     "accessRole": "Analyst",
+     "grantedAt": "2026-10-14",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2027-02-22"
+    },
+    {
+     "person": "Sara Rossi",
+     "account": "@research_head",
+     "platform": "X",
+     "accessRole": "Admin",
+     "grantedAt": "2026-05-28",
+     "grantedBy": "Anna Keller"
+    },
+    {
+     "person": "Paul Huber",
+     "account": "@research_head",
+     "platform": "X",
+     "accessRole": "Editor",
+     "grantedAt": "2026-08-12",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2027-05-18"
+    },
+    {
+     "person": "Nina Graf",
+     "account": "@research_head",
+     "platform": "Instagram",
+     "accessRole": "Admin",
+     "grantedAt": "2026-09-16",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2027-06-27"
+    },
+    {
+     "person": "Eva Schmid",
+     "account": "@research_head",
+     "platform": "Instagram",
+     "accessRole": "Editor",
+     "grantedAt": "2026-06-05",
+     "grantedBy": "Anna Keller"
+    },
+    {
+     "person": "Paul Huber",
+     "account": "@research_head",
+     "platform": "YouTube",
+     "accessRole": "Editor",
+     "grantedAt": "2026-07-11",
+     "grantedBy": "Marc Weber"
+    },
+    {
+     "person": "Luca Bianchi",
+     "account": "@research_head",
+     "platform": "YouTube",
+     "accessRole": "Editor",
+     "grantedAt": "2026-07-08",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2027-10-05"
+    },
+    {
+     "person": "Jon Meier",
+     "account": "@research_head",
+     "platform": "YouTube",
+     "accessRole": "Editor",
+     "grantedAt": "2026-10-08",
+     "grantedBy": "Marc Weber"
+    },
+    {
+     "person": "Eva Schmid",
+     "account": "@emea_ceo",
+     "platform": "LinkedIn",
+     "accessRole": "Editor",
+     "grantedAt": "2026-05-31",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2026-12-21"
+    },
+    {
+     "person": "Mia Frei",
+     "account": "@emea_ceo",
+     "platform": "LinkedIn",
+     "accessRole": "Editor",
+     "grantedAt": "2026-09-09",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2027-01-23"
+    },
+    {
+     "person": "Sara Rossi",
+     "account": "@emea_ceo",
+     "platform": "LinkedIn",
+     "accessRole": "Editor",
+     "grantedAt": "2026-09-18",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2027-01-23"
+    },
+    {
+     "person": "Luca Bianchi",
+     "account": "@apac_ceo",
+     "platform": "LinkedIn",
+     "accessRole": "Analyst",
+     "grantedAt": "2026-07-02",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2027-10-05"
+    },
+    {
+     "person": "Jon Meier",
+     "account": "@apac_ceo",
+     "platform": "LinkedIn",
+     "accessRole": "Admin",
+     "grantedAt": "2026-07-19",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2027-06-27"
+    },
+    {
+     "person": "Mia Frei",
+     "account": "@apac_ceo",
+     "platform": "X",
+     "accessRole": "Editor",
+     "grantedAt": "2026-07-17",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2026-12-21"
+    },
+    {
+     "person": "Sara Rossi",
+     "account": "@apac_ceo",
+     "platform": "X",
+     "accessRole": "Editor",
+     "grantedAt": "2026-07-20",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2027-04-08"
+    },
+    {
+     "person": "Jon Meier",
+     "account": "@apac_ceo",
+     "platform": "Instagram",
+     "accessRole": "Editor",
+     "grantedAt": "2026-09-04",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2026-12-21"
+    },
+    {
+     "person": "Sara Rossi",
+     "account": "@apac_ceo",
+     "platform": "YouTube",
+     "accessRole": "Analyst",
+     "grantedAt": "2026-07-19",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2026-12-05"
+    },
+    {
+     "person": "Paul Huber",
+     "account": "@apac_ceo",
+     "platform": "YouTube",
+     "accessRole": "Editor",
+     "grantedAt": "2026-05-28",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2027-01-04"
+    },
+    {
+     "person": "Nina Graf",
+     "account": "@sustainability_lead",
+     "platform": "LinkedIn",
+     "accessRole": "Admin",
+     "grantedAt": "2026-09-05",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2027-01-04"
+    },
+    {
+     "person": "Eva Schmid",
+     "account": "@sustainability_lead",
+     "platform": "LinkedIn",
+     "accessRole": "Analyst",
+     "grantedAt": "2026-08-13",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2026-12-21"
+    },
+    {
+     "person": "Mia Frei",
+     "account": "@sustainability_lead",
+     "platform": "LinkedIn",
+     "accessRole": "Analyst",
+     "grantedAt": "2026-07-05",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2027-07-17"
+    },
+    {
+     "person": "Paul Huber",
+     "account": "@sustainability_lead",
+     "platform": "X",
+     "accessRole": "Editor",
+     "grantedAt": "2026-06-24",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2027-04-08"
+    },
+    {
+     "person": "Eva Schmid",
+     "account": "@sustainability_lead",
+     "platform": "Instagram",
+     "accessRole": "Editor",
+     "grantedAt": "2026-09-01",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2027-05-18"
+    },
+    {
+     "person": "Mia Frei",
+     "account": "@sustainability_lead",
+     "platform": "Instagram",
+     "accessRole": "Editor",
+     "grantedAt": "2026-07-12",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2027-04-08"
+    },
+    {
+     "person": "Luca Bianchi",
+     "account": "@sustainability_lead",
+     "platform": "YouTube",
+     "accessRole": "Editor",
+     "grantedAt": "2026-07-26",
+     "grantedBy": "Anna Keller"
+    },
+    {
+     "person": "Jon Meier",
+     "account": "@sustainability_lead",
+     "platform": "YouTube",
+     "accessRole": "Editor",
+     "grantedAt": "2026-09-12",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2026-12-21"
+    },
+    {
+     "person": "Nina Graf",
+     "account": "@sustainability_lead",
+     "platform": "YouTube",
+     "accessRole": "Editor",
+     "grantedAt": "2026-08-08",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2027-10-05"
+    },
+    {
+     "person": "Mia Frei",
+     "account": "@sustainability_lead",
+     "platform": "Threads",
+     "accessRole": "Admin",
+     "grantedAt": "2026-09-11",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2027-05-18"
+    },
+    {
+     "person": "Sara Rossi",
+     "account": "@sustainability_lead",
+     "platform": "Threads",
+     "accessRole": "Admin",
+     "grantedAt": "2026-06-13",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2027-03-09"
+    },
+    {
+     "person": "Paul Huber",
+     "account": "@sustainability_lead",
+     "platform": "Threads",
+     "accessRole": "Analyst",
+     "grantedAt": "2026-09-03",
+     "grantedBy": "Marc Weber"
+    },
+    {
+     "person": "Jon Meier",
+     "account": "@cio_views",
+     "platform": "LinkedIn",
+     "accessRole": "Editor",
+     "grantedAt": "2026-08-27",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2027-04-08"
+    },
+    {
+     "person": "Nina Graf",
+     "account": "@cio_views",
+     "platform": "LinkedIn",
+     "accessRole": "Editor",
+     "grantedAt": "2026-06-20",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2027-07-17"
+    },
+    {
+     "person": "Sara Rossi",
+     "account": "@cio_views",
+     "platform": "X",
+     "accessRole": "Analyst",
+     "grantedAt": "2026-10-10",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2027-02-22"
+    },
+    {
+     "person": "Paul Huber",
+     "account": "@cio_views",
+     "platform": "X",
+     "accessRole": "Editor",
+     "grantedAt": "2026-07-01",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2027-02-22"
+    },
+    {
+     "person": "Luca Bianchi",
+     "account": "@cio_views",
+     "platform": "X",
+     "accessRole": "Analyst",
+     "grantedAt": "2026-09-27",
+     "grantedBy": "Anna Keller",
+     "expiresAt": "2027-10-05"
+    },
+    {
+     "person": "Nina Graf",
+     "account": "@cio_views",
+     "platform": "Instagram",
+     "accessRole": "Editor",
+     "grantedAt": "2026-09-02",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2027-01-04"
+    },
+    {
+     "person": "Paul Huber",
+     "account": "@cio_views",
+     "platform": "Threads",
+     "accessRole": "Editor",
+     "grantedAt": "2026-08-24",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2027-10-05"
+    },
+    {
+     "person": "Luca Bianchi",
+     "account": "@cio_views",
+     "platform": "Threads",
+     "accessRole": "Editor",
+     "grantedAt": "2026-07-15",
+     "grantedBy": "Marc Weber",
+     "expiresAt": "2026-12-05"
+    }
+   ]
+  }
+ ],
+ "view": {
+  "rotations": [
+   {
+    "key": "rot:vault:ceo_office|linkedin",
+    "kind": "rotation",
+    "bucket": "overdue",
+    "daysLeft": -12,
+    "age": null,
+    "due": "2026-11-27",
+    "local": null,
+    "assigned": "Tom Fischer",
+    "notesCount": 1,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:ceo_office|x",
+    "kind": "rotation",
+    "bucket": "overdue",
+    "daysLeft": -2,
+    "age": null,
+    "due": "2026-12-07",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:ceo_office|instagram",
+    "kind": "rotation",
+    "bucket": "week",
+    "daysLeft": 2,
+    "age": null,
+    "due": "2026-12-11",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:ceo_office|youtube",
+    "kind": "rotation",
+    "bucket": "month",
+    "daysLeft": 8,
+    "age": null,
+    "due": "2026-12-17",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:ceo_office|threads",
+    "kind": "rotation",
+    "bucket": "month",
+    "daysLeft": 8,
+    "age": null,
+    "due": "2026-12-17",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:cfo_office|x",
+    "kind": "rotation",
+    "bucket": "month",
+    "daysLeft": 12,
+    "age": null,
+    "due": "2026-12-21",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:cfo_office|threads",
+    "kind": "rotation",
+    "bucket": "month",
+    "daysLeft": 18,
+    "age": null,
+    "due": "2026-12-27",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:cfo_office|linkedin",
+    "kind": "rotation",
+    "bucket": "month",
+    "daysLeft": 27,
+    "age": null,
+    "due": "2027-01-05",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:chief_economist|linkedin",
+    "kind": "rotation",
+    "bucket": "month",
+    "daysLeft": 29,
+    "age": null,
+    "due": "2027-01-07",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:chief_economist|x",
+    "kind": "rotation",
+    "bucket": "ok",
+    "daysLeft": 37,
+    "age": null,
+    "due": "2027-01-15",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:chief_economist|youtube",
+    "kind": "rotation",
+    "bucket": "ok",
+    "daysLeft": 47,
+    "age": null,
+    "due": "2027-01-25",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:chief_economist|threads",
+    "kind": "rotation",
+    "bucket": "ok",
+    "daysLeft": 54,
+    "age": null,
+    "due": "2027-02-01",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:research_head|linkedin",
+    "kind": "rotation",
+    "bucket": "ok",
+    "daysLeft": 66,
+    "age": null,
+    "due": "2027-02-13",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:research_head|x",
+    "kind": "rotation",
+    "bucket": "ok",
+    "daysLeft": 73,
+    "age": null,
+    "due": "2027-02-20",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:research_head|instagram",
+    "kind": "rotation",
+    "bucket": "ok",
+    "daysLeft": 83,
+    "age": null,
+    "due": "2027-03-02",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:research_head|youtube",
+    "kind": "rotation",
+    "bucket": "ok",
+    "daysLeft": 89,
+    "age": null,
+    "due": "2027-03-08",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:emea_ceo|linkedin",
+    "kind": "rotation",
+    "bucket": "overdue",
+    "daysLeft": -9,
+    "age": null,
+    "due": "2026-11-30",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:apac_ceo|linkedin",
+    "kind": "rotation",
+    "bucket": "week",
+    "daysLeft": 0,
+    "age": null,
+    "due": "2026-12-09",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:apac_ceo|x",
+    "kind": "rotation",
+    "bucket": "week",
+    "daysLeft": 5,
+    "age": null,
+    "due": "2026-12-14",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:apac_ceo|instagram",
+    "kind": "rotation",
+    "bucket": "week",
+    "daysLeft": 7,
+    "age": null,
+    "due": "2026-12-16",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:apac_ceo|youtube",
+    "kind": "rotation",
+    "bucket": "month",
+    "daysLeft": 9,
+    "age": null,
+    "due": "2026-12-18",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:sustainability_lead|linkedin",
+    "kind": "rotation",
+    "bucket": "month",
+    "daysLeft": 12,
+    "age": null,
+    "due": "2026-12-21",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:sustainability_lead|x",
+    "kind": "rotation",
+    "bucket": "month",
+    "daysLeft": 19,
+    "age": null,
+    "due": "2026-12-28",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:sustainability_lead|instagram",
+    "kind": "rotation",
+    "bucket": "month",
+    "daysLeft": 26,
+    "age": null,
+    "due": "2027-01-04",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:sustainability_lead|youtube",
+    "kind": "rotation",
+    "bucket": "month",
+    "daysLeft": 29,
+    "age": null,
+    "due": "2027-01-07",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:sustainability_lead|threads",
+    "kind": "rotation",
+    "bucket": "ok",
+    "daysLeft": 36,
+    "age": null,
+    "due": "2027-01-14",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:cio_views|linkedin",
+    "kind": "rotation",
+    "bucket": "ok",
+    "daysLeft": 49,
+    "age": null,
+    "due": "2027-01-27",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:cio_views|x",
+    "kind": "rotation",
+    "bucket": "ok",
+    "daysLeft": 53,
+    "age": null,
+    "due": "2027-01-31",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:cio_views|instagram",
+    "kind": "rotation",
+    "bucket": "ok",
+    "daysLeft": 63,
+    "age": null,
+    "due": "2027-02-10",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "rot:vault:cio_views|threads",
+    "kind": "rotation",
+    "bucket": "ok",
+    "daysLeft": 71,
+    "age": null,
+    "due": "2027-02-18",
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   }
+  ],
+  "requests": [
+   {
+    "key": "req:portal:REQ-4101",
+    "kind": "request",
+    "bucket": null,
+    "daysLeft": null,
+    "age": 20,
+    "due": null,
+    "local": {
+     "list": [
+      {
+       "decision": "approved",
+       "comment": "Fine for Q1",
+       "by": "Lea Brunner",
+       "byId": "p-lea",
+       "at": "2026-12-09T09:00:00.000Z"
+      }
+     ],
+     "approvals": 1,
+     "need": 1,
+     "via": "tool",
+     "state": "approved"
+    },
+    "assigned": null,
+    "notesCount": 2,
+    "roles": [
+     "r-lead",
+     "r-sec",
+     "r-comms"
+    ]
+   },
+   {
+    "key": "req:portal:REQ-4102",
+    "kind": "request",
+    "bucket": null,
+    "daysLeft": null,
+    "age": 15,
+    "due": null,
+    "local": {
+     "list": [],
+     "approvals": 0,
+     "need": 1,
+     "via": "tool",
+     "state": "none"
+    },
+    "assigned": null,
+    "notesCount": 0,
+    "roles": [
+     "r-lead",
+     "r-sec",
+     "r-comms"
+    ]
+   },
+   {
+    "key": "req:portal:REQ-4103",
+    "kind": "request",
+    "bucket": null,
+    "daysLeft": null,
+    "age": 12,
+    "due": null,
+    "local": {
+     "list": [],
+     "approvals": 0,
+     "need": 1,
+     "via": "tool",
+     "state": "none"
+    },
+    "assigned": null,
+    "notesCount": 0,
+    "roles": [
+     "r-lead",
+     "r-admin",
+     "r-sec"
+    ]
+   },
+   {
+    "key": "req:portal:REQ-4104",
+    "kind": "request",
+    "bucket": null,
+    "daysLeft": null,
+    "age": 9,
+    "due": null,
+    "local": {
+     "list": [],
+     "approvals": 0,
+     "need": 1,
+     "via": "tool",
+     "state": "none"
+    },
+    "assigned": null,
+    "notesCount": 0,
+    "roles": [
+     "r-lead",
+     "r-sec"
+    ]
+   },
+   {
+    "key": "req:portal:REQ-4106",
+    "kind": "request",
+    "bucket": null,
+    "daysLeft": null,
+    "age": 6,
+    "due": null,
+    "local": {
+     "list": [
+      {
+       "decision": "approved",
+       "comment": "OK for the campaign period.",
+       "by": "Lea Brunner",
+       "byId": "p-lea",
+       "at": "2026-12-07T15:07:00.000Z"
+      }
+     ],
+     "approvals": 1,
+     "need": 1,
+     "via": "tool",
+     "state": "approved"
+    },
+    "assigned": null,
+    "notesCount": 0,
+    "roles": [
+     "r-lead",
+     "r-sec",
+     "r-comms"
+    ]
+   },
+   {
+    "key": "req:portal:REQ-4107",
+    "kind": "request",
+    "bucket": null,
+    "daysLeft": null,
+    "age": 4,
+    "due": null,
+    "local": {
+     "list": [],
+     "approvals": 0,
+     "need": 1,
+     "via": "tool",
+     "state": "none"
+    },
+    "assigned": null,
+    "notesCount": 0,
+    "roles": [
+     "r-lead",
+     "r-sec",
+     "r-comms"
+    ]
+   },
+   {
+    "key": "req:portal:REQ-4108",
+    "kind": "request",
+    "bucket": null,
+    "daysLeft": null,
+    "age": 2,
+    "due": null,
+    "local": {
+     "list": [],
+     "approvals": 0,
+     "need": 1,
+     "via": "flow",
+     "state": "approved"
+    },
+    "assigned": null,
+    "notesCount": 0,
+    "roles": [
+     "r-lead",
+     "r-admin",
+     "r-sec"
+    ]
+   },
+   {
+    "key": "req:portal:REQ-4109",
+    "kind": "request",
+    "bucket": null,
+    "daysLeft": null,
+    "age": 1,
+    "due": null,
+    "local": {
+     "list": [],
+     "approvals": 0,
+     "need": 1,
+     "via": "tool",
+     "state": "sent"
+    },
+    "assigned": null,
+    "notesCount": 0,
+    "roles": [
+     "r-lead",
+     "r-sec"
+    ]
+   },
+   {
+    "key": "req:portal:REQ-4110",
+    "kind": "request",
+    "bucket": null,
+    "daysLeft": null,
+    "age": 0,
+    "due": null,
+    "local": {
+     "list": [],
+     "approvals": 0,
+     "need": 1,
+     "via": "tool",
+     "state": "none"
+    },
+    "assigned": null,
+    "notesCount": 0,
+    "roles": [
+     "r-lead",
+     "r-sec",
+     "r-comms"
+    ]
+   },
+   {
+    "key": "req:portal:REQ-4111",
+    "kind": "request",
+    "bucket": null,
+    "daysLeft": null,
+    "age": 3,
+    "due": null,
+    "local": {
+     "list": [],
+     "approvals": 0,
+     "need": 1,
+     "via": "tool",
+     "state": "none"
+    },
+    "assigned": null,
+    "notesCount": 0,
+    "roles": [
+     "r-lead",
+     "r-sec",
+     "r-comms"
+    ]
+   }
+  ],
+  "access": [
+   {
+    "key": "acc:register:nina graf|ceo_office|linkedin|editor",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 75,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:eva schmid|ceo_office|linkedin|admin",
+    "kind": "access",
+    "bucket": "none",
+    "daysLeft": null,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:paul huber|ceo_office|x|editor",
+    "kind": "access",
+    "bucket": "month",
+    "daysLeft": 12,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:luca bianchi|ceo_office|x|analyst",
+    "kind": "access",
+    "bucket": "month",
+    "daysLeft": 26,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:jon meier|ceo_office|x|editor",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 120,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:eva schmid|ceo_office|instagram|editor",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 90,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:mia frei|ceo_office|instagram|editor",
+    "kind": "access",
+    "bucket": "month",
+    "daysLeft": 12,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:luca bianchi|ceo_office|youtube|admin",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 120,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:jon meier|ceo_office|youtube|analyst",
+    "kind": "access",
+    "bucket": "none",
+    "daysLeft": null,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:mia frei|ceo_office|threads|analyst",
+    "kind": "access",
+    "bucket": "none",
+    "daysLeft": null,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:jon meier|cfo_office|x|analyst",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 200,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:nina graf|cfo_office|x|analyst",
+    "kind": "access",
+    "bucket": "none",
+    "daysLeft": null,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:sara rossi|cfo_office|threads|admin",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 160,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:nina graf|cfo_office|linkedin|admin",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 45,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:eva schmid|cfo_office|linkedin|analyst",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 90,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:mia frei|cfo_office|linkedin|analyst",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 200,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:paul huber|chief_economist|linkedin|admin",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 220,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:eva schmid|chief_economist|x|admin",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 90,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:mia frei|chief_economist|x|editor",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 200,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:luca bianchi|chief_economist|youtube|analyst",
+    "kind": "access",
+    "bucket": "month",
+    "daysLeft": 12,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:jon meier|chief_economist|youtube|editor",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 90,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:nina graf|chief_economist|youtube|editor",
+    "kind": "access",
+    "bucket": "expired",
+    "daysLeft": -4,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:mia frei|chief_economist|threads|analyst",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 75,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:sara rossi|chief_economist|threads|admin",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 160,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:jon meier|research_head|linkedin|editor",
+    "kind": "access",
+    "bucket": "expired",
+    "daysLeft": -4,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:nina graf|research_head|linkedin|analyst",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 75,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:sara rossi|research_head|x|admin",
+    "kind": "access",
+    "bucket": "none",
+    "daysLeft": null,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:paul huber|research_head|x|editor",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 160,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:nina graf|research_head|instagram|admin",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 200,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:eva schmid|research_head|instagram|editor",
+    "kind": "access",
+    "bucket": "none",
+    "daysLeft": null,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:paul huber|research_head|youtube|editor",
+    "kind": "access",
+    "bucket": "none",
+    "daysLeft": null,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:luca bianchi|research_head|youtube|editor",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 300,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:jon meier|research_head|youtube|editor",
+    "kind": "access",
+    "bucket": "none",
+    "daysLeft": null,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:eva schmid|emea_ceo|linkedin|editor",
+    "kind": "access",
+    "bucket": "month",
+    "daysLeft": 12,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:mia frei|emea_ceo|linkedin|editor",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 45,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:sara rossi|emea_ceo|linkedin|editor",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 45,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:luca bianchi|apac_ceo|linkedin|analyst",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 300,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:jon meier|apac_ceo|linkedin|admin",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 200,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:mia frei|apac_ceo|x|editor",
+    "kind": "access",
+    "bucket": "month",
+    "daysLeft": 12,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:sara rossi|apac_ceo|x|editor",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 120,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:jon meier|apac_ceo|instagram|editor",
+    "kind": "access",
+    "bucket": "month",
+    "daysLeft": 12,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:sara rossi|apac_ceo|youtube|analyst",
+    "kind": "access",
+    "bucket": "expired",
+    "daysLeft": -4,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:paul huber|apac_ceo|youtube|editor",
+    "kind": "access",
+    "bucket": "month",
+    "daysLeft": 26,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:nina graf|sustainability_lead|linkedin|admin",
+    "kind": "access",
+    "bucket": "month",
+    "daysLeft": 26,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:eva schmid|sustainability_lead|linkedin|analyst",
+    "kind": "access",
+    "bucket": "month",
+    "daysLeft": 12,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:mia frei|sustainability_lead|linkedin|analyst",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 220,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:paul huber|sustainability_lead|x|editor",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 120,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:eva schmid|sustainability_lead|instagram|editor",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 160,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:mia frei|sustainability_lead|instagram|editor",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 120,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:luca bianchi|sustainability_lead|youtube|editor",
+    "kind": "access",
+    "bucket": "none",
+    "daysLeft": null,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:jon meier|sustainability_lead|youtube|editor",
+    "kind": "access",
+    "bucket": "month",
+    "daysLeft": 12,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:nina graf|sustainability_lead|youtube|editor",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 300,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:mia frei|sustainability_lead|threads|admin",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 160,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:sara rossi|sustainability_lead|threads|admin",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 90,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:paul huber|sustainability_lead|threads|analyst",
+    "kind": "access",
+    "bucket": "none",
+    "daysLeft": null,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:jon meier|cio_views|linkedin|editor",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 120,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:nina graf|cio_views|linkedin|editor",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 220,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:sara rossi|cio_views|x|analyst",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 75,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:paul huber|cio_views|x|editor",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 75,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:luca bianchi|cio_views|x|analyst",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 300,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:nina graf|cio_views|instagram|editor",
+    "kind": "access",
+    "bucket": "month",
+    "daysLeft": 26,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:paul huber|cio_views|threads|editor",
+    "kind": "access",
+    "bucket": "ok",
+    "daysLeft": 300,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   },
+   {
+    "key": "acc:register:luca bianchi|cio_views|threads|editor",
+    "kind": "access",
+    "bucket": "expired",
+    "daysLeft": -4,
+    "age": null,
+    "due": null,
+    "local": null,
+    "assigned": null,
+    "notesCount": 0,
+    "roles": []
+   }
+  ],
+  "sources": [
+   {
+    "id": "register",
+    "name": "Access register",
+    "kind": "access",
+    "ageDays": 9,
+    "stale": true,
+    "importIds": [
+     "1xu5z6cf"
+    ],
+    "latestId": "1xu5z6cf",
+    "prevId": null
+   },
+   {
+    "id": "vault",
+    "name": "Credential vault export",
+    "kind": "rotation",
+    "ageDays": 2,
+    "stale": false,
+    "importIds": [
+     "dh054fqa"
+    ],
+    "latestId": "dh054fqa",
+    "prevId": null
+   },
+   {
+    "id": "portal",
+    "name": "Access request portal",
+    "kind": "request",
+    "ageDays": 0,
+    "stale": false,
+    "importIds": [
+     "phfuftle",
+     "p4o0pgjb"
+    ],
+    "latestId": "p4o0pgjb",
+    "prevId": "phfuftle"
+   }
+  ],
+  "diffs": {
+   "portal": {
+    "added": 4,
+    "removed": 1,
+    "resolved": 1,
+    "since": "2026-12-01T09:15:00.000Z"
+   }
+  }
+ },
+ "digest": {
+  "generatedAt": "2026-12-09T09:00:00.000Z",
+  "generatedBy": "Lea Brunner",
+  "settings": {
+   "warnDays": 7,
+   "dueSoonDays": 30,
+   "oldRequestDays": 7
+  },
+  "rotations": [
+   {
+    "account": "@ceo_office",
+    "platform": "LinkedIn",
+    "spokesperson": "Group CEO",
+    "owner": "Anna Keller",
+    "ownerEmail": "anna.keller@example.com",
+    "nextDue": "2026-11-27",
+    "daysLeft": -12,
+    "bucket": "overdue"
+   },
+   {
+    "account": "@emea_ceo",
+    "platform": "LinkedIn",
+    "spokesperson": "Regional CEO EMEA",
+    "owner": "Sara Rossi",
+    "ownerEmail": "sara.rossi@example.com",
+    "nextDue": "2026-11-30",
+    "daysLeft": -9,
+    "bucket": "overdue"
+   },
+   {
+    "account": "@ceo_office",
+    "platform": "X",
+    "spokesperson": "Group CEO",
+    "owner": "Anna Keller",
+    "ownerEmail": "anna.keller@example.com",
+    "nextDue": "2026-12-07",
+    "daysLeft": -2,
+    "bucket": "overdue"
+   },
+   {
+    "account": "@apac_ceo",
+    "platform": "LinkedIn",
+    "spokesperson": "Regional CEO APAC",
+    "owner": "Tom Fischer",
+    "ownerEmail": "tom.fischer@example.com",
+    "nextDue": "2026-12-09",
+    "daysLeft": 0,
+    "bucket": "week"
+   },
+   {
+    "account": "@ceo_office",
+    "platform": "Instagram",
+    "spokesperson": "Group CEO",
+    "owner": "Sara Rossi",
+    "ownerEmail": "sara.rossi@example.com",
+    "nextDue": "2026-12-11",
+    "daysLeft": 2,
+    "bucket": "week"
+   },
+   {
+    "account": "@apac_ceo",
+    "platform": "X",
+    "spokesperson": "Regional CEO APAC",
+    "owner": "Anna Keller",
+    "ownerEmail": "anna.keller@example.com",
+    "nextDue": "2026-12-14",
+    "daysLeft": 5,
+    "bucket": "week"
+   },
+   {
+    "account": "@apac_ceo",
+    "platform": "Instagram",
+    "spokesperson": "Regional CEO APAC",
+    "owner": "Sara Rossi",
+    "ownerEmail": "sara.rossi@example.com",
+    "nextDue": "2026-12-16",
+    "daysLeft": 7,
+    "bucket": "week"
+   },
+   {
+    "account": "@ceo_office",
+    "platform": "YouTube",
+    "spokesperson": "Group CEO",
+    "owner": "Tom Fischer",
+    "ownerEmail": "tom.fischer@example.com",
+    "nextDue": "2026-12-17",
+    "daysLeft": 8,
+    "bucket": "month"
+   },
+   {
+    "account": "@ceo_office",
+    "platform": "Threads",
+    "spokesperson": "Group CEO",
+    "owner": "Sara Rossi",
+    "ownerEmail": "sara.rossi@example.com",
+    "nextDue": "2026-12-17",
+    "daysLeft": 8,
+    "bucket": "month"
+   },
+   {
+    "account": "@apac_ceo",
+    "platform": "YouTube",
+    "spokesperson": "Regional CEO APAC",
+    "owner": "Sara Rossi",
+    "ownerEmail": "sara.rossi@example.com",
+    "nextDue": "2026-12-18",
+    "daysLeft": 9,
+    "bucket": "month"
+   },
+   {
+    "account": "@cfo_office",
+    "platform": "X",
+    "spokesperson": "Group CFO",
+    "owner": "Anna Keller",
+    "ownerEmail": "anna.keller@example.com",
+    "nextDue": "2026-12-21",
+    "daysLeft": 12,
+    "bucket": "month"
+   },
+   {
+    "account": "@sustainability_lead",
+    "platform": "LinkedIn",
+    "spokesperson": "Head of Sustainability",
+    "owner": "Sara Rossi",
+    "ownerEmail": "sara.rossi@example.com",
+    "nextDue": "2026-12-21",
+    "daysLeft": 12,
+    "bucket": "month"
+   },
+   {
+    "account": "@cfo_office",
+    "platform": "Threads",
+    "spokesperson": "Group CFO",
+    "owner": "Anna Keller",
+    "ownerEmail": "anna.keller@example.com",
+    "nextDue": "2026-12-27",
+    "daysLeft": 18,
+    "bucket": "month"
+   },
+   {
+    "account": "@sustainability_lead",
+    "platform": "X",
+    "spokesperson": "Head of Sustainability",
+    "owner": "Sara Rossi",
+    "ownerEmail": "sara.rossi@example.com",
+    "nextDue": "2026-12-28",
+    "daysLeft": 19,
+    "bucket": "month"
+   },
+   {
+    "account": "@sustainability_lead",
+    "platform": "Instagram",
+    "spokesperson": "Head of Sustainability",
+    "owner": "Sara Rossi",
+    "ownerEmail": "sara.rossi@example.com",
+    "nextDue": "2027-01-04",
+    "daysLeft": 26,
+    "bucket": "month"
+   },
+   {
+    "account": "@cfo_office",
+    "platform": "LinkedIn",
+    "spokesperson": "Group CFO",
+    "owner": "Tom Fischer",
+    "ownerEmail": "tom.fischer@example.com",
+    "nextDue": "2027-01-05",
+    "daysLeft": 27,
+    "bucket": "month"
+   },
+   {
+    "account": "@chief_economist",
+    "platform": "LinkedIn",
+    "spokesperson": "Chief Economist",
+    "owner": "Tom Fischer",
+    "ownerEmail": "tom.fischer@example.com",
+    "nextDue": "2027-01-07",
+    "daysLeft": 29,
+    "bucket": "month"
+   },
+   {
+    "account": "@sustainability_lead",
+    "platform": "YouTube",
+    "spokesperson": "Head of Sustainability",
+    "owner": "Sara Rossi",
+    "ownerEmail": "sara.rossi@example.com",
+    "nextDue": "2027-01-07",
+    "daysLeft": 29,
+    "bucket": "month"
+   }
+  ],
+  "pendingRequests": [
+   {
+    "requestId": "REQ-4103",
+    "account": "@chief_economist",
+    "platform": "X",
+    "requestType": "Rotation",
+    "requestedFor": "Luca Bianchi",
+    "ageDays": 12,
+    "approverRoles": [
+     "Social Media Lead",
+     "Platform Admin",
+     "Security Officer"
+    ],
+    "approverEmails": [
+     "sara.rossi@example.com",
+     "tom.fischer@example.com",
+     "marc.weber@example.com"
+    ],
+    "assignedTo": "",
+    "sentToApprovers": false
+   },
+   {
+    "requestId": "REQ-4104",
+    "account": "@research_head",
+    "platform": "LinkedIn",
+    "requestType": "Role change",
+    "requestedFor": "Mia Frei",
+    "ageDays": 9,
+    "approverRoles": [
+     "Social Media Lead",
+     "Security Officer"
+    ],
+    "approverEmails": [
+     "anna.keller@example.com",
+     "marc.weber@example.com"
+    ],
+    "assignedTo": "",
+    "sentToApprovers": false
+   },
+   {
+    "requestId": "REQ-4107",
+    "account": "@sustainability_lead",
+    "platform": "LinkedIn",
+    "requestType": "Removal",
+    "requestedFor": "Nina Graf",
+    "ageDays": 4,
+    "approverRoles": [
+     "Social Media Lead",
+     "Security Officer",
+     "Communications Manager"
+    ],
+    "approverEmails": [
+     "sara.rossi@example.com",
+     "lea.brunner@example.com",
+     "marc.weber@example.com"
+    ],
+    "assignedTo": "",
+    "sentToApprovers": false
+   },
+   {
+    "requestId": "REQ-4109",
+    "account": "@cio_views",
+    "platform": "X",
+    "requestType": "Role change",
+    "requestedFor": "Eva Schmid",
+    "ageDays": 1,
+    "approverRoles": [
+     "Social Media Lead",
+     "Security Officer"
+    ],
+    "approverEmails": [
+     "marc.weber@example.com"
+    ],
+    "assignedTo": "",
+    "sentToApprovers": true
+   },
+   {
+    "requestId": "REQ-4110",
+    "account": "@ceo_office",
+    "platform": "LinkedIn",
+    "requestType": "New access",
+    "requestedFor": "Luca Bianchi",
+    "ageDays": 0,
+    "approverRoles": [
+     "Social Media Lead",
+     "Security Officer",
+     "Communications Manager"
+    ],
+    "approverEmails": [
+     "sara.rossi@example.com",
+     "lea.brunner@example.com",
+     "marc.weber@example.com"
+    ],
+    "assignedTo": "",
+    "sentToApprovers": false
+   }
+  ],
+  "expiringAccess": [
+   {
+    "person": "Nina Graf",
+    "account": "@chief_economist",
+    "platform": "YouTube",
+    "accessRole": "Editor",
+    "expiresAt": "2026-12-05",
+    "daysLeft": -4,
+    "bucket": "expired"
+   },
+   {
+    "person": "Jon Meier",
+    "account": "@research_head",
+    "platform": "LinkedIn",
+    "accessRole": "Editor",
+    "expiresAt": "2026-12-05",
+    "daysLeft": -4,
+    "bucket": "expired"
+   },
+   {
+    "person": "Sara Rossi",
+    "account": "@apac_ceo",
+    "platform": "YouTube",
+    "accessRole": "Analyst",
+    "expiresAt": "2026-12-05",
+    "daysLeft": -4,
+    "bucket": "expired"
+   },
+   {
+    "person": "Luca Bianchi",
+    "account": "@cio_views",
+    "platform": "Threads",
+    "accessRole": "Editor",
+    "expiresAt": "2026-12-05",
+    "daysLeft": -4,
+    "bucket": "expired"
+   },
+   {
+    "person": "Paul Huber",
+    "account": "@ceo_office",
+    "platform": "X",
+    "accessRole": "Editor",
+    "expiresAt": "2026-12-21",
+    "daysLeft": 12,
+    "bucket": "month"
+   },
+   {
+    "person": "Mia Frei",
+    "account": "@ceo_office",
+    "platform": "Instagram",
+    "accessRole": "Editor",
+    "expiresAt": "2026-12-21",
+    "daysLeft": 12,
+    "bucket": "month"
+   },
+   {
+    "person": "Luca Bianchi",
+    "account": "@chief_economist",
+    "platform": "YouTube",
+    "accessRole": "Analyst",
+    "expiresAt": "2026-12-21",
+    "daysLeft": 12,
+    "bucket": "month"
+   },
+   {
+    "person": "Eva Schmid",
+    "account": "@emea_ceo",
+    "platform": "LinkedIn",
+    "accessRole": "Editor",
+    "expiresAt": "2026-12-21",
+    "daysLeft": 12,
+    "bucket": "month"
+   },
+   {
+    "person": "Mia Frei",
+    "account": "@apac_ceo",
+    "platform": "X",
+    "accessRole": "Editor",
+    "expiresAt": "2026-12-21",
+    "daysLeft": 12,
+    "bucket": "month"
+   },
+   {
+    "person": "Jon Meier",
+    "account": "@apac_ceo",
+    "platform": "Instagram",
+    "accessRole": "Editor",
+    "expiresAt": "2026-12-21",
+    "daysLeft": 12,
+    "bucket": "month"
+   },
+   {
+    "person": "Eva Schmid",
+    "account": "@sustainability_lead",
+    "platform": "LinkedIn",
+    "accessRole": "Analyst",
+    "expiresAt": "2026-12-21",
+    "daysLeft": 12,
+    "bucket": "month"
+   },
+   {
+    "person": "Jon Meier",
+    "account": "@sustainability_lead",
+    "platform": "YouTube",
+    "accessRole": "Editor",
+    "expiresAt": "2026-12-21",
+    "daysLeft": 12,
+    "bucket": "month"
+   },
+   {
+    "person": "Luca Bianchi",
+    "account": "@ceo_office",
+    "platform": "X",
+    "accessRole": "Analyst",
+    "expiresAt": "2027-01-04",
+    "daysLeft": 26,
+    "bucket": "month"
+   },
+   {
+    "person": "Paul Huber",
+    "account": "@apac_ceo",
+    "platform": "YouTube",
+    "accessRole": "Editor",
+    "expiresAt": "2027-01-04",
+    "daysLeft": 26,
+    "bucket": "month"
+   },
+   {
+    "person": "Nina Graf",
+    "account": "@sustainability_lead",
+    "platform": "LinkedIn",
+    "accessRole": "Admin",
+    "expiresAt": "2027-01-04",
+    "daysLeft": 26,
+    "bucket": "month"
+   },
+   {
+    "person": "Nina Graf",
+    "account": "@cio_views",
+    "platform": "Instagram",
+    "accessRole": "Editor",
+    "expiresAt": "2027-01-04",
+    "daysLeft": 26,
+    "bucket": "month"
+   }
+  ],
+  "staleSources": [
+   {
+    "name": "Access register",
+    "lastImport": "2026-11-29T10:57:00.000Z",
+    "ageDays": 9
+   }
+  ],
+  "teamEmails": [
+   "jon.meier@example.com",
+   "anna.keller@example.com",
+   "sara.rossi@example.com",
+   "lea.brunner@example.com",
+   "tom.fischer@example.com",
+   "marc.weber@example.com"
+  ]
+ }
+}

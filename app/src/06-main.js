@@ -68,5 +68,6 @@ function buildDemo() {
 }
 
 /* ---------- start ---------- */
+if (location.hash === '#golden') window.__aa = { replay, derive, buildDigest, data };  // test hook: golden reference
 derive(); renderView(); checkRemembered();
 })();
