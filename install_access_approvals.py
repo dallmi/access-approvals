@@ -756,12 +756,15 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   // import themselves, only an admin may (R12: otherwise a member could route, reopen or invent an item with their
   // own import and then decide it): invalid/own-import. A result an unstamped import of that source could still
   // change is pending (never counted) until that import's stamp arrives.
-  const judge = (key, stage, personId, t) => {
+  const judge = (key, stage, personId, t, viaTool) => {
     const found = itemAt(c, trusted, key, t, strict, enforced);
     const person = c.people[personId];
     let v;
     if (found.item && found.importer && person && lowerFlowMail(person.email) === found.importer && !isAdmin(c, personId, t)) v = { status: 'invalid', reason: 'own-import' };
-    else if (found.item) { const r = canDecide(c, found.item.workflowId, stage, found.item, personId, t); v = r.ok ? { status: 'valid' } : { status: 'invalid', reason: r.reason }; }
+    else if (found.item) { const r = canDecide(c, found.item.workflowId, stage, found.item, personId, t); v = r.ok ? { status: 'valid' } : { status: 'invalid', reason: r.reason };
+      // approvalMode "flow" (of the definition the item pinned): only flow responses count, never a tool decision
+      if (v.status === 'valid' && viaTool && approvalModeOf(c, found.item.workflowId, found.item.defVersion) === 'flow') v = { status: 'invalid', reason: 'flow-mode' };
+    }
     else v = { status: 'invalid', reason: found.reason };
     if (v.status === 'invalid' && IMPORT_REASONS.includes(v.reason) && unstampedSources.has(String(key || \'').split(':')[1])) v = { status: 'pending' };
     return v;
@@ -799,7 +802,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
         let v = signinValidity(id);
         if (!v && !personId) v = { status: 'invalid', reason: 'unknown-person' };
         if (!v && p.decision !== 'approved' && p.decision !== 'rejected') v = { status: 'invalid', reason: 'unknown-decision' };
-        if (!v) v = judge(p.itemKey, stage, personId, t);
+        if (!v) v = judge(p.itemKey, stage, personId, t, true);
         mark(e, v);
         const signed = id.labelMismatch && c.people[personId];
         const entry = { decision: p.decision, comment: p.comment, by: signed ? signed.name : e.by, byId: v.status === 'valid' ? personId : p.byId, at: e.at, ...(signed ? { label: e.by } : {}) };
@@ -861,6 +864,129 @@ function buildDigest(c, v, now, by) {
     staleSources: v.sources.filter(x => x.stale).map(x => ({ name: x.src.name, lastImport: x.latest ? x.latest.importedAt : \'', ageDays: x.ageDays })),
     teamEmails: Object.values(c.people).map(p => p.email).filter(Boolean)
   };
+}
+
+// The command layer (spec 5.7): every write goes through execute(). The browser uses it now, an MCP server later.
+// Pure: it returns what should be written and never writes. Replay stays the authority on what counts; execute is
+// the early, friendly check, made with the actor's CLAIMED identity (the sign-in stamp does not exist yet).
+//
+//   execute(state, actor, command, { now, newId }) -> { events, imports? } | { error }
+//   state   = { cfg, view }: the replayed State and deriveAccess() of it (view is only needed for item commands)
+//   actor   = { id, name, email, kind: 'person' | 'agent' | 'flow' }; `id` is the person record, `name` becomes `by`
+//   command = { type, ...fields }; now = ISO string; newId = () => string (the caller owns ids and the clock)
+//   opts.setup = true: the caller is the workspace set-up routine; it writes the first configuration before any
+//   admin exists, so the claimed-admin check is skipped (replay still decides whether it counts)
+//
+// Commands: decide, comment, assign, send_to_flow, import, and one per configuration event type (CONFIG_COMMANDS);
+// a configuration command's fields (all but `type`) are the event payload.
+const AGENT_ERROR = 'agents may not decide or configure';
+const NOT_ADMIN = 'only admins may change the configuration';
+const FLOW_ERROR = 'approvals for this workflow are decided via Power Automate';
+const lower = s => String(s == null ? \'' : s).trim().toLowerCase();
+const fail = error => ({ error });
+
+const REASONS = {
+  self: 'you cannot decide on your own request',
+  'already-decided': 'you have already decided on this request',
+  'item-closed': 'this request is already closed',
+  'no-role': 'you do not hold a role that may decide here',
+  'no-email': 'your person record has no e-mail address'
+};
+
+// Validation of the configuration commands (light: replay re-checks everything). Returns an error string or null.
+const CONFIG_COMMANDS = {
+  workspace_initialized: () => null,
+  settings_set: (p) => (!p.key ? 'settings key is required' : null),
+  workflow_upsert: (p) => { const r = defineWorkflow(p); return r.ok ? null : r.errors.join('; '); },
+  source_upsert: (p) => (!p.id || !p.name ? 'source needs an id and a name' : null),
+  source_remove: (p) => (!p.id ? 'source id is required' : null),
+  person_upsert: (p) => (!p.id || !String(p.name || \'').trim() ? 'person needs an id and a name' : null),
+  person_remove: (p, c) => (!p.id || !c.people[p.id] ? 'unknown person' : null),
+  role_upsert: (p) => (p.id === ADMIN_ROLE ? 'the admin role is built-in' : !p.id || !String(p.name || \'').trim() ? 'role needs an id and a name' : null),
+  role_remove: (p) => (p.id === ADMIN_ROLE ? 'the admin role is built-in' : !p.id ? 'role id is required' : null),
+  alias_set: (p) => (!p.alias || !p.canonical ? 'alias and canonical name are required' : null),
+  alias_remove: (p) => (!p.alias ? 'alias is required' : null)
+};
+
+// May this actor write configuration? Mirrors replay's rule at `now`: admin role, bootstrap e-mail, or the
+// author-mode bootstrap e-mail. Demo mode has no admins (replay lets everything through). An empty workspace has
+// nobody yet to check against; its first person record is made by whoever sets it up (replay checks the sign-in).
+function mayConfigure(c, actor, now, setup) {
+  if (setup || c.admin.via === 'demo') return true;
+  const person = actor.id ? c.people[actor.id] : null;
+  if (person && isAdmin(c, person.id, now)) return true;
+  const email = lower(person ? person.email : actor.email);
+  if (email && bootstrapAdminsAt(c, now).includes(email)) return true;
+  if (email && !c.admin.bound && c.admin.email && email === c.admin.email) return true;
+  return !actor.id && !Object.keys(c.people).length;
+}
+
+function execute(state, actor, command, { now, newId, setup } = {}) {
+  const c = (state || {}).cfg, view = (state || {}).view;
+  const cmd = command || {}, who = actor || {};
+  const type = cmd.type;
+  const event = payload => ({ id: newId(), type: ({ comment: 'note_added', assign: 'item_assigned', decide: 'decision_recorded', send_to_flow: 'approval_requested' })[type] || type, at: now, by: who.name || 'unknown', payload });
+  const item = () => (view && view.byKey ? view.byKey.get(cmd.itemKey) : null) || null;
+  const config = Object.prototype.hasOwnProperty.call(CONFIG_COMMANDS, type);
+  if (!config && !['decide', 'comment', 'assign', 'send_to_flow', 'import'].includes(type)) return fail('unknown command: ' + type);
+
+  // agents and flows never decide or configure, whatever else is true
+  if ((type === 'decide' || config) && who.kind && who.kind !== 'person') return fail(who.kind === 'agent' ? AGENT_ERROR : 'flows may not decide or configure');
+
+  if (config) {
+    if (!mayConfigure(c, who, now, setup)) return fail(NOT_ADMIN);
+    const payload = { ...cmd }; delete payload.type;
+    const err = CONFIG_COMMANDS[type](payload, c);
+    return err ? fail(err) : { events: [event(payload)] };
+  }
+
+  if (type === 'import') {
+    const snap = cmd.snapshot || {}, events = [];
+    if (cmd.source) {
+      if (!mayConfigure(c, who, now, setup)) return fail(NOT_ADMIN);
+      const err = CONFIG_COMMANDS.source_upsert(cmd.source);
+      if (err) return fail(err);
+      events.push({ id: newId(), type: 'source_upsert', at: now, by: who.name || 'unknown', payload: cmd.source });
+    }
+    if (!c.sources[snap.sourceId] && !(cmd.source && cmd.source.id === snap.sourceId)) return fail('unknown source');
+    if (!Array.isArray(snap.records)) return fail('import has no records');
+    return { events, imports: [{ ...snap, id: newId(), importedAt: now, importedBy: who.name || 'unknown' }] };
+  }
+
+  const it = item();
+  if (!it) return fail('unknown item');
+
+  if (type === 'comment') {
+    const text = String(cmd.text == null ? \'' : cmd.text).trim();
+    return text ? { events: [event({ itemKey: cmd.itemKey, text })] } : fail('write a note first');
+  }
+  if (type === 'assign') {
+    const personId = cmd.personId || \'';
+    return personId && !c.people[personId] ? fail('unknown person') : { events: [event({ itemKey: cmd.itemKey, personId })] };
+  }
+  if (type === 'send_to_flow') {
+    if (it.flow && (it.flow.requested || it.flow.completed)) return fail('already sent to approvers');
+    const emails = approverEmailsFor(c, it);
+    if (!emails.length) return fail('no approver email found');
+    return { events: [event({
+      itemKey: it.key, requestId: it.requestId || \'', account: it.accountName, platform: it.platform || \'', requestType: it.requestType || \'',
+      requestedFor: it.requestedFor || \'', requestedBy: it.requestedBy || \'', requestedAt: it.requestedAt || \'', ageDays: it.age,
+      approverRoles: it.roles.map(r => r.name), approverEmails: emails, requiredApprovals: requiredOf(c, it.workflowId || 'access-approvals', 'decide', it.defVersion), sourceName: it.sourceName
+    })] };
+  }
+
+  // decide
+  const workflow = cmd.workflow || it.workflowId || 'access-approvals', stage = cmd.stage || 'decide';
+  const person = who.id ? c.people[who.id] : null;
+  if (!person) return fail('unknown person');
+  if (cmd.decision !== 'approved' && cmd.decision !== 'rejected') return fail('unknown decision');
+  if (approvalModeOf(c, workflow, it.defVersion) === 'flow') return fail(FLOW_ERROR);
+  if (it.flow && (it.flow.requested || it.flow.completed)) return fail('already sent to approvers');
+  if (it.local && ['approved', 'rejected'].includes(it.local.state)) return fail(REASONS['item-closed']);
+  if ((it.uncounted || []).some(d => d.byId === person.id && d.status === 'pending')) return fail('your earlier decision is still waiting for its sign-in check');
+  const r = canDecide(c, workflow, stage, it, person.id, now);
+  if (!r.ok) return fail(REASONS[r.reason] || r.reason);
+  return { events: [event({ itemKey: cmd.itemKey, workflow, stage, decision: cmd.decision, comment: cmd.comment || \'', byId: person.id })] };
 }
 (() => {
 'use strict';
@@ -1366,13 +1492,25 @@ function derive() {
 /* =========================================================================
    Writing: events, imports, digest
    ========================================================================= */
-async function emit(type, payload, opts) {
-  const p = me();
-  const e = { id: uid(), type, at: new Date().toISOString(), by: (opts && opts.by) || (p ? p.name : 'unknown'), payload };
-  await store.writeEvent(e);
-  data.events.push(e);
-  if (!opts || !opts.silent) { refresh(); scheduleDigest(); }
-  return e;
+// Every write goes through run(): execute() (core) checks the command and returns what to write; emit() is only the
+// low-level writer for the events it returns. The UI never builds an event itself.
+const actor = () => { const p = me(); return { id: p ? p.id : null, name: p ? p.name : 'unknown', email: p ? p.email || null : (store && store.user && store.user.Email) || null, kind: 'person' }; };
+const SETUP_ACTOR = { id: null, name: 'setup', email: null, kind: 'person' };
+async function emit(e) { await store.writeEvent(e); data.events.push(e); }
+// o.silent: no refresh (the caller refreshes once after a batch); o.setup: the workspace set-up routine (see execute.js).
+// Returns the execute result; on { error } it shows the message as a toast and writes nothing.
+async function run(command, o = {}) {
+  const r = execute({ cfg, view }, o.setup ? SETUP_ACTOR : actor(), command, { now: new Date().toISOString(), newId: uid, setup: !!o.setup });
+  if (r.error) { toast(r.error); return r; }
+  for (const e of r.events) await emit(e);
+  for (const i of r.imports || []) { await store.writeImport(i); data.imports.push(i); }
+  if (!o.silent) { refresh(); scheduleDigest(); }
+  return r;
+}
+// A batch (settings, configuration file): stops at the first refused command; true when all were written.
+async function runAll(commands, o = {}) {
+  for (const c of commands) if ((await run(c, { ...o, silent: true })).error) return false;
+  return true;
 }
 let digestTimer = null;
 function scheduleDigest() { if (store && store.shared) { clearTimeout(digestTimer); digestTimer = setTimeout(writeDigest, 1500); } }
@@ -1877,13 +2015,10 @@ async function commitImport() {
   const statusMap = {};
   document.querySelectorAll('[data-status]').forEach(s => { statusMap[s.dataset.status] = s.value; });
   const next = { id: src ? src.id : slug(wiz.newName) + '-' + uid().slice(0, 4), name: src ? src.name : wiz.newName.trim(), kind: wiz.kind, headers, mapping, dateFormat: wiz.dateFormat, statusMap: { ...(src && src.statusMap || {}), ...statusMap }, staleAfterDays: src ? src.staleAfterDays : undefined };
-  if (!src || JSON.stringify([src.mapping, src.dateFormat, src.statusMap, src.headers]) !== JSON.stringify([next.mapping, next.dateFormat, next.statusMap, next.headers])) await emit('source_upsert', next, { silent: true });
-  const p = me();
-  const imp = { id: uid(), sourceId: next.id, sourceName: next.name, kind: next.kind, importedAt: new Date().toISOString(), importedBy: p ? p.name : 'unknown', fileName: wiz.file.name, rowCount: records.length, records };
-  await store.writeImport(imp);
-  data.imports.push(imp);
+  const changed = !src || JSON.stringify([src.mapping, src.dateFormat, src.statusMap, src.headers]) !== JSON.stringify([next.mapping, next.dateFormat, next.statusMap, next.headers]);
+  const r = await run({ type: 'import', source: changed ? next : undefined, snapshot: { sourceId: next.id, sourceName: next.name, kind: next.kind, fileName: wiz.file.name, rowCount: records.length, records } });
+  if (r.error) return;
   closeModal(); wiz = null;
-  refresh(); scheduleDigest();
   toast(`Imported ${records.length} records into ${next.name}`);
 }
 
@@ -1919,8 +2054,9 @@ async function saveSettings() {
     else { v = Number(v); if (!(v > 0)) return; }
     if (JSON.stringify(v) !== JSON.stringify(s[k])) changes.push([k, v]);
   });
-  for (const [k, v] of changes) await emit('settings_set', { key: k, value: v }, { silent: true });
+  const ok = await runAll(changes.map(([key, value]) => ({ type: 'settings_set', key, value })));
   refresh(); scheduleDigest();
+  if (!ok) return;
   toast(changes.length ? `Saved ${changes.length} change(s)` : 'Nothing changed');
 }
 function exportConfig() {
@@ -1933,12 +2069,16 @@ async function importConfig(file) {
     if (j.app !== 'access-approvals') throw new Error('Not an Access Approvals configuration file');
     const ok = await confirmModal('Load configuration?', `This adds or updates ${(j.roles || []).length} roles, ${(j.people || []).length} people, ${(j.sources || []).length} sources and ${(j.aliases || []).length} aliases, and sets the rules. Nothing is deleted.`, 'Load');
     if (!ok) return;
-    for (const [k, v] of Object.entries(j.settings || {})) if (JSON.stringify(v) !== JSON.stringify(cfg.settings[k])) await emit('settings_set', { key: k, value: v }, { silent: true });
-    for (const r of (j.roles || []).filter(r => r.id !== 'admin')) await emit('role_upsert', r, { silent: true });  // the built-in admin role is never written
-    for (const p of j.people || []) await emit('person_upsert', p, { silent: true });
-    for (const s of j.sources || []) await emit('source_upsert', s, { silent: true });
-    for (const a of j.aliases || []) await emit('alias_set', a, { silent: true });
-    refresh(); scheduleDigest(); toast('Configuration loaded');
+    const commands = [
+      ...Object.entries(j.settings || {}).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(cfg.settings[k])).map(([key, value]) => ({ type: 'settings_set', key, value })),
+      ...(j.roles || []).filter(r => r.id !== 'admin').map(r => ({ ...r, type: 'role_upsert' })),  // the built-in admin role is never written
+      ...(j.people || []).map(p => ({ ...p, type: 'person_upsert' })),
+      ...(j.sources || []).map(s => ({ ...s, type: 'source_upsert' })),
+      ...(j.aliases || []).map(a => ({ ...a, type: 'alias_set' }))
+    ];
+    const done = await runAll(commands);
+    refresh(); scheduleDigest();
+    if (done) toast('Configuration loaded');
   } catch (e) { toast('Cannot load: ' + e.message); }
 }
 function exportCSV(tab) {
@@ -1996,7 +2136,7 @@ async function openFolder(handle) {
   try { await kv.set('dir', handle); } catch {}
   await useStore(fsStore);
   // the first event of a new workspace: its verified sign-in becomes the first admin (spec 5.5)
-  if (fresh) { await emit('workspace_initialized', {}, { silent: true, by: 'setup' }); for (const r of DEFAULT_ROLES) await emit('role_upsert', r, { silent: true, by: 'setup' }); refresh(); }
+  if (fresh) { await runAll([{ type: 'workspace_initialized' }, ...DEFAULT_ROLES.map(r => ({ ...r, type: 'role_upsert' }))], { setup: true }); refresh(); }
   if (!Object.keys(cfg.people).length) { ui.tab = 'settings'; refresh(); toast('Add your team first \u2014 then choose who you are at the top right'); }
 }
 
@@ -2028,7 +2168,7 @@ async function openLists(site) {
   localStorage.setItem('aa_site', ls.site);
   const fresh = plan.some(p => p.key === 'events' && p.list);
   await useStore(ls);
-  if (fresh) { await emit('workspace_initialized', {}, { silent: true, by: 'setup' }); for (const r of DEFAULT_ROLES) await emit('role_upsert', r, { silent: true, by: 'setup' }); refresh(); }
+  if (fresh) { await runAll([{ type: 'workspace_initialized' }, ...DEFAULT_ROLES.map(r => ({ ...r, type: 'role_upsert' }))], { setup: true }); refresh(); }
   spAutoMe();
   if (!Object.keys(cfg.people).length) { ui.tab = 'settings'; refresh(); toast('Add your team first \u2014 then choose who you are at the top right'); }
 }
@@ -2071,24 +2211,14 @@ document.addEventListener('click', async e => {
       case 'addNote': {
         const t = $('#noteText').value.trim();
         if (!t) { toast('Write a note first'); break; }
-        await emit('note_added', { itemKey: ui.drawer, text: t }); toast('Note added'); break;
+        if (!(await run({ type: 'comment', itemKey: ui.drawer, text: t })).error) toast('Note added'); break;
       }
       case 'decide': {
-        const p = me(), it = view.byKey.get(ui.drawer);
-        if (!p || !it || !mayDecide(it, p)) { toast('You cannot decide on this request'); break; }
-        await emit('decision_recorded', { itemKey: ui.drawer, decision: a.dataset.decision, comment: ($('#decComment') || {}).value || \'', byId: p.id });
-        toast(a.dataset.decision === 'approved' ? 'Approval recorded \u2014 complete it in the source tool too' : 'Rejection recorded'); break;
+        const r = await run({ type: 'decide', itemKey: ui.drawer, workflow: 'access-approvals', stage: 'decide', decision: a.dataset.decision, comment: ($('#decComment') || {}).value || \'' });
+        if (!r.error) toast(a.dataset.decision === 'approved' ? 'Approval recorded \u2014 complete it in the source tool too' : 'Rejection recorded'); break;
       }
       case 'sendApproval': {
-        const it = view.byKey.get(ui.drawer);
-        if (!it || it.flow.requested || it.flow.completed) { toast('Already sent'); break; }
-        const emails = approverEmailsFor(cfg, it);
-        if (!emails.length) { toast('No approver email found'); break; }
-        await emit('approval_requested', {
-          itemKey: it.key, requestId: it.requestId || \'', account: it.accountName, platform: it.platform || \'', requestType: it.requestType || \'',
-          requestedFor: it.requestedFor || \'', requestedBy: it.requestedBy || \'', requestedAt: it.requestedAt || \'', ageDays: it.age,
-          approverRoles: it.roles.map(r => r.name), approverEmails: emails, requiredApprovals: requiredOf(cfg, 'access-approvals', 'decide'), sourceName: it.sourceName
-        });
+        if ((await run({ type: 'send_to_flow', itemKey: ui.drawer })).error) break;
         toast(store.mode === 'demo' ? 'Demo: nothing is sent' : 'Sent \u2014 Power Automate picks it up within a few minutes');
         break;
       }
@@ -2097,30 +2227,30 @@ document.addEventListener('click', async e => {
         const name = $('#pe-n').value.trim();
         if (!name) { toast('Name is required'); break; }
         const roles = [...document.querySelectorAll('.pe-r:checked')].map(x => x.value), email = $('#pe-e').value.trim();
-        closeModal(); await emit('person_upsert', { id: a.dataset.id, name, email, roles });
+        closeModal(); await run({ type: 'person_upsert', id: a.dataset.id, name, email, roles });
         spAutoMe();
         if (!me()) { localStorage.setItem('aa_me', a.dataset.id); refresh(); }
         break;
       }
-      case 'removePerson': closeModal(); await emit('person_remove', { id: a.dataset.id }); break;
+      case 'removePerson': closeModal(); await run({ type: 'person_remove', id: a.dataset.id }); break;
       case 'editRole': editRole(a.dataset.id); break;
       case 'saveRole': {
         const name = $('#ro-n').value.trim();
         if (!name) { toast('Name is required'); break; }
         const r = { id: a.dataset.id, name, description: $('#ro-d').value.trim(), requestTypes: list($('#ro-t').value || '*'), platforms: list($('#ro-p').value || '*') };
-        closeModal(); await emit('role_upsert', r); break;
+        closeModal(); await run({ ...r, type: 'role_upsert' }); break;
       }
-      case 'removeRole': closeModal(); await emit('role_remove', { id: a.dataset.id }); break;
+      case 'removeRole': closeModal(); await run({ type: 'role_remove', id: a.dataset.id }); break;
       case 'saveSettings': await saveSettings(); break;
       case 'addAlias': {
         const al = $('#al-a').value.trim(), ca = $('#al-c').value.trim();
         if (!al || !ca) { toast('Enter both names'); break; }
-        await emit('alias_set', { alias: al, canonical: ca }); break;
+        await run({ type: 'alias_set', alias: al, canonical: ca }); break;
       }
-      case 'removeAlias': await emit('alias_remove', { alias: a.dataset.alias }); break;
+      case 'removeAlias': await run({ type: 'alias_remove', alias: a.dataset.alias }); break;
       case 'removeSource': {
         const s = cfg.sources[a.dataset.id];
-        if (await confirmModal('Remove source?', `\u201c${esc(s.name)}\u201d and its data disappear from the views. Import files stay in the folder, so this can be undone by importing again.`, 'Remove')) await emit('source_remove', { id: s.id });
+        if (await confirmModal('Remove source?', `\u201c${esc(s.name)}\u201d and its data disappear from the views. Import files stay in the folder, so this can be undone by importing again.`, 'Remove')) await run({ type: 'source_remove', id: s.id });
         break;
       }
       case 'exportConfig': exportConfig(); break;
@@ -2153,7 +2283,7 @@ document.addEventListener('change', async e => {
   if (ch === 'mine') { (ui.f.requests = ui.f.requests || {}).mine = t.checked ? '1' : \''; renderView(); return; }
   if (ch === 'showAll') { ui.showAll = t.checked; renderView(); return; }
   if (ch === 'notsent') { (ui.f.requests = ui.f.requests || {}).notsent = t.checked ? '1' : \''; renderView(); return; }
-  if (ch === 'assign') { await emit('item_assigned', { itemKey: ui.drawer, personId: t.value }); toast('Assignment saved'); return; }
+  if (ch === 'assign') { if (!(await run({ type: 'assign', itemKey: ui.drawer, personId: t.value })).error) toast('Assignment saved'); return; }
   if (t.dataset.filter) return;
   if (t.id === 'fileIn' && t.files[0]) { startImport(t.files[0]); t.value = \''; return; }
   if (t.id === 'cfgIn' && t.files[0]) { importConfig(t.files[0]); t.value = \''; return; }

@@ -1,5 +1,5 @@
 import { DEFAULT_SETTINGS, norm, list, isoTime } from './util.js';
-import { defineWorkflow, migrateRole, defVersionAt } from './workflows.js';
+import { defineWorkflow, migrateRole, defVersionAt, approvalModeOf } from './workflows.js';
 import { resolveIdentity } from './identity.js';
 import { itemKey, importOrder } from './access.js';
 import { canDecide, isAdmin, adminCount, bootstrapAdminsAt, ADMIN_ROLE, builtInAdminRole } from './rules.js';
@@ -169,12 +169,15 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
   // import themselves, only an admin may (R12: otherwise a member could route, reopen or invent an item with their
   // own import and then decide it): invalid/own-import. A result an unstamped import of that source could still
   // change is pending (never counted) until that import's stamp arrives.
-  const judge = (key, stage, personId, t) => {
+  const judge = (key, stage, personId, t, viaTool) => {
     const found = itemAt(c, trusted, key, t, strict, enforced);
     const person = c.people[personId];
     let v;
     if (found.item && found.importer && person && lowerFlowMail(person.email) === found.importer && !isAdmin(c, personId, t)) v = { status: 'invalid', reason: 'own-import' };
-    else if (found.item) { const r = canDecide(c, found.item.workflowId, stage, found.item, personId, t); v = r.ok ? { status: 'valid' } : { status: 'invalid', reason: r.reason }; }
+    else if (found.item) { const r = canDecide(c, found.item.workflowId, stage, found.item, personId, t); v = r.ok ? { status: 'valid' } : { status: 'invalid', reason: r.reason };
+      // approvalMode "flow" (of the definition the item pinned): only flow responses count, never a tool decision
+      if (v.status === 'valid' && viaTool && approvalModeOf(c, found.item.workflowId, found.item.defVersion) === 'flow') v = { status: 'invalid', reason: 'flow-mode' };
+    }
     else v = { status: 'invalid', reason: found.reason };
     if (v.status === 'invalid' && IMPORT_REASONS.includes(v.reason) && unstampedSources.has(String(key || '').split(':')[1])) v = { status: 'pending' };
     return v;
@@ -212,7 +215,7 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
         let v = signinValidity(id);
         if (!v && !personId) v = { status: 'invalid', reason: 'unknown-person' };
         if (!v && p.decision !== 'approved' && p.decision !== 'rejected') v = { status: 'invalid', reason: 'unknown-decision' };
-        if (!v) v = judge(p.itemKey, stage, personId, t);
+        if (!v) v = judge(p.itemKey, stage, personId, t, true);
         mark(e, v);
         const signed = id.labelMismatch && c.people[personId];
         const entry = { decision: p.decision, comment: p.comment, by: signed ? signed.name : e.by, byId: v.status === 'valid' ? personId : p.byId, at: e.at, ...(signed ? { label: e.by } : {}) };

@@ -497,13 +497,10 @@ async function commitImport() {
   const statusMap = {};
   document.querySelectorAll('[data-status]').forEach(s => { statusMap[s.dataset.status] = s.value; });
   const next = { id: src ? src.id : slug(wiz.newName) + '-' + uid().slice(0, 4), name: src ? src.name : wiz.newName.trim(), kind: wiz.kind, headers, mapping, dateFormat: wiz.dateFormat, statusMap: { ...(src && src.statusMap || {}), ...statusMap }, staleAfterDays: src ? src.staleAfterDays : undefined };
-  if (!src || JSON.stringify([src.mapping, src.dateFormat, src.statusMap, src.headers]) !== JSON.stringify([next.mapping, next.dateFormat, next.statusMap, next.headers])) await emit('source_upsert', next, { silent: true });
-  const p = me();
-  const imp = { id: uid(), sourceId: next.id, sourceName: next.name, kind: next.kind, importedAt: new Date().toISOString(), importedBy: p ? p.name : 'unknown', fileName: wiz.file.name, rowCount: records.length, records };
-  await store.writeImport(imp);
-  data.imports.push(imp);
+  const changed = !src || JSON.stringify([src.mapping, src.dateFormat, src.statusMap, src.headers]) !== JSON.stringify([next.mapping, next.dateFormat, next.statusMap, next.headers]);
+  const r = await run({ type: 'import', source: changed ? next : undefined, snapshot: { sourceId: next.id, sourceName: next.name, kind: next.kind, fileName: wiz.file.name, rowCount: records.length, records } });
+  if (r.error) return;
   closeModal(); wiz = null;
-  refresh(); scheduleDigest();
   toast(`Imported ${records.length} records into ${next.name}`);
 }
 
@@ -539,8 +536,9 @@ async function saveSettings() {
     else { v = Number(v); if (!(v > 0)) return; }
     if (JSON.stringify(v) !== JSON.stringify(s[k])) changes.push([k, v]);
   });
-  for (const [k, v] of changes) await emit('settings_set', { key: k, value: v }, { silent: true });
+  const ok = await runAll(changes.map(([key, value]) => ({ type: 'settings_set', key, value })));
   refresh(); scheduleDigest();
+  if (!ok) return;
   toast(changes.length ? `Saved ${changes.length} change(s)` : 'Nothing changed');
 }
 function exportConfig() {
@@ -553,12 +551,16 @@ async function importConfig(file) {
     if (j.app !== 'access-approvals') throw new Error('Not an Access Approvals configuration file');
     const ok = await confirmModal('Load configuration?', `This adds or updates ${(j.roles || []).length} roles, ${(j.people || []).length} people, ${(j.sources || []).length} sources and ${(j.aliases || []).length} aliases, and sets the rules. Nothing is deleted.`, 'Load');
     if (!ok) return;
-    for (const [k, v] of Object.entries(j.settings || {})) if (JSON.stringify(v) !== JSON.stringify(cfg.settings[k])) await emit('settings_set', { key: k, value: v }, { silent: true });
-    for (const r of (j.roles || []).filter(r => r.id !== 'admin')) await emit('role_upsert', r, { silent: true });  // the built-in admin role is never written
-    for (const p of j.people || []) await emit('person_upsert', p, { silent: true });
-    for (const s of j.sources || []) await emit('source_upsert', s, { silent: true });
-    for (const a of j.aliases || []) await emit('alias_set', a, { silent: true });
-    refresh(); scheduleDigest(); toast('Configuration loaded');
+    const commands = [
+      ...Object.entries(j.settings || {}).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(cfg.settings[k])).map(([key, value]) => ({ type: 'settings_set', key, value })),
+      ...(j.roles || []).filter(r => r.id !== 'admin').map(r => ({ ...r, type: 'role_upsert' })),  // the built-in admin role is never written
+      ...(j.people || []).map(p => ({ ...p, type: 'person_upsert' })),
+      ...(j.sources || []).map(s => ({ ...s, type: 'source_upsert' })),
+      ...(j.aliases || []).map(a => ({ ...a, type: 'alias_set' }))
+    ];
+    const done = await runAll(commands);
+    refresh(); scheduleDigest();
+    if (done) toast('Configuration loaded');
   } catch (e) { toast('Cannot load: ' + e.message); }
 }
 function exportCSV(tab) {
@@ -616,7 +618,7 @@ async function openFolder(handle) {
   try { await kv.set('dir', handle); } catch {}
   await useStore(fsStore);
   // the first event of a new workspace: its verified sign-in becomes the first admin (spec 5.5)
-  if (fresh) { await emit('workspace_initialized', {}, { silent: true, by: 'setup' }); for (const r of DEFAULT_ROLES) await emit('role_upsert', r, { silent: true, by: 'setup' }); refresh(); }
+  if (fresh) { await runAll([{ type: 'workspace_initialized' }, ...DEFAULT_ROLES.map(r => ({ ...r, type: 'role_upsert' }))], { setup: true }); refresh(); }
   if (!Object.keys(cfg.people).length) { ui.tab = 'settings'; refresh(); toast('Add your team first — then choose who you are at the top right'); }
 }
 
@@ -648,7 +650,7 @@ async function openLists(site) {
   localStorage.setItem('aa_site', ls.site);
   const fresh = plan.some(p => p.key === 'events' && p.list);
   await useStore(ls);
-  if (fresh) { await emit('workspace_initialized', {}, { silent: true, by: 'setup' }); for (const r of DEFAULT_ROLES) await emit('role_upsert', r, { silent: true, by: 'setup' }); refresh(); }
+  if (fresh) { await runAll([{ type: 'workspace_initialized' }, ...DEFAULT_ROLES.map(r => ({ ...r, type: 'role_upsert' }))], { setup: true }); refresh(); }
   spAutoMe();
   if (!Object.keys(cfg.people).length) { ui.tab = 'settings'; refresh(); toast('Add your team first — then choose who you are at the top right'); }
 }
@@ -691,24 +693,14 @@ document.addEventListener('click', async e => {
       case 'addNote': {
         const t = $('#noteText').value.trim();
         if (!t) { toast('Write a note first'); break; }
-        await emit('note_added', { itemKey: ui.drawer, text: t }); toast('Note added'); break;
+        if (!(await run({ type: 'comment', itemKey: ui.drawer, text: t })).error) toast('Note added'); break;
       }
       case 'decide': {
-        const p = me(), it = view.byKey.get(ui.drawer);
-        if (!p || !it || !mayDecide(it, p)) { toast('You cannot decide on this request'); break; }
-        await emit('decision_recorded', { itemKey: ui.drawer, decision: a.dataset.decision, comment: ($('#decComment') || {}).value || '', byId: p.id });
-        toast(a.dataset.decision === 'approved' ? 'Approval recorded — complete it in the source tool too' : 'Rejection recorded'); break;
+        const r = await run({ type: 'decide', itemKey: ui.drawer, workflow: 'access-approvals', stage: 'decide', decision: a.dataset.decision, comment: ($('#decComment') || {}).value || '' });
+        if (!r.error) toast(a.dataset.decision === 'approved' ? 'Approval recorded — complete it in the source tool too' : 'Rejection recorded'); break;
       }
       case 'sendApproval': {
-        const it = view.byKey.get(ui.drawer);
-        if (!it || it.flow.requested || it.flow.completed) { toast('Already sent'); break; }
-        const emails = approverEmailsFor(cfg, it);
-        if (!emails.length) { toast('No approver email found'); break; }
-        await emit('approval_requested', {
-          itemKey: it.key, requestId: it.requestId || '', account: it.accountName, platform: it.platform || '', requestType: it.requestType || '',
-          requestedFor: it.requestedFor || '', requestedBy: it.requestedBy || '', requestedAt: it.requestedAt || '', ageDays: it.age,
-          approverRoles: it.roles.map(r => r.name), approverEmails: emails, requiredApprovals: requiredOf(cfg, 'access-approvals', 'decide'), sourceName: it.sourceName
-        });
+        if ((await run({ type: 'send_to_flow', itemKey: ui.drawer })).error) break;
         toast(store.mode === 'demo' ? 'Demo: nothing is sent' : 'Sent — Power Automate picks it up within a few minutes');
         break;
       }
@@ -717,30 +709,30 @@ document.addEventListener('click', async e => {
         const name = $('#pe-n').value.trim();
         if (!name) { toast('Name is required'); break; }
         const roles = [...document.querySelectorAll('.pe-r:checked')].map(x => x.value), email = $('#pe-e').value.trim();
-        closeModal(); await emit('person_upsert', { id: a.dataset.id, name, email, roles });
+        closeModal(); await run({ type: 'person_upsert', id: a.dataset.id, name, email, roles });
         spAutoMe();
         if (!me()) { localStorage.setItem('aa_me', a.dataset.id); refresh(); }
         break;
       }
-      case 'removePerson': closeModal(); await emit('person_remove', { id: a.dataset.id }); break;
+      case 'removePerson': closeModal(); await run({ type: 'person_remove', id: a.dataset.id }); break;
       case 'editRole': editRole(a.dataset.id); break;
       case 'saveRole': {
         const name = $('#ro-n').value.trim();
         if (!name) { toast('Name is required'); break; }
         const r = { id: a.dataset.id, name, description: $('#ro-d').value.trim(), requestTypes: list($('#ro-t').value || '*'), platforms: list($('#ro-p').value || '*') };
-        closeModal(); await emit('role_upsert', r); break;
+        closeModal(); await run({ ...r, type: 'role_upsert' }); break;
       }
-      case 'removeRole': closeModal(); await emit('role_remove', { id: a.dataset.id }); break;
+      case 'removeRole': closeModal(); await run({ type: 'role_remove', id: a.dataset.id }); break;
       case 'saveSettings': await saveSettings(); break;
       case 'addAlias': {
         const al = $('#al-a').value.trim(), ca = $('#al-c').value.trim();
         if (!al || !ca) { toast('Enter both names'); break; }
-        await emit('alias_set', { alias: al, canonical: ca }); break;
+        await run({ type: 'alias_set', alias: al, canonical: ca }); break;
       }
-      case 'removeAlias': await emit('alias_remove', { alias: a.dataset.alias }); break;
+      case 'removeAlias': await run({ type: 'alias_remove', alias: a.dataset.alias }); break;
       case 'removeSource': {
         const s = cfg.sources[a.dataset.id];
-        if (await confirmModal('Remove source?', `“${esc(s.name)}” and its data disappear from the views. Import files stay in the folder, so this can be undone by importing again.`, 'Remove')) await emit('source_remove', { id: s.id });
+        if (await confirmModal('Remove source?', `“${esc(s.name)}” and its data disappear from the views. Import files stay in the folder, so this can be undone by importing again.`, 'Remove')) await run({ type: 'source_remove', id: s.id });
         break;
       }
       case 'exportConfig': exportConfig(); break;
@@ -773,7 +765,7 @@ document.addEventListener('change', async e => {
   if (ch === 'mine') { (ui.f.requests = ui.f.requests || {}).mine = t.checked ? '1' : ''; renderView(); return; }
   if (ch === 'showAll') { ui.showAll = t.checked; renderView(); return; }
   if (ch === 'notsent') { (ui.f.requests = ui.f.requests || {}).notsent = t.checked ? '1' : ''; renderView(); return; }
-  if (ch === 'assign') { await emit('item_assigned', { itemKey: ui.drawer, personId: t.value }); toast('Assignment saved'); return; }
+  if (ch === 'assign') { if (!(await run({ type: 'assign', itemKey: ui.drawer, personId: t.value })).error) toast('Assignment saved'); return; }
   if (t.dataset.filter) return;
   if (t.id === 'fileIn' && t.files[0]) { startImport(t.files[0]); t.value = ''; return; }
   if (t.id === 'cfgIn' && t.files[0]) { importConfig(t.files[0]); t.value = ''; return; }

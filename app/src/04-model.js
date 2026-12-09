@@ -27,13 +27,25 @@ function derive() {
 /* =========================================================================
    Writing: events, imports, digest
    ========================================================================= */
-async function emit(type, payload, opts) {
-  const p = me();
-  const e = { id: uid(), type, at: new Date().toISOString(), by: (opts && opts.by) || (p ? p.name : 'unknown'), payload };
-  await store.writeEvent(e);
-  data.events.push(e);
-  if (!opts || !opts.silent) { refresh(); scheduleDigest(); }
-  return e;
+// Every write goes through run(): execute() (core) checks the command and returns what to write; emit() is only the
+// low-level writer for the events it returns. The UI never builds an event itself.
+const actor = () => { const p = me(); return { id: p ? p.id : null, name: p ? p.name : 'unknown', email: p ? p.email || null : (store && store.user && store.user.Email) || null, kind: 'person' }; };
+const SETUP_ACTOR = { id: null, name: 'setup', email: null, kind: 'person' };
+async function emit(e) { await store.writeEvent(e); data.events.push(e); }
+// o.silent: no refresh (the caller refreshes once after a batch); o.setup: the workspace set-up routine (see execute.js).
+// Returns the execute result; on { error } it shows the message as a toast and writes nothing.
+async function run(command, o = {}) {
+  const r = execute({ cfg, view }, o.setup ? SETUP_ACTOR : actor(), command, { now: new Date().toISOString(), newId: uid, setup: !!o.setup });
+  if (r.error) { toast(r.error); return r; }
+  for (const e of r.events) await emit(e);
+  for (const i of r.imports || []) { await store.writeImport(i); data.imports.push(i); }
+  if (!o.silent) { refresh(); scheduleDigest(); }
+  return r;
+}
+// A batch (settings, configuration file): stops at the first refused command; true when all were written.
+async function runAll(commands, o = {}) {
+  for (const c of commands) if ((await run(c, { ...o, silent: true })).error) return false;
+  return true;
 }
 let digestTimer = null;
 function scheduleDigest() { if (store && store.shared) { clearTimeout(digestTimer); digestTimer = setTimeout(writeDigest, 1500); } }
