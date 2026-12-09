@@ -1,5 +1,6 @@
-// Stands in for the identity stamp flow in browser tests: writes stamps/<eventId>.json for every event file in the
-// OPFS folder `folder` that has no stamp yet, signed in as `email` (created = the event's `at`), then makes the
+// Stands in for the identity stamp flow in browser tests: writes stamps/<eventId>.json for every event file and
+// stamps/import-<importId>.json for every import file (imports/<source>/) in the OPFS folder `folder` that has no
+// stamp yet, signed in as `email` (created = the event's `at` / the import's `importedAt`), then makes the
 // page read them at once (window.__aa.poll, page opened with #golden). Configuration counts only when an admin's
 // verified sign-in is on it, so it also writes stamps/_bootstrap.json naming `email` as first admin (in reality the
 // site owner writes that file), and tests that set up a folder workspace stamp it as that person.
@@ -11,13 +12,20 @@ async function stampAll(page, folder, email) {
     const put = async (name, obj) => { const w = await (await stamps.getFileHandle(name, { create: true })).createWritable(); await w.write(JSON.stringify(obj)); await w.close(); };
     if (!have.has('_bootstrap.json')) await put('_bootstrap.json', { admins: [email] });
     let n = 0;
-    for await (const [name, h] of events.entries()) {
-      const e = JSON.parse(await (await h.getFile()).text());
-      if (have.has(e.id + '.json')) continue;
-      const st = { eventId: e.id, fileName: name, createdBy: email, modifiedBy: email, created: e.at, modified: e.at, versionLabel: '1.0', stampedAt: e.at };
-      await put(e.id + '.json', st);
-      n++;
-    }
+    const stamp = async (dir, prefix, timeOf) => {
+      for await (const [name, h] of dir.entries()) {
+        if (h.kind !== 'file') continue;
+        const x = JSON.parse(await (await h.getFile()).text());
+        if (have.has(prefix + x.id + '.json')) continue;
+        const at = timeOf(x);
+        await put(prefix + x.id + '.json', { eventId: x.id, fileName: name, createdBy: email, modifiedBy: email, created: at, modified: at, versionLabel: '1.0', stampedAt: at });
+        n++;
+      }
+    };
+    await stamp(events, '', e => e.at);
+    let imports = null;
+    try { imports = await root.getDirectoryHandle('imports'); } catch { /* no imports yet */ }
+    if (imports) for await (const [, d] of imports.entries()) if (d.kind === 'directory') await stamp(d, 'import-', i => i.importedAt);
     await window.__aa.poll();
     return n;
   }, { folder, email });

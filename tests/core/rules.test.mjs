@@ -25,14 +25,17 @@ const setup = () => [
   ev('s1', '2026-03-01T08:20:00.000Z', 'source_upsert', { id: 'portal', name: 'Portal', kind: 'request' })
 ];
 const rec = (o = {}) => ({ requestId: 'REQ-1', account: '@ceo', platform: 'X', requestType: 'New access', requestedFor: 'Paul Huber', requestedBy: 'Nina Graf', requestedAt: '2026-02-28', status: 'pending', ...o });
-const imp = (id, importedAt, records) => ({ id, sourceId: 'portal', kind: 'request', importedAt, records });
+// `_file` = the file FolderStore read it from; decisions count only against imports whose stamp verifies (Task 7b)
+const imp = (id, importedAt, records) => ({ id, sourceId: 'portal', kind: 'request', importedAt, records, _file: id + '.json' });
+const importStamps = imports => Object.fromEntries(imports.map(i => ['import-' + i.id, stampOf(i, MAIL.admin, i.importedAt)]));
 const IMPORTS = [imp('i1', '2026-03-01T09:00:00.000Z', [rec()])];
 const decide = (id, at, who, decision = 'approved', key = KEY) => ev(id, at, 'decision_recorded', { itemKey: key, decision, comment: '', byId: who }, who);
 
-// stamps every event: setup by the admin, decisions by the person they name (unless `stamps` overrides)
+// stamps every event: setup by the admin, decisions by the person they name (unless `stamps` overrides); every
+// import is stamped by the admin at its importedAt
 function run(events, { stamps = {}, mode = 'stamp', imports = IMPORTS, unstamped = [] } = {}) {
   const all = [...setup(), ...events];
-  const st = { ...BOOT };
+  const st = { ...BOOT, ...importStamps(imports) };
   all.forEach(e => { if (!unstamped.includes(e.id)) st[e.id] = stampOf(e, e.type === 'decision_recorded' ? MAIL[e.payload.byId] : MAIL.admin); });
   Object.assign(st, stamps);
   const state = replay(all, bundled, st, mode, imports);
@@ -195,7 +198,7 @@ test('a flow response from a person without the role is not counted', () => {
 test('the result is independent of arrival order', () => {
   const removal = person('marc', 'Marc Weber', [], '2026-03-03T10:00:00.000Z'); removal.id = 'p-marc-2'; removal._file = 'p-marc-2.json';
   const events = [...setup(), removal, decide('d1', '2026-03-02T10:00:00.000Z', 'anna'), decide('d2', '2026-03-02T11:00:00.000Z', 'anna'), decide('d3', '2026-03-02T09:00:00.000Z', 'marc'), decide('d4', '2026-03-02T12:00:00.000Z', 'jon')];
-  const st = { ...BOOT }; events.forEach(e => { st[e.id] = stampOf(e, e.type === 'decision_recorded' ? MAIL[e.payload.byId] : MAIL.admin); });
+  const st = { ...BOOT, ...importStamps(IMPORTS) }; events.forEach(e => { st[e.id] = stampOf(e, e.type === 'decision_recorded' ? MAIL[e.payload.byId] : MAIL.admin); });
   st.d3 = stampOf(events.find(e => e.id === 'd3'), MAIL.marc, '2026-03-04T00:00:00Z');
   const a = replay(events, bundled, st, 'stamp', IMPORTS), b = replay([...events].reverse(), bundled, st, 'stamp', IMPORTS);
   assert.deepEqual(a.validity, b.validity);

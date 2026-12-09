@@ -16,7 +16,9 @@ export function canDecide(c, workflowId, stageId, item, personId, at) {
   const version = it.defVersion || defVersionAt(c, workflowId, at);
   const sod = sodOf(c, workflowId, version);
   const isSelf = n => !!n && (norm(n) === norm(person.name) || lowerMail(n) === lowerMail(person.email));
-  if (sod.noSelfDecision && [it.requestedFor, it.requestedBy, it.submittedBy].some(isSelf)) return { ok: false, reason: 'self' };
+  // `parties` (replay): requestedFor/requestedBy of every trusted import of the item up to `at`, so a later import
+  // can never erase the self relation
+  if (sod.noSelfDecision && [it.requestedFor, it.requestedBy, it.submittedBy, ...(it.parties || [])].some(isSelf)) return { ok: false, reason: 'self' };
   const mine = ((c.counted || {})[it.key] || []).filter(d => d.byId === person.id);
   if (sod.distinctApprovers && mine.some(d => d.stage === stageId)) return { ok: false, reason: 'already-decided' };
   if (sod.onePersonOneStage && mine.some(d => d.stage !== stageId && d.decision === 'approved')) return { ok: false, reason: 'already-decided' };

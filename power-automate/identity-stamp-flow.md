@@ -58,6 +58,34 @@ E-mail addresses are lower-cased. The tool treats an event as untouched only whe
 
 The trigger watches `events/` only, so writing into `stamps/` does not start the flow again.
 
+## Second folder: `imports/` (required)
+
+Any member can write files into `imports/`. A forged or edited import (another `requestedFor`, `requestType` or `platform`) could otherwise turn an invalid decision into a valid one. The tool therefore judges decisions only against imports that carry a verified stamp, exactly like events. The tool still *shows* every import at once; only the counting waits for the stamp.
+
+**Choice: a second flow with one trigger on `imports`, including subfolders.** Each source has its own subfolder (`imports/<sourceId>/`), and new sources appear without notice, so one trigger per source folder would miss them. The SharePoint trigger *When a file is created or modified (properties only)* fires for files in subfolders of the folder it watches. Check this in the test run (step 5 under *Test*). If your tenant's trigger does not fire for a file in a subfolder, add one copy of this flow per source folder instead.
+
+Build it as a copy of the first flow (**Save As**), then change only these settings:
+
+| # | Change |
+|---|---|
+| 1 | Trigger Folder: `/<Folder>/imports` |
+| 3 | `Event` now holds the import file; its `id` is the import id. The same id rule applies (`^[a-z0-9]+$`, steps 4 and 5) |
+| 7 | Filter Query: `FileLeafRef eq 'import-@{outputs('Event')?['id']}.json'` |
+| 10 | File Name: `concat('import-', outputs('Event')?['id'], '.json')` |
+
+The stamp is written to `stamps/import-<importId>.json`. Its fields are the same as an event stamp's (block A): `eventId` holds the import id, and `fileName` is the import file's name. **The overwrite rule is the same**: if `stamps/import-<importId>.json` already exists for a different `fileName`, the flow writes nothing. The tool refuses both copies anyway: an import id that appears in more than one import file is never trusted. The `import-` prefix keeps import stamps apart from event stamps, because event ids never contain `-`.
+
+The trigger watches `imports/` only, so writing into `stamps/` does not start it again.
+
+What the tool does with it:
+- An import is **trusted** when its stamp exists for this very file, `modifiedBy` equals `createdBy`, `versionLabel` is `1.0`, `created` is a readable time, and no other import file uses the same id. Its time for the rules is the stamp's `created`.
+- A decision is judged against the trusted import of its source that is latest at the decision's own stamp time. If there is none, the decision is *invalid (untrusted item)*; while an import of that source still waits for its stamp, the decision shows as *awaiting confirmation*.
+- The self check looks at everyone named as requester (`requestedFor`, `requestedBy`) in every trusted import of the item up to the decision. An added import can never remove that relation.
+
+## Deleted files become visible
+
+`stamps/` is protected, so a stamp outlives a deleted event or import file. A stamp whose event file is missing is listed as a *deleted* event (`event file missing`); a stamp `import-<id>.json` whose import file is missing as a *deleted import*. Right after a sync a stamp can arrive a little before its file; that entry disappears once the file is there.
+
 **Block A — `Stamp`:**
 
 ```json
@@ -122,3 +150,5 @@ Whoever owns the flow's account could write stamps. Acceptable and documented fo
 1. Use the tool as Anna Keller (a person with an e-mail address) and record a decision. Wait for sync.
 2. `stamps/<eventId>.json` appears; `createdBy` is Anna's sign-in.
 3. Edit the event file by hand (or have another account touch it): the flow rewrites the stamp, `modifiedBy` or `versionLabel` changes, and the tool shows the action as tampered.
+4. Import a file in the tool. Wait for sync. `stamps/import-<importId>.json` appears with the import file's name in `fileName`.
+5. Import into a **new** source (a new subfolder of `imports/`). Its stamp must appear too; if it does not, the trigger does not cover subfolders in your tenant (see *Second folder*).

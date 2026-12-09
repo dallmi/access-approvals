@@ -27,13 +27,16 @@ class FolderStore {
       const key = prefix + name;
       if (this.cache.has(key)) continue;
       if (!NAME_RE.test(name)) { this.cache.set(key, null); this.unexpected++; continue; }
-      try { const j = JSON.parse(await (await h.getFile()).text()); if (prefix === 'events/' && j && typeof j === 'object') j._file = name; this.cache.set(key, j); out.push(j); }
+      // _file: the real file name (events and imports), never persisted; a stamp is bound to it
+      try { const j = JSON.parse(await (await h.getFile()).text()); if (j && typeof j === 'object') j._file = name; this.cache.set(key, j); out.push(j); }
       catch { /* not fully synced yet; retried on next poll */ }
     }
   }
   // stamps/<eventId>.json are written by the identity stamp flow and overwritten on every change: re-read a file
   // whenever its lastModified moves. Returns only the stamps that are new or changed. No stamps/ folder = no stamps.
   // stamps/_bootstrap.json (first admins, written by the site owner) comes back as `_bootstrap`; replay checks its form.
+  // stamps/import-<importId>.json (the same flow, for files in imports/) come back as `import-<importId>`: no
+  // collision with event ids, which never contain "-".
   async readStamps() {
     const out = {};
     let dh;
@@ -46,8 +49,9 @@ class FolderStore {
         const j = JSON.parse(await f.text());
         // the site owner's list of first admins (spec 5.5, R8); event ids never start with "_"
         if (name === '_bootstrap.json') { this.stampSeen.set(name, f.lastModified); out._bootstrap = j; continue; }
-        if (!j || j.eventId !== name.slice(0, -5)) { this.stampSeen.set(name, f.lastModified); this.unexpected++; continue; }
-        this.stampSeen.set(name, f.lastModified); out[j.eventId] = j;
+        const imp = name.startsWith('import-'), id = imp ? name.slice(7, -5) : name.slice(0, -5);
+        if (!j || j.eventId !== id) { this.stampSeen.set(name, f.lastModified); this.unexpected++; continue; }
+        this.stampSeen.set(name, f.lastModified); out[imp ? 'import-' + id : id] = j;
       } catch { /* not fully synced yet; retried on next poll */ }
     }
     return out;
@@ -67,7 +71,7 @@ class FolderStore {
     this.cache.set(path + '/' + name, obj);
   }
   async writeEvent(e) { const name = this.fileName(e.by, e.id); await this.write('events', name, e); e._file = name; }  // _file after the write: never persisted
-  writeImport(i) { return this.write('imports/' + i.sourceId, this.fileName(i.importedBy, i.id), i); }
+  async writeImport(i) { const name = this.fileName(i.importedBy, i.id); await this.write('imports/' + i.sourceId, name, i); i._file = name; }  // _file after the write: never persisted
   async writeDigest(d) {
     const w = await (await (await this.dir('state')).getFileHandle('digest.json', { create: true })).createWritable();
     await w.write(JSON.stringify(d, null, 1)); await w.close();

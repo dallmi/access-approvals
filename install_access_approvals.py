@@ -441,8 +441,8 @@ function resolveIdentity(state, event, stamp, mode) {
     if (stamp.fileName !== event._file) return { ...out, status: 'conflict' };
     email = mail(stamp.createdBy);
     out.email = email || null;
-    // without the server's `created` the event could only be timed by the client clock: not trusted
-    if (!email || mail(stamp.modifiedBy) !== email || String(stamp.versionLabel) !== '1.0' || !stamp.created) return { ...out, status: 'tampered' };
+    // without a readable server `created` the event could only be timed by the client clock: not trusted
+    if (!email || mail(stamp.modifiedBy) !== email || String(stamp.versionLabel) !== '1.0' || !stamp.created || isNaN(Date.parse(stamp.created))) return { ...out, status: 'tampered' };
     out.time = stamp.created;
   }
   const person = personByEmail(state, email);
@@ -548,7 +548,9 @@ function canDecide(c, workflowId, stageId, item, personId, at) {
   const version = it.defVersion || defVersionAt(c, workflowId, at);
   const sod = sodOf(c, workflowId, version);
   const isSelf = n => !!n && (norm(n) === norm(person.name) || lowerMail(n) === lowerMail(person.email));
-  if (sod.noSelfDecision && [it.requestedFor, it.requestedBy, it.submittedBy].some(isSelf)) return { ok: false, reason: 'self' };
+  // `parties` (replay): requestedFor/requestedBy of every trusted import of the item up to `at`, so a later import
+  // can never erase the self relation
+  if (sod.noSelfDecision && [it.requestedFor, it.requestedBy, it.submittedBy, ...(it.parties || [])].some(isSelf)) return { ok: false, reason: 'self' };
   const mine = ((c.counted || {})[it.key] || []).filter(d => d.byId === person.id);
   if (sod.distinctApprovers && mine.some(d => d.stage === stageId)) return { ok: false, reason: 'already-decided' };
   if (sod.onePersonOneStage && mine.some(d => d.stage !== stageId && d.decision === 'approved')) return { ok: false, reason: 'already-decided' };
@@ -601,25 +603,37 @@ function signinValidity(id) {
   return null;
 }
 
-// The record behind `key` in its source's import latest at `at` (decisions are judged against what the
-// decider saw, not against later imports). null when no such import or record exists.
-function itemAt(c, importsBySource, key, at) {
+// The record behind `key` in the trusted import of its source latest at `at` (decisions are judged against what
+// the decider saw, not against later imports). `trusted[srcId]` = [{ i, t }] sorted by rule time t. The item carries
+// `parties`: requestedFor/requestedBy/submittedBy of that key in every trusted import up to `at`, so an added import
+// can never erase the self relation (`union`: stamp and author modes; demo keeps the latest import only, because the
+// golden demo data changes requestedBy between imports). { item } or { reason: 'unknown-item' | 'untrusted-item' }.
+function itemAt(c, trusted, key, at, strict, union) {
   const srcId = String(key || \'').split(':')[1];
   const src = c.sources[srcId];
-  if (!src) return null;
-  let latest = null;
-  (importsBySource[srcId] || []).forEach(i => { if (isoTime(i.importedAt) <= at) latest = i; });
-  if (!latest) return null;
-  const r = (latest.records || []).find(x => itemKey(c, src, x) === key);
-  if (!r) return null;
+  if (!src) return { reason: 'unknown-item' };
+  const upTo = (trusted[srcId] || []).filter(x => x.t <= at);
+  const latest = upTo[upTo.length - 1];
+  if (!latest) return { reason: strict ? 'untrusted-item' : 'unknown-item' };
+  const r = (latest.i.records || []).find(x => itemKey(c, src, x) === key);
+  if (!r) return { reason: 'unknown-item' };
+  const parties = [];
+  if (union) upTo.forEach(x => (x.i.records || []).forEach(y => { if (itemKey(c, src, y) === key) parties.push(y.requestedFor, y.requestedBy, y.submittedBy); }));
   const workflowId = src.workflow || 'access-approvals';
-  return { ...r, key, workflowId, defVersion: defVersionAt(c, workflowId, isoTime(latest.importedAt)) };
+  return { item: { ...r, key, workflowId, defVersion: defVersionAt(c, workflowId, latest.t), parties: parties.filter(Boolean) } };
 }
+
+// A rule result that an import still awaiting its stamp could change (it may turn out to precede the decision)
+const IMPORT_REASONS = ['unknown-item', 'untrusted-item', 'no-role', 'item-closed'];
+const IMPORT_ID = /^[a-z0-9]+$/;
 
 // events -> State. `workflows` = bundled definitions (version 1 each); workflow_upsert and the legacy settings
 // requiredApprovals/approvalMode add versions on top. `stamps`: eventId -> stamp file; `mode`: "stamp" (default,
 // fails closed: no stamp = not counted) | "author" | "demo" (see identity.js). `imports`: the decisions are
-// judged against the import latest at their time.
+// judged against the import latest at their time; in stamp mode only against trusted imports, i.e. those whose
+// stamp `stamps["import-<importId>"]` verifies for their file (`_file`, set by FolderStore), timed by the stamp's
+// `created` (State.importTrust). A stamp whose event or import file is missing is listed in State.invalid as
+// `deleted` / `deleted-import` (stamps are protected, so deletions become visible).
 // One pass in (rule time, id) order, where rule time = stamp `created` (server clock) for verified events, else
 // `at`. Rule time needs no people (only the sign-in), so identity, admin rights, people and the rules evolve
 // together without circularity: each event's sign-in is resolved against the people applied before it, and
@@ -628,7 +642,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   mode = mode || 'stamp';
   stamps = stamps || {};
   const enforced = mode !== 'demo';
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
   const addVersion = (def, e, at) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
   (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { by: 'bundled', id: null }, \''); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
   function badDefinition(e, errors) { mark(e, { status: 'invalid', reason: 'bad-definition' }, errors); }
@@ -647,8 +661,8 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   // an id shared by several events is never trusted, whatever the arrival order
   const conflictOf = e => ({ status: 'conflict', email: null, personId: null, labelMismatch: false, time: e.at });
   // the sign-in without people: status, e-mail and server time do not depend on who is configured
-  // keys starting with "_" are not event stamps (stamps._bootstrap is the admin list): never an event's stamp
-  const stampOf = e => (String(e.id).startsWith('_') ? undefined : stamps[e.id]);
+  // keys starting with "_" (stamps._bootstrap is the admin list) or "import-" (import stamps) are never an event's stamp
+  const stampOf = e => (/^(_|import-)/.test(String(e.id)) ? undefined : stamps[e.id]);
   const signin = e => (dup.has(e.id) && enforced ? conflictOf(e) : resolveIdentity({ people: {} }, e, stampOf(e), mode));
 
   // Bootstrap (spec 5.5, rulings R8, R10). Members can edit, delete and copy files in events/, so in stamp mode the
@@ -704,9 +718,35 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
     c.people = people; c.admin.bound = bound;
   };
 
-  const importsBySource = {};
-  (imports || []).forEach(i => (importsBySource[i.sourceId] = importsBySource[i.sourceId] || []).push(i));
-  Object.values(importsBySource).forEach(a => a.sort(importOrder));
+  // Import trust (R7). Members can write imports/, so in stamp mode a decision is judged only against imports whose
+  // stamp verifies like an event's (same file, untouched, readable `created`, id used by one import only); their
+  // rule time is the stamp's `created`. Author and demo modes trust every import at its `importedAt`, as before.
+  const strict = mode === 'stamp';
+  const impSeen = new Set(), impDup = new Set();
+  (imports || []).forEach(i => { const id = String(i.id); if (impSeen.has(id)) impDup.add(id); impSeen.add(id); });
+  const trusted = {}, unstampedSources = new Set();
+  (imports || []).forEach(i => {
+    const id = String(i.id);
+    let s;
+    if (!strict) s = { status: enforced ? 'verified' : 'demo', email: null, time: i.importedAt };
+    else if (impDup.has(id)) s = { status: 'conflict', email: null, time: i.importedAt };
+    else if (!IMPORT_ID.test(id)) s = { status: 'bad-id', email: null, time: i.importedAt };
+    else { const r = resolveIdentity({ people: {} }, { at: i.importedAt, _file: i._file }, stamps['import-' + id], 'stamp'); s = { status: r.status, email: r.email, time: r.time }; }
+    c.importTrust[id] = s;
+    if (s.status === 'pending') unstampedSources.add(i.sourceId);
+    if (s.status === 'verified' || s.status === 'demo') (trusted[i.sourceId] = trusted[i.sourceId] || []).push({ i, t: isoTime(s.time) });
+  });
+  Object.values(trusted).forEach(a => a.sort((x, y) => x.t.localeCompare(y.t) || importOrder(x.i, y.i)));
+  // May `personId` decide on `key` at rule time t? Against the trusted import latest at t; a result an unstamped
+  // import of that source could still change is pending (never counted) until that import's stamp arrives.
+  const judge = (key, stage, personId, t) => {
+    const found = itemAt(c, trusted, key, t, strict, enforced);
+    let v;
+    if (found.item) { const r = canDecide(c, found.item.workflowId, stage, found.item, personId, t); v = r.ok ? { status: 'valid' } : { status: 'invalid', reason: r.reason }; }
+    else v = { status: 'invalid', reason: found.reason };
+    if (v.status === 'invalid' && IMPORT_REASONS.includes(v.reason) && unstampedSources.has(String(key || \'').split(':')[1])) v = { status: 'pending' };
+    return v;
+  };
   const mark = (e, v, errors) => {
     c.validity[e.id] = v;
     c.invalid = c.invalid.filter(x => x.eventId !== e.id || x.type !== e.type);
@@ -739,9 +779,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
         let v = signinValidity(id);
         if (!v && !personId) v = { status: 'invalid', reason: 'unknown-person' };
         if (!v && p.decision !== 'approved' && p.decision !== 'rejected') v = { status: 'invalid', reason: 'unknown-decision' };
-        const item = v ? null : itemAt(c, importsBySource, p.itemKey, t);
-        if (!v && !item) v = { status: 'invalid', reason: 'unknown-item' };
-        if (!v) { const r = canDecide(c, item.workflowId, stage, item, personId, t); v = r.ok ? { status: 'valid' } : { status: 'invalid', reason: r.reason }; }
+        if (!v) v = judge(p.itemKey, stage, personId, t);
         mark(e, v);
         const signed = id.labelMismatch && c.people[personId];
         const entry = { decision: p.decision, comment: p.comment, by: signed ? signed.name : e.by, byId: v.status === 'valid' ? personId : p.byId, at: e.at, ...(signed ? { label: e.by } : {}) };
@@ -758,13 +796,11 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
         if (!v && id.status !== 'demo' && !list(c.settings.flowAccounts).map(lowerFlowMail).includes(id.email)) v = { status: 'invalid', reason: 'not-flow-account' };
         mark(e, v || { status: 'valid' });
         if (v) break;
-        const item = itemAt(c, importsBySource, p.itemKey, t);
         const checked = (p.responses || []).map(r => {
           const email = lowerFlowMail(r.email);
           const decision = /^approve/i.test(String(r.response || \'')) ? 'approved' : /^reject/i.test(String(r.response || \'')) ? 'rejected' : null;
           const who = email ? Object.values(c.people).find(x => lowerFlowMail(x.email) === email) : null;
-          let res = !decision ? { status: 'invalid', reason: 'unknown-decision' } : !who ? { status: 'invalid', reason: 'unknown-person' } : !item ? { status: 'invalid', reason: 'unknown-item' } : null;
-          if (!res) { const ok = canDecide(c, item.workflowId, p.stage || 'decide', item, who.id, t); res = ok.ok ? { status: 'valid' } : { status: 'invalid', reason: ok.reason }; }
+          const res = !decision ? { status: 'invalid', reason: 'unknown-decision' } : !who ? { status: 'invalid', reason: 'unknown-person' } : judge(p.itemKey, p.stage || 'decide', who.id, t);
           if (res.status === 'valid') count(p.itemKey, { byId: who.id, decision, stage: p.stage || 'decide', via: 'flow', eventId: e.id });
           return { email, personId: who ? who.id : null, ...res };
         });
@@ -773,6 +809,15 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
       }
     }
   });
+  // Deletions (R9): stamps/ is protected, so a stamp whose event or import file is gone shows that someone deleted it
+  if (strict) {
+    const evIds = new Set(events.map(e => String(e.id)));
+    Object.keys(stamps).sort().forEach(k => {
+      if (k.startsWith('_')) return;
+      if (k.startsWith('import-')) { if (!impSeen.has(k.slice(7))) c.invalid.push({ eventId: k.slice(7), type: 'deleted-import', errors: ['import file missing'] }); }
+      else if (!evIds.has(k)) c.invalid.push({ eventId: k, type: 'deleted', errors: ['event file missing'] });
+    });
+  }
   return c;
 }
 
@@ -1027,13 +1072,16 @@ class FolderStore {
       const key = prefix + name;
       if (this.cache.has(key)) continue;
       if (!NAME_RE.test(name)) { this.cache.set(key, null); this.unexpected++; continue; }
-      try { const j = JSON.parse(await (await h.getFile()).text()); if (prefix === 'events/' && j && typeof j === 'object') j._file = name; this.cache.set(key, j); out.push(j); }
+      // _file: the real file name (events and imports), never persisted; a stamp is bound to it
+      try { const j = JSON.parse(await (await h.getFile()).text()); if (j && typeof j === 'object') j._file = name; this.cache.set(key, j); out.push(j); }
       catch { /* not fully synced yet; retried on next poll */ }
     }
   }
   // stamps/<eventId>.json are written by the identity stamp flow and overwritten on every change: re-read a file
   // whenever its lastModified moves. Returns only the stamps that are new or changed. No stamps/ folder = no stamps.
   // stamps/_bootstrap.json (first admins, written by the site owner) comes back as `_bootstrap`; replay checks its form.
+  // stamps/import-<importId>.json (the same flow, for files in imports/) come back as `import-<importId>`: no
+  // collision with event ids, which never contain "-".
   async readStamps() {
     const out = {};
     let dh;
@@ -1046,8 +1094,9 @@ class FolderStore {
         const j = JSON.parse(await f.text());
         // the site owner's list of first admins (spec 5.5, R8); event ids never start with "_"
         if (name === '_bootstrap.json') { this.stampSeen.set(name, f.lastModified); out._bootstrap = j; continue; }
-        if (!j || j.eventId !== name.slice(0, -5)) { this.stampSeen.set(name, f.lastModified); this.unexpected++; continue; }
-        this.stampSeen.set(name, f.lastModified); out[j.eventId] = j;
+        const imp = name.startsWith('import-'), id = imp ? name.slice(7, -5) : name.slice(0, -5);
+        if (!j || j.eventId !== id) { this.stampSeen.set(name, f.lastModified); this.unexpected++; continue; }
+        this.stampSeen.set(name, f.lastModified); out[imp ? 'import-' + id : id] = j;
       } catch { /* not fully synced yet; retried on next poll */ }
     }
     return out;
@@ -1067,7 +1116,7 @@ class FolderStore {
     this.cache.set(path + '/' + name, obj);
   }
   async writeEvent(e) { const name = this.fileName(e.by, e.id); await this.write('events', name, e); e._file = name; }  // _file after the write: never persisted
-  writeImport(i) { return this.write('imports/' + i.sourceId, this.fileName(i.importedBy, i.id), i); }
+  async writeImport(i) { const name = this.fileName(i.importedBy, i.id); await this.write('imports/' + i.sourceId, name, i); i._file = name; }  // _file after the write: never persisted
   async writeDigest(d) {
     const w = await (await (await this.dir('state')).getFileHandle('digest.json', { create: true })).createWritable();
     await w.write(JSON.stringify(d, null, 1)); await w.close();
@@ -3110,6 +3159,7 @@ Default roles (editable): **Social Media Lead** (all types, all platforms), **Se
   imports/<sourceId>/<iso>_<person>_<id>.json   normalized import snapshot, never edited
   state/digest.json                   derived summary for Power Automate reminders (overwritten)
   stamps/<eventId>.json               identity stamp per event, written by the Power Automate identity stamp flow (overwritten on change)
+  stamps/import-<importId>.json       identity stamp per import file, written by the same flow's second copy (folder imports/)
   stamps/_bootstrap.json              first admins { "admins": [{ email, from?, until? }] }, written by the site owner
 ```
 
@@ -3136,7 +3186,7 @@ How the core uses it: `replay(events, workflows, stamps, mode)` computes `State.
 |---|---|
 | `verified` | stamp present for this very event file (`stamp.fileName`), `modifiedBy` equals `createdBy`, `versionLabel` is `1.0`, `created` present (`author` mode: `event.account` present) |
 | `pending` | no stamp yet |
-| `tampered` | `modifiedBy` differs from `createdBy`, or `versionLabel` is not `1.0` |
+| `tampered` | `modifiedBy` differs from `createdBy`, `versionLabel` is not `1.0`, or `created` is missing or not a readable time |
 | `conflict` | the stamp was made for a different file than the one the event was read from, or the event id appears in more than one event file (all copies) |
 | `demo` | demo mode, no sign-in |
 
@@ -3146,7 +3196,10 @@ An identity holds `email` (trimmed, lower-cased), `personId` (the person whose e
 
 `replay(events, workflows, stamps, mode, imports)` \u2014 `mode` defaults to `stamp` (no stamp = not counted). One pass in `(rule time, id)` order, where rule time is the stamp's `created` (server clock) for verified events and `at` otherwise, so a backdated `at` changes nothing. Rule time needs only the sign-in, so identity, admin rights and people evolve together: each event's sign-in is matched against the people applied before it. `State.validity[eventId] = { status: "valid" | "pending" | "invalid" | "tampered", reason? }` for decisions, `approval_requested`, `approval_completed` and configuration events; `State.invalid` lists the non-valid ones.
 
-- A decision (`decision_recorded`) counts only when valid: sign-in `verified` (or `demo`), counted for the signed-in person (never the label), and `canDecide` (`core/rules.js`) allows it at its rule time, against the people and roles of that time and the import latest at that time. Reasons: `conflict`, `unknown-person`, `unknown-decision`, `unknown-item`, `no-email`, `self`, `already-decided`, `item-closed`, `no-role`. Separation-of-duty switches come from the item's pinned definition (`sod`).
+- A decision (`decision_recorded`) counts only when valid: sign-in `verified` (or `demo`), counted for the signed-in person (never the label), and `canDecide` (`core/rules.js`) allows it at its rule time, against the people and roles of that time and the import latest at that time. Reasons: `conflict`, `unknown-person`, `unknown-decision`, `unknown-item`, `untrusted-item`, `no-email`, `self`, `already-decided`, `item-closed`, `no-role`. Separation-of-duty switches come from the item's pinned definition (`sod`).
+- **Trusted imports** (ruling R7). Members can write `imports/`, so in stamp mode decisions are judged only against trusted imports. An import is trusted when `stamps["import-<importId>"]` verifies for it like an event stamp: `fileName` equals the import's real file name (`_file`, set by FolderStore, never persisted), not tampered, `created` readable, and no other import uses the same id (else all copies are `conflict`); ids must match `^[a-z0-9]+$`. Its rule time is the stamp's `created`. `State.importTrust[importId] = { status: "verified" | "pending" | "tampered" | "conflict" | "bad-id" | "demo", email, time }`. A decision uses the trusted import of its source latest at the decision's rule time; with none, the reason is `untrusted-item`. While some import of that source is still unstamped, a result that import could change (`unknown-item`, `untrusted-item`, `no-role`, `item-closed`) is `pending` instead. The self check takes the union of `requestedFor`/`requestedBy`/`submittedBy` of the item across every trusted import up to the rule time, so an added import never erases the self relation (stamp and author modes; demo mode keeps the latest import only, for golden parity). The display (`deriveAccess`) still uses all imports. Author mode trusts every import at its `importedAt`; demo trusts all.
+- **Deleted files** (ruling R9). In stamp mode a stamp whose event file is missing is listed in `State.invalid` as `{ eventId, type: "deleted", errors: ["event file missing"] }`, and an import stamp whose import is missing as `{ eventId: <importId>, type: "deleted-import", errors: ["import file missing"] }`. Keys starting with `_` (the bootstrap file) are skipped.
+- A stamp whose `created` is not a readable time is `tampered` (events and imports alike).
 - A flow result (`approval_completed`) counts only when its file was created by an account in `settings.flowAccounts` (else `invalid/not-flow-account`); each response then counts as the responder's own decision, matched by e-mail and checked like a decision.
 - Configuration events (`workspace_initialized`, `settings_set`, `workflow_upsert`, `source_*`, `person_*`, `role_*`, `alias_*`) are **applied only when valid**: sign-in `verified` and the signed-in person holds `admin` at the event's rule time. Otherwise they are kept, marked and ignored: `pending` (no stamp yet; applied once the stamp arrives), `tampered`, `invalid/conflict`, `invalid/not-admin`, `invalid/no-bootstrap` (stamp mode without `stamps/_bootstrap.json`), `invalid/bootstrap-admin` (removing or re-mailing a bootstrap admin's record), `invalid/last-admin` (the change would leave nobody holding admin), `invalid/built-in` (`role_upsert`/`role_remove` of `admin`), `invalid/bad-definition`. People therefore come only from applied person events. Demo mode applies configuration as before.
 - First admins (bootstrap, rulings R8 and R10). Stamp mode: only the protected file `stamps/_bootstrap.json`, written by the site owner, names them. Format: `{ "admins": [{ "email": "anna.keller@example.com", "from": "2026-12-09T00:00:00Z", "until": "2027-03-31T00:00:00Z" }] }`, with `from`/`until` optional; a plain string entry is `{ email }` without bounds. FolderStore passes the file as `stamps._bootstrap`; replay never uses a key starting with `_` as an event's stamp. An entry counts for an event whose rule time t satisfies `from <= t < until`. Its e-mail (matched case-insensitively) is then admin whenever its verified sign-in is on the event, including its own first person record. Configuration cannot remove a valid entry's rights (`invalid/bootstrap-admin` for removing or re-mailing that person record). **To remove an admin, the site owner sets `until`; never delete the entry**, or that person's earlier configuration becomes invalid. Entries without e-mail or with unparseable dates are ignored. No valid entry: no admin, every configuration is `invalid/no-bootstrap`. `workspace_initialized` is a marker and grants nothing in stamp mode; the tool writes it only into a folder without any event file. Further admins come only from applied admin configuration (`admin` in a person's roles). The last-admin rule counts the bootstrap entries valid at the event's rule time. Author mode (lists) keeps the earliest of `workspace_initialized` and `person_upsert` by `at`, whose first person record then holds `admin`. Demo enforces nothing. `State.admin = { via, bootstrap: [{ email, from, until }], email, eventId, bound }`. Setup order: stamp flow, protect `stamps/`, the site owner writes `_bootstrap.json`, then initialise the folder (see `power-automate/identity-stamp-flow.md`).
@@ -5027,6 +5080,34 @@ E-mail addresses are lower-cased. The tool treats an event as untouched only whe
 
 The trigger watches `events/` only, so writing into `stamps/` does not start the flow again.
 
+## Second folder: `imports/` (required)
+
+Any member can write files into `imports/`. A forged or edited import (another `requestedFor`, `requestType` or `platform`) could otherwise turn an invalid decision into a valid one. The tool therefore judges decisions only against imports that carry a verified stamp, exactly like events. The tool still *shows* every import at once; only the counting waits for the stamp.
+
+**Choice: a second flow with one trigger on `imports`, including subfolders.** Each source has its own subfolder (`imports/<sourceId>/`), and new sources appear without notice, so one trigger per source folder would miss them. The SharePoint trigger *When a file is created or modified (properties only)* fires for files in subfolders of the folder it watches. Check this in the test run (step 5 under *Test*). If your tenant's trigger does not fire for a file in a subfolder, add one copy of this flow per source folder instead.
+
+Build it as a copy of the first flow (**Save As**), then change only these settings:
+
+| # | Change |
+|---|---|
+| 1 | Trigger Folder: `/<Folder>/imports` |
+| 3 | `Event` now holds the import file; its `id` is the import id. The same id rule applies (`^[a-z0-9]+$`, steps 4 and 5) |
+| 7 | Filter Query: `FileLeafRef eq 'import-@{outputs('Event')?['id']}.json'` |
+| 10 | File Name: `concat('import-', outputs('Event')?['id'], '.json')` |
+
+The stamp is written to `stamps/import-<importId>.json`. Its fields are the same as an event stamp's (block A): `eventId` holds the import id, and `fileName` is the import file's name. **The overwrite rule is the same**: if `stamps/import-<importId>.json` already exists for a different `fileName`, the flow writes nothing. The tool refuses both copies anyway: an import id that appears in more than one import file is never trusted. The `import-` prefix keeps import stamps apart from event stamps, because event ids never contain `-`.
+
+The trigger watches `imports/` only, so writing into `stamps/` does not start it again.
+
+What the tool does with it:
+- An import is **trusted** when its stamp exists for this very file, `modifiedBy` equals `createdBy`, `versionLabel` is `1.0`, `created` is a readable time, and no other import file uses the same id. Its time for the rules is the stamp's `created`.
+- A decision is judged against the trusted import of its source that is latest at the decision's own stamp time. If there is none, the decision is *invalid (untrusted item)*; while an import of that source still waits for its stamp, the decision shows as *awaiting confirmation*.
+- The self check looks at everyone named as requester (`requestedFor`, `requestedBy`) in every trusted import of the item up to the decision. An added import can never remove that relation.
+
+## Deleted files become visible
+
+`stamps/` is protected, so a stamp outlives a deleted event or import file. A stamp whose event file is missing is listed as a *deleted* event (`event file missing`); a stamp `import-<id>.json` whose import file is missing as a *deleted import*. Right after a sync a stamp can arrive a little before its file; that entry disappears once the file is there.
+
 **Block A \u2014 `Stamp`:**
 
 ```json
@@ -5091,6 +5172,8 @@ Whoever owns the flow's account could write stamps. Acceptable and documented fo
 1. Use the tool as Anna Keller (a person with an e-mail address) and record a decision. Wait for sync.
 2. `stamps/<eventId>.json` appears; `createdBy` is Anna's sign-in.
 3. Edit the event file by hand (or have another account touch it): the flow rewrites the stamp, `modifiedBy` or `versionLabel` changes, and the tool shows the action as tampered.
+4. Import a file in the tool. Wait for sync. `stamps/import-<importId>.json` appears with the import file's name in `fileName`.
+5. Import into a **new** source (a new subfolder of `imports/`). Its stamp must appear too; if it does not, the trigger does not cover subfolders in your tenant (see *Second folder*).
 '''
 
 FILES['power-automate/reminder-flow.md'] = '''# Reminder flow (Power Automate) for the HTML tool

@@ -28,7 +28,7 @@ const setup = () => [
   ev('s1', T(8, 20), 'source_upsert', { id: 'portal', name: 'Portal', kind: 'request' }, 'anna')
 ];
 const rec = (o = {}) => ({ requestId: 'REQ-1', account: '@ceo', platform: 'X', requestType: 'New access', requestedFor: 'Paul Huber', requestedBy: 'Nina Graf', requestedAt: '2026-02-28', status: 'pending', ...o });
-const IMPORTS = [{ id: 'i1', sourceId: 'portal', kind: 'request', importedAt: T(9), records: [rec()] }];
+const IMPORTS = [{ id: 'i1', sourceId: 'portal', kind: 'request', importedAt: T(9), records: [rec()], _file: 'i1.json' }];
 
 // every event is stamped by its `signer` unless listed in `unstamped`; `stamps` overrides single stamps;
 // `bootstrap` = the admins in the site owner's stamps/_bootstrap.json (null = no file)
@@ -36,6 +36,8 @@ function run(events, { stamps = {}, mode = 'stamp', imports = IMPORTS, unstamped
   const all = [...base, ...events];
   const st = bootstrap ? { _bootstrap: { admins: bootstrap } } : {};
   all.forEach(e => { if (e.signer && !unstamped.includes(e.id)) st[e.id] = stampOf(e, MAIL[e.signer] || e.signer); });
+  // decisions count only against imports whose stamp verifies (Task 7b): Anna's, at importedAt
+  imports.forEach(i => { if (i._file) st['import-' + i.id] = stampOf(i, MAIL.anna, i.importedAt); });
   Object.assign(st, stamps);
   const state = replay(all, bundled, st, mode, imports);
   return { state, item: deriveAccess(state, imports, NOW).byKey.get(KEY), stamps: st, all };
