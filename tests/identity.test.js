@@ -91,6 +91,11 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   assert.ok(dr.includes('Awaiting confirmation'), 'R-1 awaiting');
   assert.ok(!dr.includes('Approved here'), 'R-1 not approved yet');
   assert.ok(!(await a.$('[data-action=decide]')), 'no second decision while the first awaits its check');
+  // U4: the Requests table says it too
+  await a.click('[data-action=closeDrawer]'); await a.click('nav [data-tab=requests]');
+  assert.ok((await text(a, '#view tr:has-text("R-1")')).includes('Awaiting confirmation'), 'U4: Requests table shows Awaiting confirmation for R-1');
+  assert.ok(!(await text(a, '#view tr:has-text("R-2")')).includes('Awaiting confirmation'), 'U4: not for a request without a decision');
+  await open('R-1');
   await a.screenshot({ path: 'id-drawer-awaiting.png' });
   // 2. the stamp arrives with Lea's sign-in: confirmed within one poll, the request counts as approved
   await stampDecision(a, 'R-1', LEA, LEA);
@@ -187,6 +192,25 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   const hrow = await text(a, '#view tr:has-text("forged.json")');
   assert.ok(hrow.includes('Not from an Importer · ignored'), 'history marks the import of a non-Importer: ' + hrow);
   assert.ok(!hrow.includes('Confirmed'), 'not confirmed');
+  // an import changed after creation (legacy stamp without the file body): history says only "Not trusted"; Activity says why
+  await a.evaluate(async ({ folder, email, other }) => {
+    const root = await (await navigator.storage.getDirectory()).getDirectoryHandle(folder);
+    const imports = await root.getDirectoryHandle('imports'), stamps = await root.getDirectoryHandle('stamps');
+    let src = null;
+    for await (const [, d] of imports.entries()) if (d.kind === 'directory') for await (const [n, h] of d.entries()) if (!n.startsWith('forged-')) src = { d, n, text: await (await h.getFile()).text() };
+    const i = { ...JSON.parse(src.text), id: 'tamperedx', importedAt: new Date().toISOString(), fileName: 'tampered.json' };
+    const put = async (dir, n, o) => { const w = await (await dir.getFileHandle(n, { create: true })).createWritable(); await w.write(JSON.stringify(o)); await w.close(); };
+    window.__aa.data.imports.push({ ...i, _file: 'tampered-' + src.n });   // the page lists import files only when it connects; hand it this one
+    await put(stamps, 'import-tamperedx.json', { eventId: 'tamperedx', fileName: 'tampered-' + src.n, createdBy: email, modifiedBy: other, created: i.importedAt, modified: i.importedAt, versionLabel: '2.0', stampedAt: i.importedAt });
+    await window.__aa.poll();
+  }, { folder: FOLDER, email: ANNA, other: LEA });
+  await a.click('nav [data-tab=import]');
+  const trows = (await a.$$eval('#view tr', r => r.map(x => x.innerText))).filter(t => t.includes('tampered.json'));
+  assert.ok(trows.some(t => t.includes('Not trusted')) && !trows.some(t => t.includes('Changed after creation')), 'history row says only Not trusted: ' + trows.join(' | '));
+  await a.click('nav [data-tab=activity]'); await a.waitForTimeout(200);
+  const tact = await text(a, '#view tr:has-text("tampered.json")');
+  assert.ok(tact.includes('Changed after creation') && !tact.includes('Not trusted'), 'Activity gives the detailed cause for the tampered import: ' + tact);
+  await a.click('nav [data-tab=import]');
   { const rows = await a.$$eval('#view tr', r => r.map(x => x.innerText)); assert.ok(rows.some(t => t.includes('requests.json') && t.includes('Confirmed · ' + ANNA)), 'Anna import still confirmed: ' + rows.join(' | ')); }
   await a.click('nav [data-tab=requests]'); await a.waitForTimeout(150);
   assert.ok(!(await text(a, '#view')).includes('R-99'), 'records of the ignored import are not shown');
