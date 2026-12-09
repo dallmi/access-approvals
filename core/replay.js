@@ -77,7 +77,7 @@ const IMPORT_REASONS = ['unknown-item', 'untrusted-item', 'no-role', 'item-close
 // Ruling R13: a stamp that carries the content (`event` / `import`, copied by the flow at creation) is the event
 // or import; the file is only shown. State.bodies[eventId] = the event taken from its stamp, State.copies =
 // [{ kind, id, file }] files that carry a stamped id under another file name (conflict, no effect), State.imports
-// = the imports the display should use.
+// = the imports the display should use (outside demo: admitted ones only), State.otherImports = the rest (history).
 // One pass in (rule time, id) order, where rule time = stamp `created` (server clock) for verified events, else
 // `at`. Rule time needs no people (only the sign-in), so identity, admin rights, people and the rules evolve
 // together without circularity: each event's sign-in is resolved against the people applied before it, and
@@ -213,15 +213,17 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
   // Stamp mode applies the event rules of R13 to imports: a stamp carrying the content (`stamp.import`) is the
   // import (the file is only shown; copies under another file name are conflict), and a source whose newer import
   // exists but cannot be trusted never falls back to an older one (`blocked`, see itemAt).
-  // `State.imports` = what the display uses: the stamp's content where there is one, else the files as before.
+  // `State.imports` = what the display uses. Outside demo mode only admitted imports (trusted, signed by an Importer),
+  // the stamp's content where there is one; every other import (pending, bad-id, conflict, tampered, bad-stamp,
+  // not-importer, copies) is in `State.otherImports`, for the import history only. A fresh import therefore reaches
+  // the lists once its stamp arrives. Demo mode: every import is in State.imports, as before.
   // R14: in stamp and author mode a verified import counts only if its signer holds `importer` at its rule time.
   // People change during the pass, so each verified import is a pass entry (`gated`) at its rule time, before the
-  // events of that time; one whose signer is no Importer is not trusted, does not block its source, and moves from
-  // State.imports to State.ignoredImports (the lists show only what an Importer brought in).
+  // events of that time; one whose signer is no Importer is not trusted and does not block its source.
   const strict = mode === 'stamp';
   const impFiles = (imports || []).filter(i => i && typeof i === 'object');
-  const trusted = {}, unstampedSources = new Set(), blocked = {}, gated = [];
-  const addTrusted = (i, s) => (trusted[i.sourceId] = trusted[i.sourceId] || []).push({ i, t: isoTime(s.time), email: s.email });
+  const trusted = {}, unstampedSources = new Set(), blocked = {}, gated = [], admitted = new Set();
+  const addTrusted = (i, s) => { admitted.add(i); (trusted[i.sourceId] = trusted[i.sourceId] || []).push({ i, t: isoTime(s.time), email: s.email }); };
   const block = (srcId, time) => (blocked[srcId] = blocked[srcId] || []).push(isoTime(time));
   const serverTime = (st, fallback) => (st && st.created && !isNaN(Date.parse(st.created)) ? st.created : fallback);
   c.imports = strict ? [] : impFiles;
@@ -304,13 +306,9 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
     return named ? named.id : e.by;
   };
   const touch = (key, personId, t) => { if (key && personId) (c.touch[key] = c.touch[key] || []).push({ personId, at: t }); };
-  c.ignoredImports = [];
   const admitImport = ({ i, s }, t) => {
     if (isImporter(c, s.email, t)) return addTrusted(i, s);
-    const id = idText(i);
-    c.importTrust[id] = { status: 'invalid', reason: 'not-importer', email: s.email, time: s.time };
-    c.ignoredImports.push(...c.imports.filter(x => idText(x) === id));
-    c.imports = c.imports.filter(x => idText(x) !== id);
+    c.importTrust[idText(i)] = { status: 'invalid', reason: 'not-importer', email: s.email, time: s.time };
   };
   const timed = [...entries.map(x => { const s = signin(x); return { x, t: isoTime(s.status === 'verified' ? s.time : x.e.at) }; }),
     ...gated.map(g => ({ g, t: isoTime(g.s.time) }))];
@@ -385,6 +383,10 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
       }
     }
   });
+  // the display shows only admitted imports (I1); the rest stays visible in the import history only
+  const shown = c.imports;
+  c.imports = enforced ? shown.filter(i => admitted.has(i)) : shown;
+  c.otherImports = enforced ? shown.filter(i => !admitted.has(i)) : [];
   // Deletions (R9): stamps/ is protected, so a stamp whose event or import file is gone shows that someone deleted
   // it: no file of that id carries the stamp's `fileName`. With a body (R13) the stamp's content still counts.
   if (strict) {

@@ -93,10 +93,10 @@ test('metrics: empty and partial data', () => {
   assert.deepEqual(m.decided, { total: 0, approved: 0, rejected: 0, viaFlow: 0, viaTool: 0 });
   assert.equal(m.months.length, 6);
   assert.ok(!hasNaN(m), JSON.stringify(m));
-  // a pending request aged 10 days; one without requestedAt goes into 0-2 and is decided without a duration
+  // a pending request aged 10 days; one without requestedAt is in no age bucket (N2) and is decided without a duration
   const w = world([decide('d1', at('2026-03-30'), 'REQ-2', 'marc')], [rec('REQ-1', '2026-03-21'), rec('REQ-2', ''), rec('REQ-3', '')]);
   const p = metrics(w.c, w.view, NOW);
-  assert.deepEqual(p.openByAge, { '0-2': 1, '3-7': 0, '8-14': 1, '15+': 0 });
+  assert.deepEqual(p.openByAge, { '0-2': 0, '3-7': 0, '8-14': 1, '15+': 0 });
   assert.equal(p.decided.total, 1);
   assert.equal(p.daysToDecision.median, null);
   assert.ok(!hasNaN(p), JSON.stringify(p));
@@ -168,4 +168,55 @@ test('digest keeps its fields', () => {
   const before = ['generatedAt', 'generatedBy', 'settings', 'rotations', 'pendingRequests', 'expiringAccess', 'staleSources', 'teamEmails'];
   assert.deepEqual(Object.keys(d), [...before, 'metrics']);
   assert.deepEqual(d.metrics, metrics(c, view, NOW));
+});
+
+test('metrics: four eyes (need 2) close at the second counted approval, with its via', () => {
+  // need 2: approval A (tool), an invalid decision by Lea (no role), approval B (a flow response) closes it
+  const { c, view } = world([
+    ev('st1', '2026-01-01T08:30:00.000Z', 'settings_set', { key: 'requiredApprovals', value: 2 }),
+    ev('st2', '2026-01-01T08:31:00.000Z', 'settings_set', { key: 'flowAccounts', value: [MAIL.flow] }),
+    decide('d1', at('2026-03-03'), 'REQ-1', 'marc'),
+    decide('d2', at('2026-03-04'), 'REQ-1', 'lea'),
+    ev('f1', at('2026-03-05'), 'approval_completed', { itemKey: key('REQ-1'), outcome: 'Approve', responses: [{ email: MAIL.paul, response: 'Approve' }] }, 'flow')
+  ], [rec('REQ-1', '2026-03-01')]);
+  assert.equal(c.validity.d1.status, 'valid');
+  assert.equal(c.validity.d2.status, 'invalid');
+  assert.equal(view.byKey.get(key('REQ-1')).local.need, 2);
+  const m = metrics(c, view, NOW);
+  assert.deepEqual(m.decided, { total: 1, approved: 1, rejected: 0, viaFlow: 1, viaTool: 0 });
+  assert.equal(m.daysToDecision.median, 4);   // 03-01 to B's time 03-05, not A's 03-03
+  assert.deepEqual(m.openByAge, { '0-2': 0, '3-7': 0, '8-14': 0, '15+': 0 });
+  // approve then reject: closes as rejected at the rejection time
+  const r = world([
+    ev('st1', '2026-01-01T08:30:00.000Z', 'settings_set', { key: 'requiredApprovals', value: 2 }),
+    decide('d1', at('2026-03-03'), 'REQ-1', 'marc'), decide('d2', at('2026-03-06'), 'REQ-1', 'paul', 'rejected')
+  ], [rec('REQ-1', '2026-03-01')]);
+  const rm = metrics(r.c, r.view, NOW);
+  assert.deepEqual(rm.decided, { total: 1, approved: 0, rejected: 1, viaFlow: 0, viaTool: 1 });
+  assert.equal(rm.daysToDecision.median, 5);
+});
+
+test('metrics: only items of access-approvals count (a copy of the workflow has its own)', () => {
+  // the copy needs 2; one counted approval leaves its item open there, and it is not an access-approvals item at all
+  const aa = bundled[0];
+  const copy = { ...JSON.parse(JSON.stringify(aa)), id: 'aa-copy', name: 'Access Approvals (copy)' };
+  copy.stages.find(s => s.id === 'decide').required = 2;
+  const events = [...base(),
+    ev('r2', '2026-01-01T07:01:00.000Z', 'role_upsert', { id: 'r-copy', name: 'Copy lead', grants: [{ workflow: 'aa-copy', stage: 'decide', match: { requestType: '*', platform: '*' } }] }),
+    ev('pemarc2', '2026-01-01T07:40:00.000Z', 'person_upsert', { id: 'p-marc', name: NAME.marc, email: MAIL.marc, roles: ['r-lead', 'r-copy'] }),
+    ev('s2', '2026-01-01T08:01:00.000Z', 'source_upsert', { id: 'copysrc', name: 'Copy portal', kind: 'request', workflow: 'aa-copy' }),
+    ev('d1', at('2026-03-03'), 'decision_recorded', { itemKey: 'req:copysrc:REQ-9', decision: 'approved', comment: '', byId: 'p-marc' }, 'marc')];
+  const imports = [{ id: 'i2', sourceId: 'copysrc', kind: 'request', importedAt: '2026-01-01T09:00:00.000Z', records: [rec('REQ-9', '2026-03-01')], _file: 'i2.json' }];
+  const stamps = { _bootstrap: { admins: [MAIL.anna] } };
+  events.forEach(e => { stamps[e.id] = stampOf(e, MAIL[e._who], e.at); });
+  imports.forEach(i => { stamps['import-' + i.id] = stampOf(i, MAIL.anna, i.importedAt); });
+  const c = replay(events.map(({ _who, ...e }) => e), [aa, copy], stamps, 'stamp', imports);
+  const view = deriveAccess(c, c.imports, NOW);
+  assert.equal(c.validity.d1.status, 'valid');
+  assert.equal(view.byKey.get('req:copysrc:REQ-9').workflowId, 'aa-copy');
+  assert.equal(view.byKey.get('req:copysrc:REQ-9').local.state, 'partial');
+  const m = metrics(c, view, NOW);
+  assert.equal(m.workflow, 'access-approvals');
+  assert.deepEqual(m.decided, { total: 0, approved: 0, rejected: 0, viaFlow: 0, viaTool: 0 });
+  assert.deepEqual(m.openByAge, { '0-2': 0, '3-7': 0, '8-14': 0, '15+': 0 });
 });

@@ -1,5 +1,6 @@
 // The Importer role (rule R14, spec 10). Only an import signed by a person holding the built-in role `importer`
-// at the import's rule time is trusted; others are ignored (not blocking) and listed in State.ignoredImports.
+// at the import's rule time is trusted; others are ignored (not blocking) and listed in State.otherImports, with
+// every other import that is not admitted (final review I1).
 // Demo mode has no sign-in and ignores the rule. TZ=UTC comes from the npm script "test:core".
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -66,7 +67,7 @@ test('R14: an import by a non-Importer is ignored, not blocking', () => {
   assert.deepEqual(c.importTrust.i2, { status: 'invalid', reason: 'not-importer', email: MAIL.lea, time: T(10) });
   assert.equal(c.imports.some(i => i.id === 'i2'), false);
   assert.equal(c.imports.some(i => i.id === 'i1'), true);
-  assert.deepEqual(c.ignoredImports.map(i => i.id), ['i2']);
+  assert.deepEqual(c.otherImports.map(i => i.id), ['i2']);
   // the lists show only what an Importer brought in
   assert.equal(deriveAccess(c, c.imports, new Date(NOW)).byKey.has('req:portal:REQ-2'), false);
 });
@@ -93,7 +94,7 @@ test('R14: author mode applies the rule at importedAt', () => {
   assert.deepEqual(ok.validity.d1, { status: 'valid' });
   const no = run([decide('d1', T(11), 'paul')], [imp('i1', T(9), 'lea')], 'author');
   assert.deepEqual(no.importTrust.i1, { status: 'invalid', reason: 'not-importer', email: MAIL.lea, time: T(9) });
-  assert.deepEqual(no.ignoredImports.map(i => i.id), ['i1']);
+  assert.deepEqual(no.otherImports.map(i => i.id), ['i1']);
   assert.deepEqual(no.imports, []);
 });
 
@@ -101,7 +102,7 @@ test('R14: demo mode ignores the rule', () => {
   const c = run([decide('d1', T(11), 'paul')], [imp('i1', T(9), 'lea')], 'demo');
   assert.deepEqual(c.validity.d1, { status: 'valid' });
   assert.equal(c.importTrust.i1.status, 'demo');
-  assert.deepEqual(c.ignoredImports, []);
+  assert.deepEqual(c.otherImports, []);
   assert.equal(c.imports.length, 1);
 });
 

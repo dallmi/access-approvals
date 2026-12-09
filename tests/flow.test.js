@@ -16,8 +16,13 @@ const log = (...a) => console.log(...a);
   log('demo pills:', await d.$$eval('tbody tr', rs => rs.map(r => r.cells[0].innerText + '=' + (r.cells[9].innerText || '-')).join(' | ')));
   await d.click('nav [data-tab=settings]'); await d.selectOption('#s-mode', 'flow'); await d.click('[data-action=saveSettings]'); await d.waitForTimeout(200);
   await d.click('nav [data-tab=overview]');
-  log('flow-mode KPI:', await d.$$eval('.kpi', ks => ks[4].innerText.replace(/\n/g, ' ')));
+  const kpiText = await d.$$eval('.kpi', ks => ks[4].innerText.replace(/\n/g, ' '));
+  log('flow-mode KPI:', kpiText);
   await d.click('.kpi >> nth=4'); log('not-sent list:', await d.$$eval('tbody tr', r => r.length), '| checkbox:', await d.isChecked('[data-change=notsent]'));
+  // N1: the demo requests are pinned to local mode, so none of them is "not sent" although the global mode is flow
+  if (await d.$$eval('tbody tr', r => r.filter(x => x.cells.length > 1).length) !== 0) throw new Error('N1: a request pinned to local mode is listed as not sent');
+  if (!/NOT SENT YET\s*0/i.test(kpiText)) throw new Error('N1: the Not sent yet KPI counts requests pinned to local mode');
+  await d.uncheck('[data-change=notsent]'); await d.waitForTimeout(100);
   await d.click('tbody tr'); await d.waitForTimeout(200);
   // U1: the demo requests were imported while the mode was local, so their pinned definition is local: no Send button,
   // although the global setting now says flow (an item keeps the mode it was imported under)

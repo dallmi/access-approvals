@@ -6,7 +6,9 @@ import { stageTally } from './workflows.js';
 // (the tally of stageTally, replayed entry by entry); that entry's rule time `at` is the close time and its `via`
 // says whether the tool or the flow decided. Days and months are UTC calendar dates.
 // Days to decision = whole days from `requestedAt` (a date) to the close date, never negative; a request without a
-// readable `requestedAt` counts as decided but has no duration. Median and p90: nearest rank over sorted values.
+// readable `requestedAt` counts as decided but has no duration, and while open it is in no age bucket. Median and
+// p90: nearest rank over sorted values. The metrics are those of the workflow 'access-approvals': only items of that
+// workflow count (an item's workflow comes from its source; a copy of the workflow has its own items).
 
 const metricDay = s => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s == null ? '' : s).trim()); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : null; };
 const metricYmd = ms => new Date(ms).toISOString().slice(0, 10);
@@ -17,16 +19,20 @@ const nearestRank = (values, p) => { if (!values.length) return null; const v = 
 function closingEntry(c, r) {
   const counted = (c.counted || {})[r.key] || [];
   for (let i = 0; i < counted.length; i++) {
-    const t = stageTally({ ...c, counted: { [r.key]: counted.slice(0, i + 1) } }, 'access-approvals', 'decide', r.key, r.defVersion);
+    const t = stageTally({ ...c, counted: { [r.key]: counted.slice(0, i + 1) } }, r.workflowId || WORKFLOW, 'decide', r.key, r.defVersion);
     if (t.rejected) return { ...counted[i], decision: 'rejected' };
     if (t.approvals >= t.need) return { ...counted[i], decision: 'approved' };
   }
   return null;
 }
 
+const WORKFLOW = 'access-approvals';
+const ofWorkflow = xs => (xs || []).filter(x => (x.workflowId || WORKFLOW) === WORKFLOW);
+
 export function metrics(c, view, now, { days = 90, months = 6 } = {}) {
   const end = now.getTime(), start = end - days * DAY;
-  const closed = (view.requests || []).map(r => {
+  const requests = ofWorkflow(view.requests), rotations = ofWorkflow(view.rotations);
+  const closed = requests.map(r => {
     const d = closingEntry(c, r);
     const time = d && Date.parse(isoTime(d.at));
     if (!d || isNaN(time)) return null;
@@ -38,12 +44,13 @@ export function metrics(c, view, now, { days = 90, months = 6 } = {}) {
   const durations = xs => xs.map(x => x.days).filter(x => x != null);
 
   const openByAge = { '0-2': 0, '3-7': 0, '8-14': 0, '15+': 0 };
-  (view.requests || []).filter(r => r.status === 'pending' && r.local.state !== 'approved' && r.local.state !== 'rejected').forEach(r => {
-    const a = typeof r.age === 'number' && !isNaN(r.age) ? r.age : 0;
+  requests.filter(r => r.status === 'pending' && r.local.state !== 'approved' && r.local.state !== 'rejected').forEach(r => {
+    if (typeof r.age !== 'number' || isNaN(r.age)) return;   // no readable requestedAt: no age, no bucket
+    const a = r.age;
     openByAge[a <= 2 ? '0-2' : a <= 7 ? '3-7' : a <= 14 ? '8-14' : '15+']++;
   });
 
-  const dueRotations = (view.rotations || []).filter(r => r.due);
+  const dueRotations = rotations.filter(r => r.due);
   const overdue = dueRotations.filter(r => r.bucket === 'overdue').length;
 
   const b = (c.settings || {}).baselineDaysToDecision;
@@ -58,7 +65,7 @@ export function metrics(c, view, now, { days = 90, months = 6 } = {}) {
   }
 
   return {
-    workflow: 'access-approvals',
+    workflow: WORKFLOW,
     period: { from: metricYmd(start), to: metricYmd(end), days },
     decided: {
       total: inPeriod.length,

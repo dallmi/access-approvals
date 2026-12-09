@@ -19,6 +19,9 @@ const localPill = l => l.state === 'none' ? ''
 // U4: a decision recorded here whose sign-in is not confirmed yet (it counts once it is)
 const awaitingPill = it => (it.status === 'pending' && (it.uncounted || []).some(d => d.status === 'pending')) ? '<span class="pill p-amber">Awaiting confirmation</span>' : '';
 const flowMode = () => approvalModeOf(cfg, 'access-approvals') === 'flow';
+// the approval mode the item pinned (the definition version of its import), not today's setting
+const itemFlow = it => approvalModeOf(cfg, it.workflowId || 'access-approvals', it.defVersion) === 'flow';
+const notSent = it => itemFlow(it) && it.local.state === 'none';
 
 /* ---------- verified status (spec 5.6): badges from State.identity / validity / importTrust ---------- */
 const REASON_TEXT = {
@@ -187,7 +190,7 @@ function vOverview() {
     k('blue', `Due in ≤ ${s.dueSoonDays} days`, rot.filter(r => r.bucket === 'month').length, 'rotations to plan', 'rotations', 'b:month'),
     k('amber', 'Pending approvals', req.length, `${req.filter(r => r.age >= s.oldRequestDays).length} older than ${s.oldRequestDays} days`, 'requests', ''),
     flowMode()
-      ? k(req.filter(r => r.local.state === 'none').length ? 'red' : 'green', 'Not sent yet', req.filter(r => r.local.state === 'none').length, 'pending, not sent to approvers', 'requests', 'notsent')
+      ? k(req.filter(notSent).length ? 'red' : 'green', 'Not sent yet', req.filter(notSent).length, 'pending, not sent to approvers', 'requests', 'notsent')
       : k(mine.length ? 'red' : 'green', 'Waiting for you', person ? mine.length : '—', person ? 'requests your roles can approve' : 'choose who you are (top right)', 'requests', 'mine'),
     k('blue', 'Access expiring', acc.filter(a => ['expired', 'week', 'month'].includes(a.bucket)).length, `expired or within ${s.dueSoonDays} days`, 'access', 'b:soon')
   ].join('');
@@ -215,7 +218,7 @@ function vMetricsCard(m) {
     kp('Decided', d.total, `${d.approved} approved · ${d.rejected} rejected`),
     kp('Median days to decision', t.median == null ? '—' : t.median, t.baseline != null ? `e-mail process: ${esc(t.baseline)} days` : 'set a baseline in Settings'),
     kp('Decided via Power Automate', d.total ? pctOf(d.viaFlow / d.total) : '—', `${d.viaFlow} of ${d.total}`),
-    kp('Open requests', open, `15+ days: ${o['15+']}`)
+    kp('Open (not decided here)', open, `15+ days: ${o['15+']}`)
   ].join('');
   const rows = m.months.map(x => `<tr><td>${esc(x.month)}</td><td class="num">${x.decided}</td><td class="num">${x.medianDaysToDecision == null ? '—' : x.medianDaysToDecision}</td></tr>`).join('');
   return `<div class="card"><h2>How approvals perform <small>last ${m.period.days} days</small></h2>
@@ -261,17 +264,21 @@ const REQ_COLS = [
   { k: 'assigned', l: 'Assigned', r: assignedCell, sv: i => i.assigned && i.assigned.name }
 ];
 function vRequests() {
-  const t = 'requests', q = fval(t, 'q'), pl = fval(t, 'platform'), mine = fval(t, 'mine') === '1', notsent = fval(t, 'notsent') === '1', person = me(), fm = flowMode();
+  const t = 'requests', q = fval(t, 'q'), pl = fval(t, 'platform'), mine = fval(t, 'mine') === '1', notsent = fval(t, 'notsent') === '1', person = me();
+  // each request follows the approval mode it pinned: after a mode change older requests keep theirs
+  const open = view.requests.filter(i => i.status === 'pending');
+  // (the filter of today's setting is always offered, so the Overview KPI's preset has its checkbox)
+  const anyFlow = flowMode() || open.some(itemFlow), anyTool = !flowMode() || open.some(i => !itemFlow(i));
   if (!ui.sort[t]) ui.sort[t] = { k: 'age', d: -1 };
-  const items = sortItems(t, view.requests.filter(i => (ui.showAll || i.status === 'pending') && textMatch(q, i.requestId, i.accountName, i.requestedFor, i.requestedBy, i.requestType) && (!pl || i.platform === pl) && (fm ? !notsent || i.local.state === 'none' : !mine || mayDecide(i, person))), REQ_COLS);
+  const items = sortItems(t, view.requests.filter(i => (ui.showAll || i.status === 'pending') && textMatch(q, i.requestId, i.accountName, i.requestedFor, i.requestedBy, i.requestType) && (!pl || i.platform === pl) && (!(anyFlow && notsent) || notSent(i)) && (!(anyTool && mine) || mayDecide(i, person))), REQ_COLS);
   return `<div class="card"><h2>Access approvals <small>${items.length} shown</small></h2>
     <div class="toolbar">${searchBox(t, 'Request, account, person…')}
       ${selectFilter(t, 'platform', 'Platform', platforms(view.requests))}
-      ${fm ? `<label class="chk"><input type="checkbox" data-change="notsent" ${notsent ? 'checked' : ''}> Not sent yet</label>` : `<label class="chk"><input type="checkbox" data-change="mine" ${mine ? 'checked' : ''} ${person ? '' : 'disabled'}> Waiting for me</label>`}
+      ${anyFlow ? `<label class="chk"><input type="checkbox" data-change="notsent" ${notsent ? 'checked' : ''}> Not sent yet</label>` : ''}${anyTool ? `<label class="chk"><input type="checkbox" data-change="mine" ${mine ? 'checked' : ''} ${person ? '' : 'disabled'}> Waiting for me</label>` : ''}
       <label class="chk"><input type="checkbox" data-change="showAll" ${ui.showAll ? 'checked' : ''}> Include closed</label>
       <span class="spacer"></span><button class="btn sm" data-action="csv" data-tab="${t}">Export CSV</button></div>
     ${tableHTML(t, REQ_COLS, items, view.requests.length ? 'No request matches the filter.' : 'No request data imported yet.')}
-    <p class="hint" style="margin-top:.6rem">"Source status" comes from the last export. ${fm ? 'Approvals run in Teams/Outlook via Power Automate; the result appears here a few minutes after the approvers respond' : 'Decisions recorded here are the team\'s record'} — mirror them in the source tool.</p></div>`;
+    <p class="hint" style="margin-top:.6rem">"Source status" comes from the last export. ${[anyFlow ? 'Approvals run in Teams/Outlook via Power Automate; the result appears here a few minutes after the approvers respond' : '', anyTool ? 'Decisions recorded here are the team\'s record' : ''].filter(Boolean).join('. ')} — mirror them in the source tool.</p></div>`;
 }
 
 /* ---------- access ---------- */
@@ -330,10 +337,11 @@ function vImport() {
       <td class="num">${x.latest ? x.latest.rowCount : '—'}</td>
       <td>${!x.latest ? '<span class="pill p-grey">No data</span>' : x.stale ? '<span class="pill p-amber">Stale</span>' : '<span class="pill p-green">Fresh</span>'}</td>
       <td><button class="btn sm" data-action="removeSource" data-id="${esc(x.src.id)}">Remove</button></td></tr>`).join('');
-  const hist = [...cfg.imports, ...(cfg.ignoredImports || [])].sort((a, b) => b.importedAt.localeCompare(a.importedAt)).slice(0, 15).map(i => `<tr><td>${fmtTs(i.importedAt)}</td><td>${esc(i.sourceName)}</td><td>${esc(i.fileName)}</td><td class="num">${i.rowCount}</td><td>${esc(i.importedBy)}</td>${demoMode() ? '' : `<td>${pills(importBadges(i.id, i._file, true))}</td>`}</tr>`).join('');
+  // history: the admitted imports and every other one (pending, not from an Importer, conflict, ...) with its pill
+  const hist = [...cfg.imports, ...(cfg.otherImports || [])].sort((a, b) => b.importedAt.localeCompare(a.importedAt)).slice(0, 15).map(i => `<tr><td>${fmtTs(i.importedAt)}</td><td>${esc(i.sourceName)}</td><td>${esc(i.fileName)}</td><td class="num">${i.rowCount}</td><td>${esc(i.importedBy)}</td>${demoMode() ? '' : `<td>${pills(importBadges(i.id, i._file, true))}</td>`}</tr>`).join('');
   return `<div class="card"><h2>Import an export <small>CSV, TSV, XLSX or JSON from a source tool</small></h2>
       ${canImport() ? `<div class="drop" id="drop"><p><b>Drop an export file here</b> or <label class="btn link" style="cursor:pointer">choose a file<input type="file" id="fileIn" accept=".csv,.tsv,.txt,.xlsx,.json" hidden></label></p>
-      <p class="hint">The file is read in this browser only. Only the columns you map are saved; everything else is dropped.</p></div>` : '<div class="empty">Only people with the Importer role can import. Ask an admin to grant it in Settings › People.</div>'}</div>
+      <p class="hint">The file is read in this browser only. Only the columns you map are saved; everything else is dropped.${demoMode() ? '' : ' A new import reaches the lists once its sign-in is confirmed (a few minutes); until then the history shows it as "Awaiting confirmation".'}</p></div>` : '<div class="empty">Only people with the Importer role can import. Ask an admin to grant it in Settings › People.</div>'}</div>
     <div class="card"><h2>Sources <small>one per source tool; the mapping is remembered</small></h2>
       ${view.sources.length ? `<div class="scroll"><table><thead><tr><th>Source</th><th>Kind</th><th>Mapped columns</th><th>Last import</th><th class="num">Rows</th><th>Freshness</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty">No sources yet. Your first import creates one.</div>'}</div>
     <div class="card"><h2>Import history${demoMode() ? '' : ' <small>decisions are judged only against confirmed imports</small>'}</h2>${hist ? `<div class="scroll"><table><thead><tr><th>When</th><th>Source</th><th>File</th><th class="num">Rows</th><th>By</th>${demoMode() ? '' : '<th>Sign-in</th>'}</tr></thead><tbody>${hist}</tbody></table></div>` : '<div class="empty">No imports yet.</div>'}</div>`;
@@ -589,7 +597,7 @@ function renderDrawer(key) {
           ? `<div class="note"><b>Sent to approvers</b> by ${esc(fl.requested.by)} · ${fmtTs(fl.requested.at)}<div class="meta">Waiting for a response in Teams/Outlook: ${esc(fl.requested.approverEmails.join(', '))}</div></div>`
           : it.status === 'pending' && !['approved', 'rejected'].includes(it.local.state) && approvalModeOf(cfg, it.workflowId || 'access-approvals', it.defVersion) === 'flow'
             ? (emails.length
-                ? `<button class="btn primary" data-action="sendApproval">Send to approvers</button><p class="hint">Power Automate starts an approval for ${esc(emails.join(', '))}. ${requiredOf(cfg, 'access-approvals', 'decide') > 1 ? 'Everyone must approve.' : 'The first response decides.'}</p>`
+                ? `<button class="btn primary" data-action="sendApproval">Send to approvers</button><p class="hint">Power Automate starts an approval for ${esc(emails.join(', '))}. ${requiredOf(cfg, it.workflowId || 'access-approvals', 'decide', it.defVersion) > 1 ? 'Everyone must approve.' : 'The first response decides.'}</p>`
                 : '<p class="hint">Nobody with a matching role has an email address. Add emails in Settings › People.</p>')
             : '';
       decision = `<h4>Approval</h4>${kv2([['Approver roles', it.roles.length ? tags(it.roles.map(r => r.name)) : '<span class="pill p-red">No role matches — check Settings › Roles</span>'], ['Who can approve', eligible.length ? esc(eligible.map(p => p.name).join(', ')) : '<span class="muted">nobody yet</span>'], ['Recorded here', [localPill(it.local), awaitingPill(it)].filter(Boolean).join(' ') || '<span class="muted">nothing yet</span>']])}
