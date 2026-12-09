@@ -1,0 +1,41 @@
+{
+  "displayName": "ZZ Automation probe - SharePoint",
+  "connectionReferences": {
+    "shared_sharepointonline": {
+      "connectionName": "__SHAREPOINT_CONNECTION__",
+      "source": "Embedded",
+      "id": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+      "tier": "NotSpecified"
+    }
+  },
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+      "$connections": { "defaultValue": {}, "type": "Object" },
+      "$authentication": { "defaultValue": {}, "type": "SecureObject" }
+    },
+    "triggers": {
+      "manual": {
+        "type": "Request",
+        "kind": "Button",
+        "inputs": { "schema": { "type": "object", "properties": {}, "required": [] } }
+      }
+    },
+    "actions": {
+      "Get_lists": {
+        "runAfter": {},
+        "type": "OpenApiConnection",
+        "inputs": {
+          "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetTables",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": { "dataset": "__SITE_URL__" },
+          "authentication": "@parameters('$authentication')"
+        }
+      }
+    }
+  }
+}

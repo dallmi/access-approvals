@@ -29,6 +29,7 @@ This prototype becomes the first workflow of the **Approval Desk**, one approval
 | Path | What |
 |---|---|
 | `diagnostics/environment-check.html` | **Run first.** Checks in the real environment whether the browser may use a synced folder, what the SharePoint preview can do, and what the exports look like (columns and types only, no values) |
+| `diagnostics/automation/` | **Automation check.** How far SharePoint lists and Power Automate flows can be created by script here: console probes for SharePoint and Dataverse, a local tooling check, manual portal checks. Read-only unless a write test is started. See its `README.md` |
 | `app/access-approvals.html` | **The tool.** One HTML file with no external dependencies. Stores its data in a synced folder (option B) or, if SharePoint serves the page, in SharePoint lists (option A) |
 | `power-automate/approval-flow.md` | Optional: approvals in Teams/Outlook via Power Automate, handed over through the folder or the lists (standard connectors only) |
 | `power-automate/reminder-flow.md` | Power Automate flow: weekday email from the digest (`state/digest.json` or list `AA_State`) |

@@ -56,6 +56,7 @@ This prototype becomes the first workflow of the **Approval Desk**, one approval
 | Path | What |
 |---|---|
 | `diagnostics/environment-check.html` | **Run first.** Checks in the real environment whether the browser may use a synced folder, what the SharePoint preview can do, and what the exports look like (columns and types only, no values) |
+| `diagnostics/automation/` | **Automation check.** How far SharePoint lists and Power Automate flows can be created by script here: console probes for SharePoint and Dataverse, a local tooling check, manual portal checks. Read-only unless a write test is started. See its `README.md` |
 | `app/access-approvals.html` | **The tool.** One HTML file with no external dependencies. Stores its data in a synced folder (option B) or, if SharePoint serves the page, in SharePoint lists (option A) |
 | `power-automate/approval-flow.md` | Optional: approvals in Teams/Outlook via Power Automate, handed over through the folder or the lists (standard connectors only) |
 | `power-automate/reminder-flow.md` | Power Automate flow: weekday email from the digest (`state/digest.json` or list `AA_State`) |
@@ -1778,6 +1779,912 @@ derive(); renderView(); checkRemembered();
 </script>
 </body>
 </html>
+'''
+
+FILES['diagnostics/automation/README.md'] = '''# Automation check: SharePoint lists and Power Automate by script
+
+Status: written 2026-12-09, not yet run in the real environment.
+
+**Question:** If the team has to work with Power Automate, how much of it can be created by script, and how much has to be clicked together by hand? The same question applies to SharePoint lists.
+
+The check does not assume an answer. It walks up a ladder, one rung per route, and records the highest rung that works. Each rung is a separate, small test. Everything is read-only unless you start a write test, and every write test cleans up after itself.
+
+## The ladder
+
+### SharePoint lists
+
+| Rung | Route | Repeatable? | Needs | Tested by |
+|---|---|---|---|---|
+| L0 | Click lists together, or create from Excel / from an existing list | no | nothing | M6 |
+| L1 | **Console script**: SharePoint REST with your own browser session (like `fallback-lists/provision-lists.js`) | yes, re-run is safe | Edit rights on the site, F12 not blocked | `sharepoint-probe.js` + `writeTest()` |
+| L2 | **Site script**: lists described as JSON and applied in one call; schemas of existing lists can be exported as JSON | yes, declarative | Site owner | `sharepoint-probe.js` + `siteScriptTest()` |
+| L3 | **Headless**: PnP PowerShell, Microsoft Graph or CLI for Microsoft 365 from a script or a pipeline | yes, no browser | Modules or CLIs installed, endpoints reachable, **an app registration in Entra ID** (IT) | `scripts/local_tooling_check.py` |
+
+### Power Automate
+
+| Rung | Route | Repeatable? | Needs | Tested by |
+|---|---|---|---|---|
+| F0 | Build the flow by hand from a written guide (today's `power-automate/*.md`) | no | a licence for standard connectors | - |
+| F1a | **Paste actions**: copy an action in the designer, edit the text, paste it back | partly | the designer's clipboard holds JSON | M3 |
+| F1b | **Import a package**: export one own flow once, swap its definition with `scripts/patch_flow_package.py`, import it as new | yes, one file per flow | Import Package (Legacy) not switched off | M1 |
+| F1c | **Import a solution** (several flows at once, with connection references) | yes | Dataverse in the environment, Solutions visible | M2 |
+| F2 | **Flow factory**: one hand-built flow with the *Power Automate Management* connector (a standard connector) creates other flows from a definition JSON. Can later be triggered by a file in the synced folder | yes, fully from files | connector allowed by DLP, action *Create Flow* accepts a definition | M4 + factory test |
+| F3 | **Dataverse Web API from the console**: create flows as records of the table *workflow* (category 5), the route Microsoft documents | yes | Dataverse in the environment, a maker role | `dataverse-probe.js` + `writeTest()` |
+| F4 | **Headless**: Power Platform CLI (`pac`) or Dataverse SDK from a script or a pipeline | yes, no browser | tools reachable or installed, **an app registration** (IT) | `scripts/local_tooling_check.py` |
+
+**Not used:** the API at `api.flow.microsoft.com`. Microsoft says it is not supported ("Work with cloud flows using code", FAQ). It is also only reachable with a sign-in token taken from the portal, which this check never reads. The local check only tests whether the address is reachable.
+
+## Run order (about 30 minutes)
+
+Do the steps in order; each one says what the next one needs.
+
+### 1. Local tooling (2 min)
+
+```
+python diagnostics\\automation\\scripts\\local_tooling_check.py
+```
+
+Shows: Python packages, PowerShell version, language mode and execution policy, installed modules (PnP, Graph, Power Apps) and CLIs (`pac`, `az`, `m365`), and whether Microsoft's sign-in, Graph, Dataverse and the package sources answer. Saves `_diagnostics\\automation-local-<date>.json`.
+
+Read it like this:
+- `language mode: ConstrainedLanguage` or execution policy `Restricted`/`AllSigned`: own PowerShell scripts will not run, so L3/F4 are closed even with the modules installed.
+- `TLS: certificate not trusted`: the network answered, but Python does not trust the company's certificate. Python tools would need it configured.
+- All reachable and modules present: L3/F4 depend only on an app registration. That is a request to IT, so write it down as an option, not a result.
+
+### 2. SharePoint probe (5 min)
+
+On the team's SharePoint site: F12 -> Console -> paste `sharepoint-probe.js` -> Enter. If F12 does not open, write that down: L1 and L2 are then closed (manual check M7).
+
+Then, if the read-only part shows `May create lists: PASS`:
+
+```
+await AAProbe.writeTest()        // L1: list, two columns, item, update; then the list goes to the recycle bin
+await AAProbe.siteScriptTest()   // L2: the same as a site script (needs site owner)
+copy(AAProbe.report())           // report to the clipboard
+```
+
+### 3. Manual checks in the portals (10 min)
+
+| # | Where | What to do | Note down |
+|---|---|---|---|
+| M1 | make.powerautomate.com -> My flows | Is there **Import -> Import Package (Legacy)**? Export any own flow as *Package (.zip)*, then import it again as **Create as new** | visible / import works / error text |
+| M2 | make.powerautomate.com -> Solutions | Is **Solutions** in the menu? May you create a solution (**+ New solution**)? Is **Import solution** there? | yes / no per item |
+| M3 | Flow designer | Right-click an action -> **Copy action**, paste into Notepad | is it JSON text? (yes/no) |
+| M4 | Flow designer | Add an action, search **Power Automate Management**. Is it offered? Add **Create Flow**: is there a field for the flow definition? | offered / blocked by policy (error text) / definition field yes/no |
+| M5 | make.powerautomate.com -> gear -> **Session details** | Is there an **Instance url**? Which environment is selected (default or another)? | instance url yes/no (do not write the address down); default yes/no |
+| M6 | SharePoint list -> **Integrate -> Power Automate** | Can a flow be created from the list? Lists: **+ New -> From Excel** | yes / no |
+| M7 | Edge | Does F12 open the developer tools? May you paste into the console? | yes / no |
+
+### 4. Package import with our own definition (F1b, 5 min, only if M1 worked)
+
+```
+python diagnostics\\automation\\scripts\\patch_flow_package.py <exported>.zip diagnostics\\automation\\flows\\probe-minimal.json probe.zip
+```
+
+Import `probe.zip` as **Create as new**. Does the flow "ZZ Automation probe - minimal" appear, and can it be turned on and run? Delete it afterwards.
+
+### 5. Flow factory (F2, 10 min, only if M4 offers the connector)
+
+Build this one flow by hand. It is the only one that would ever have to be clicked together:
+
+1. **Instant cloud flow**, trigger *Manually trigger a flow*, one text input `definitionJson`.
+2. Action **Power Automate Management -> Create Flow**:
+   - Environment: the current one (pick it from the list).
+   - Flow Display Name: `ZZ Automation probe - factory`
+   - Flow Definition: expression `json(triggerBody()['text'])?['definition']`
+   - Flow State: `Stopped`
+3. Save, run it, and paste the content of `flows/probe-minimal.json` as `definitionJson`.
+
+Pass: a second flow "ZZ Automation probe - factory" appears in My flows and can be turned on. Delete both afterwards (or keep the factory if the result is good).
+
+Second step, only if the first passed: the same with `flows/probe-sharepoint.json`. First add **List My Connections** and put the name of your SharePoint connection in place of `__SHAREPOINT_CONNECTION__`, and the site address in place of `__SITE_URL__` (with `replace()` in the expression, or by hand in the text). Pass: the created flow runs and lists the site's lists. This shows that flows with real connectors can be created from files too.
+
+### 6. Dataverse probe (F3, 5 min, only if M5 shows an instance url)
+
+Open the instance url in Edge, F12 -> Console -> paste `dataverse-probe.js`. Then:
+
+```
+await AAFlowProbe.writeTest()    // creates a draft flow, turns it on and off, deletes it
+copy(AAFlowProbe.report())
+```
+
+## What the results mean for the Approval Desk
+
+| Highest rung | What it means |
+|---|---|
+| F0 only | Every flow is clicked together from a guide. Keep the number of flows small (approval, reminder, identity stamp) and the guides exact |
+| F1b | Flows travel as files. The repository can hold the definitions; the installer or a short step creates the package. One import per flow and environment |
+| F2 | **The best case without IT:** one flow is built by hand, every other flow comes from a file. With a trigger on a folder (`flow-definitions/`) the tool could deliver its own flows through the synced folder |
+| F3 | Like F2, but through the documented API and with solutions. Needs Dataverse; flows are solution-aware and can move between environments |
+| F4 | Full automation, also from a pipeline. Needs an app registration, i.e. an IT request with a reason |
+
+For lists the same holds: **L1 is enough** for the Approval Desk (`fallback-lists/provision-lists.js` already does it); L2 makes the setup declarative and re-applyable.
+
+## Privacy
+
+- No tokens, passwords or secrets are read, stored or sent, by any part of the check.
+- Reports hold yes/no, counts, versions and HTTP status codes. No names, e-mail addresses, host names, tenant or environment ids. Check the copied report before sending it anywhere anyway.
+- Write tests create objects named `ZZ_AutomationProbe_*` / `ZZ Automation probe *` and remove them at the end. If a test stops halfway, the read-only part reports leftovers.
+'''
+
+FILES['diagnostics/automation/dataverse-probe.js'] = '''/*
+ * Automation check - Dataverse probe for Power Automate (browser console)
+ * ------------------------------------------------------------------------
+ * Answers: can cloud flows be created by script in this environment, through
+ * the supported route (Dataverse Web API, table "workflow", category 5)?
+ *
+ * Microsoft documents this route in "Work with cloud flows using code". The
+ * older API at api.flow.microsoft.com is not supported by Microsoft and is
+ * deliberately not used here.
+ *
+ * Only works if the Power Automate environment has a Dataverse database.
+ *
+ * How to run
+ *   1. Find the environment's Dataverse address: make.powerautomate.com ->
+ *      gear icon (top right) -> Session details -> "Instance url"
+ *      (looks like https://<name>.crm<N>.dynamics.com). No instance url = no
+ *      Dataverse = this probe does not apply (note that in RESULTS.md).
+ *   2. Open that address in Edge and sign in. Any page of it is fine.
+ *   3. F12 -> Console. Paste this whole file, press Enter.
+ *   4. The read-only checks run at once. Nothing is created or changed.
+ *   5. Optional write test (creates a flow "ZZ Automation probe <time>" with a
+ *      manual trigger and one Compose step, turns it on and off, deletes it):
+ *          await AAFlowProbe.writeTest()
+ *   6. Copy the report:  copy(AAFlowProbe.report())
+ *
+ * Privacy
+ *   - Uses only your own browser session on this Dataverse address.
+ *   - Reads no tokens, passwords or secrets. The report holds no names, ids,
+ *     e-mail addresses or host names: only yes/no, counts and HTTP status codes.
+ */
+(function () {
+  'use strict';
+
+  const API = location.origin + '/api/data/v9.2/';
+  const results = [];
+  const started = new Date().toISOString();
+
+  function httpError(r, what, body) {
+    let msg = \'';
+    try { msg = JSON.parse(body).error.message; } catch (e) { /* not JSON */ }
+    const err = new Error(what + ': HTTP ' + r.status + (msg ? ' - ' + msg.slice(0, 160) : \''));
+    err.status = r.status;
+    err.short = 'HTTP ' + r.status + (msg ? ' - ' + msg.slice(0, 160) : \'');
+    return err;
+  }
+
+  async function dv(method, path, body) {
+    const headers = { Accept: 'application/json', 'OData-MaxVersion': '4.0', 'OData-Version': '4.0' };
+    const opts = { method, credentials: 'include', headers };
+    if (body !== undefined) { headers['Content-Type'] = 'application/json; charset=utf-8'; opts.body = JSON.stringify(body); }
+    const r = await fetch(API + path, opts);
+    const text = await r.text();
+    if (!r.ok) throw httpError(r, method + ' ' + path.split('?')[0], text);
+    return { json: text ? JSON.parse(text) : {}, headers: r.headers };
+  }
+
+  function record(id, label, outcome, detail) {
+    results.push({ id, label, outcome, detail: detail || \'' });
+    console.log('[' + outcome + '] ' + label + (detail ? ' - ' + detail : \''));
+  }
+  async function check(id, label, fn) {
+    try {
+      const out = await fn();
+      record(id, label, out && out.outcome ? out.outcome : 'PASS', out && out.detail);
+      return true;
+    } catch (e) {
+      record(id, label, 'FAIL', e.short || String(e.message || e).slice(0, 160));
+      return false;
+    }
+  }
+
+  // ------------------------------------------------------------ read-only checks
+  async function readChecks() {
+    const isDv = /\\.dynamics\\.com$/i.test(location.hostname) || !!(window.AAFlowProbeOptions && window.AAFlowProbeOptions.anyHost);
+    record('dv.host', 'Page is a Dataverse address', isDv ? 'PASS' : 'FAIL',
+      isDv ? \'' : 'open the Instance url from Session details, then paste again');
+    if (!isDv) return;
+
+    const ok = await check('dv.whoami', 'Dataverse Web API reachable with the browser session (WhoAmI)', async () => {
+      await dv('GET', 'WhoAmI');
+    });
+    if (!ok) return;
+
+    await check('dv.flows', 'Cloud flows visible in this environment (solution-aware)', async () => {
+      const r = await dv('GET', 'workflows?$select=workflowid&$filter=category eq 5&$top=200');
+      return { outcome: 'INFO', detail: r.json.value.length + (r.json.value.length === 200 ? '+' : \'') };
+    });
+
+    await check('dv.connrefs', 'Connection references (connector: count)', async () => {
+      const r = await dv('GET', 'connectionreferences?$select=connectorid&$top=500');
+      const counts = {};
+      r.json.value.forEach(c => { const k = String(c.connectorid || \'').split('/').pop() || '?'; counts[k] = (counts[k] || 0) + 1; });
+      const keys = Object.keys(counts).sort();
+      return { outcome: 'INFO', detail: keys.length ? keys.map(k => k + ': ' + counts[k]).join(', ') : 'none' };
+    });
+
+    await check('dv.solutions', 'Unmanaged solutions visible (place for solution-aware flows)', async () => {
+      const r = await dv('GET', 'solutions?$select=uniquename&$filter=isvisible eq true and ismanaged eq false&$top=200');
+      return { outcome: 'INFO', detail: String(r.json.value.length) };
+    });
+  }
+
+  // ------------------------------------------------------------ write test (opt-in)
+  function clientdata() {
+    return JSON.stringify({
+      properties: {
+        connectionReferences: {},
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          parameters: {
+            $connections: { defaultValue: {}, type: 'Object' },
+            $authentication: { defaultValue: {}, type: 'SecureObject' },
+          },
+          triggers: { manual: { type: 'Request', kind: 'Button', inputs: { schema: { type: 'object', properties: {}, required: [] } } } },
+          actions: { Compose_probe: { runAfter: {}, type: 'Compose', inputs: 'automation probe' } },
+        },
+      },
+      schemaVersion: '1.0.0.0',
+    });
+  }
+
+  async function writeTest() {
+    const name = 'ZZ Automation probe ' + new Date().toISOString().slice(0, 16).replace('T', ' ');
+    console.log('Write test with flow "' + name + '" (deleted at the end)');
+    let id = null;
+    await check('dv.w.create', 'Create a cloud flow by script (POST workflows, category 5)', async () => {
+      const r = await dv('POST', 'workflows', { category: 5, type: 1, primaryentity: 'none', name, description: 'Automation probe - safe to delete', clientdata: clientdata() });
+      const loc = r.headers.get('OData-EntityId') || \'';
+      id = (loc.match(/\\(([0-9a-f-]{36})\\)/i) || [])[1] || null;
+      return { detail: id ? 'created as draft (off)' : 'created, but no id returned' };
+    });
+    if (!id) return report();
+    await check('dv.w.on', 'Turn the flow on (statecode 1)', async () => {
+      await dv('PATCH', 'workflows(' + id + ')', { statecode: 1, statuscode: 2 });
+    });
+    await check('dv.w.off', 'Turn the flow off again', async () => {
+      await dv('PATCH', 'workflows(' + id + ')', { statecode: 0, statuscode: 1 });
+    });
+    await check('dv.w.delete', 'Delete the probe flow', async () => {
+      await dv('DELETE', 'workflows(' + id + ')');
+    });
+    return report();
+  }
+
+  function report() {
+    return [
+      '## Dataverse probe - ' + started.slice(0, 10),
+      \'',
+      '| Check | Result | Detail |',
+      '|---|---|---|',
+    ].concat(results.map(r => '| ' + r.label + ' | ' + r.outcome + ' | ' + String(r.detail).replace(/\\|/g, '/') + ' |')).join('\\n');
+  }
+
+  window.AAFlowProbe = { writeTest, report, results };
+  window.AAFlowProbe.ready = readChecks().then(() => {
+    console.log('\\nRead-only checks done. Optional: await AAFlowProbe.writeTest()');
+    console.log('Copy the report with: copy(AAFlowProbe.report())');
+    return report();
+  });
+})();
+'''
+
+FILES['diagnostics/automation/flows/probe-minimal.json'] = '''{
+  "displayName": "ZZ Automation probe - minimal",
+  "connectionReferences": {},
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+      "$connections": { "defaultValue": {}, "type": "Object" },
+      "$authentication": { "defaultValue": {}, "type": "SecureObject" }
+    },
+    "triggers": {
+      "manual": {
+        "type": "Request",
+        "kind": "Button",
+        "inputs": { "schema": { "type": "object", "properties": {}, "required": [] } }
+      }
+    },
+    "actions": {
+      "Compose_probe": { "runAfter": {}, "type": "Compose", "inputs": "automation probe" }
+    }
+  }
+}
+'''
+
+FILES['diagnostics/automation/flows/probe-sharepoint.json'] = '''{
+  "displayName": "ZZ Automation probe - SharePoint",
+  "connectionReferences": {
+    "shared_sharepointonline": {
+      "connectionName": "__SHAREPOINT_CONNECTION__",
+      "source": "Embedded",
+      "id": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+      "tier": "NotSpecified"
+    }
+  },
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+      "$connections": { "defaultValue": {}, "type": "Object" },
+      "$authentication": { "defaultValue": {}, "type": "SecureObject" }
+    },
+    "triggers": {
+      "manual": {
+        "type": "Request",
+        "kind": "Button",
+        "inputs": { "schema": { "type": "object", "properties": {}, "required": [] } }
+      }
+    },
+    "actions": {
+      "Get_lists": {
+        "runAfter": {},
+        "type": "OpenApiConnection",
+        "inputs": {
+          "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetTables",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": { "dataset": "__SITE_URL__" },
+          "authentication": "@parameters('$authentication')"
+        }
+      }
+    }
+  }
+}
+'''
+
+FILES['diagnostics/automation/scripts/local_tooling_check.py'] = '''"""Automation check - local tooling (Python standard library only, 3.8+).
+
+Answers: could SharePoint lists and Power Automate flows be scripted from
+this machine *outside* the browser (PowerShell modules, CLIs, Python SDKs),
+and does the network let those tools reach Microsoft's endpoints?
+
+It only looks. It installs nothing, signs in nowhere and changes no settings.
+The report holds no user name, machine name, paths or internal host names:
+only versions, yes/no and HTTP status codes.
+
+Run:   python diagnostics/automation/scripts/local_tooling_check.py
+Output: a table on screen and _diagnostics/automation-local-<date>.json
+"""
+import datetime as dt
+import importlib.util
+import json
+import os
+import platform
+import shutil
+import ssl
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+TIMEOUT = 12
+
+# Public Microsoft and package endpoints. Any HTTP answer (also 401/403/404)
+# means the network lets the request through; only no answer means blocked.
+ENDPOINTS = [
+    ("Entra ID sign-in", "https://login.microsoftonline.com/common/v2.0/.well-known/openid-configuration"),
+    ("Microsoft Graph", "https://graph.microsoft.com/v1.0/"),
+    ("Dataverse discovery", "https://globaldisco.crm.dynamics.com/api/discovery/v2.0/Instances"),
+    ("Power Platform API", "https://api.powerplatform.com/"),
+    ("Power Automate legacy API (unsupported)", "https://api.flow.microsoft.com/"),
+    ("PowerShell Gallery", "https://www.powershellgallery.com/api/v2/"),
+    ("NuGet (pac CLI as dotnet tool)", "https://api.nuget.org/v3/index.json"),
+    ("PyPI (msal)", "https://pypi.org/simple/msal/"),
+    ("npm registry (CLI for Microsoft 365)", "https://registry.npmjs.org/@pnp%2fcli-microsoft365"),
+]
+
+PS_MODULES = [
+    "PnP.PowerShell",
+    "Microsoft.Online.SharePoint.PowerShell",
+    "Microsoft.Graph.Authentication",
+    "Microsoft.PowerApps.PowerShell",
+    "Microsoft.PowerApps.Administration.PowerShell",
+    "Microsoft.Xrm.Data.PowerShell",
+]
+
+CLIS = ["pac", "az", "m365", "node", "npm", "dotnet", "git", "pwsh", "powershell", "winget", "code"]
+
+PY_PACKAGES = ["msal", "azure.identity", "office365", "requests"]
+
+
+def run(cmd, timeout=TIMEOUT * 3):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, (p.stdout or "").strip(), (p.stderr or "").strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, "", type(e).__name__
+
+
+def powershell_exe():
+    for name in ("powershell", "pwsh"):
+        if shutil.which(name):
+            return name
+    return None
+
+
+def ps(exe, script):
+    return run([exe, "-NoProfile", "-NonInteractive", "-Command", script])
+
+
+def check_powershell():
+    exe = powershell_exe()
+    if not exe:
+        return {"available": False}
+    out = {"available": True, "exe": exe}
+    _, v, _ = ps(exe, "$PSVersionTable.PSVersion.ToString()")
+    out["version"] = v or "?"
+    _, lm, _ = ps(exe, "$ExecutionContext.SessionState.LanguageMode")
+    out["language_mode"] = lm or "?"  # ConstrainedLanguage = AppLocker/WDAC restricts scripts
+    _, pol, _ = ps(exe, "Get-ExecutionPolicy -List | ForEach-Object { \\"$($_.Scope)=$($_.ExecutionPolicy)\\" }")
+    out["execution_policy"] = [x for x in pol.splitlines() if x.strip()]
+    _, eff, _ = ps(exe, "Get-ExecutionPolicy")
+    out["effective_policy"] = eff or "?"
+    mods = {}
+    for m in PS_MODULES:
+        _, v, _ = ps(exe, f"(Get-Module -ListAvailable -Name '{m}' | Sort-Object Version -Descending | Select-Object -First 1).Version.ToString()")
+        mods[m] = v or None
+    out["modules"] = mods
+    return out
+
+
+def check_clis():
+    found = {}
+    for c in CLIS:
+        p = shutil.which(c)
+        if not p:
+            found[c] = None
+            continue
+        code, v, err = run([p, "--version"], timeout=20)
+        first = (v or err).splitlines()[0][:60] if (v or err) else ""
+        found[c] = first or "found"
+    return found
+
+
+def check_python():
+    pkgs = {}
+    for name in PY_PACKAGES:
+        try:
+            pkgs[name] = importlib.util.find_spec(name) is not None
+        except (ImportError, ValueError):
+            pkgs[name] = False
+    mirror = bool(os.environ.get("PIP_INDEX_URL")) or bool(run([sys.executable, "-m", "pip", "config", "list"])[1])
+    return {"version": platform.python_version(), "packages": pkgs, "pip_mirror_configured": mirror}
+
+
+def probe_python(url):
+    """Python's own HTTP stack with the system proxy settings (no proxy auth)."""
+    req = urllib.request.Request(url, method="GET", headers={"User-Agent": "automation-check/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT, context=ssl.create_default_context()) as r:
+            return str(r.status)
+    except urllib.error.HTTPError as e:
+        return str(e.code)
+    except urllib.error.URLError as e:
+        reason = e.reason
+        if isinstance(reason, ssl.SSLError):
+            return "TLS: certificate not trusted"
+        return "no answer (" + type(reason).__name__ + ")"
+    except Exception as e:  # noqa: BLE001 - report anything as blocked
+        return "no answer (" + type(e).__name__ + ")"
+
+
+def probe_powershell(exe, url):
+    """Windows HTTP stack with the signed-in user's proxy credentials."""
+    script = (
+        "try { (Invoke-WebRequest -Uri '" + url + "' -UseBasicParsing -UseDefaultCredentials "
+        "-TimeoutSec " + str(TIMEOUT) + ").StatusCode } catch { "
+        "if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } "
+        "else { 'no answer (' + $_.Exception.GetType().Name + ')' } }"
+    )
+    script = "[Net.WebRequest]::DefaultWebProxy.Credentials = [Net.CredentialCache]::DefaultCredentials; " + script
+    _, out, err = ps(exe, script)
+    return out or ("no answer (" + (err[:40] or "?") + ")")
+
+
+def reachable(status):
+    """The network answered. 'TLS: certificate not trusted' counts: the server was reached, but
+    Python's certificate store does not trust the chain (company TLS inspection, or on macOS the
+    python.org build without its certificates installed)."""
+    return (status.isdigit() and status != "407") or status.startswith("TLS")
+
+
+def main():
+    print("Automation check - local tooling. Looking only; nothing is installed or changed.\\n")
+    report = {
+        "check": "automation-local",
+        "at": dt.datetime.now().isoformat(timespec="seconds"),
+        "os": platform.system() + " " + platform.release(),
+        "python": check_python(),
+        "powershell": check_powershell(),
+        "clis": check_clis(),
+        "network": [],
+    }
+    exe = report["powershell"].get("exe") if report["powershell"].get("available") else None
+    for label, url in ENDPOINTS:
+        row = {"endpoint": label, "python": probe_python(url)}
+        if exe:
+            row["powershell"] = probe_powershell(exe, url)
+        report["network"].append(row)
+
+    # ---------------------------------------------------------------- summary
+    pyi = report["python"]
+    print(f"OS: {report['os']}    Python: {pyi['version']}")
+    print("Python packages: " + ", ".join(f"{k}={'yes' if v else 'no'}" for k, v in pyi["packages"].items())
+          + f"    pip mirror configured: {'yes' if pyi['pip_mirror_configured'] else 'no'}")
+    psr = report["powershell"]
+    if psr.get("available"):
+        print(f"PowerShell {psr['version']}  language mode: {psr['language_mode']}  effective execution policy: {psr['effective_policy']}")
+        for m, v in psr["modules"].items():
+            print(f"  module {m:48s} {v or '-'}")
+    else:
+        print("PowerShell: not found")
+    print("Command-line tools: " + ", ".join(f"{k}={'yes' if v else '-'}" for k, v in report["clis"].items()))
+    print("\\nNetwork (any HTTP code = reachable; 407 = proxy wants credentials;")
+    print("         'TLS: certificate not trusted' = reached, but Python tools need the company CA configured):")
+    print(f"  {'endpoint':42s} {'python':30s} {'powershell':28s}")
+    for row in report["network"]:
+        print(f"  {row['endpoint']:42s} {row['python']:30s} {row.get('powershell', '-'):28s}")
+
+    # ---------------------------------------------------------------- verdict
+    net = {r["endpoint"]: r for r in report["network"]}
+    def ok(label):
+        r = net[label]
+        return reachable(r["python"]) or reachable(r.get("powershell", ""))
+    has_pnp = bool(psr.get("modules", {}).get("PnP.PowerShell")) if psr.get("available") else False
+    can_ps_scripts = psr.get("available") and psr.get("language_mode") == "FullLanguage" and \\
+        psr.get("effective_policy", "").lower() not in ("restricted", "allsigned")
+    verdict = {
+        "signin_endpoint_reachable": ok("Entra ID sign-in"),
+        "graph_reachable": ok("Microsoft Graph"),
+        "dataverse_reachable": ok("Dataverse discovery"),
+        "package_install_possible": ok("PowerShell Gallery") or ok("PyPI (msal)") or ok("npm registry (CLI for Microsoft 365)"),
+        "unsigned_ps_scripts_allowed": bool(can_ps_scripts),
+        "pnp_installed": has_pnp,
+    }
+    report["verdict"] = verdict
+    print("\\nVerdict (local route): " + ", ".join(f"{k}={'yes' if v else 'no'}" for k, v in verdict.items()))
+    print("Note: even with everything reachable, a script outside the browser must sign in through an app")
+    print("registration in Entra ID. Whether one exists or may be requested is a question for IT, not for this check.")
+
+    out_dir = ROOT / "_diagnostics"
+    out_dir.mkdir(exist_ok=True)
+    target = out_dir / f"automation-local-{dt.date.today().isoformat()}.json"
+    target.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(f"\\nSaved: _diagnostics/{target.name}")
+    if os.name == "nt" and sys.stdin and sys.stdin.isatty():
+        input("\\nPress Enter to close.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+'''
+
+FILES['diagnostics/automation/scripts/patch_flow_package.py'] = '''"""Put a flow definition into an exported flow package (.zip), ready for
+"Import Package (Legacy)" in Power Automate. Python standard library only.
+
+Why: the package format is not documented. Instead of guessing it, export any
+flow of your own once (My flows -> ... -> Export -> Package (.zip)); this script
+keeps everything in that package and only swaps the flow's definition (and,
+if given, its display name and connection references). The package format then
+always matches what the tenant itself produces.
+
+Usage:
+  python patch_flow_package.py EXPORTED.zip DEFINITION.json OUT.zip [--name "Display name"]
+
+DEFINITION.json is either a bare workflow definition ({"$schema": ..., "triggers": ...,
+"actions": ...}) or {"definition": {...}, "connectionReferences": {...}, "displayName": "..."}
+as in ../flows/*.json.
+"""
+import argparse
+import json
+import sys
+import zipfile
+
+
+def load_definition(path):
+    with open(path, encoding="utf-8") as f:
+        doc = json.load(f)
+    if "triggers" in doc and "actions" in doc:
+        return {"definition": doc}
+    if "definition" not in doc:
+        raise SystemExit(f"{path}: neither a workflow definition nor an object with 'definition'")
+    return doc
+
+
+def patch(src, definition_path, out, name=None):
+    new = load_definition(definition_path)
+    display = name or new.get("displayName")
+    patched = []
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+        for info in zin.infolist():
+            data = zin.read(info.filename)
+            parts = info.filename.replace("\\\\", "/").split("/")
+            if len(parts) == 4 and parts[0] == "Microsoft.Flow" and parts[1] == "flows" and parts[3] == "definition.json":
+                doc = json.loads(data.decode("utf-8-sig"))
+                props = doc.setdefault("properties", {})
+                props["definition"] = new["definition"]
+                if "connectionReferences" in new:
+                    props["connectionReferences"] = new["connectionReferences"]
+                if display:
+                    props["displayName"] = display
+                data = json.dumps(doc, indent=2).encode("utf-8")
+                patched.append(info.filename)
+            elif display and parts == ["manifest.json"]:
+                doc = json.loads(data.decode("utf-8-sig"))
+                for res in (doc.get("resources") or {}).values():
+                    if res.get("type") == "Microsoft.Flow/flows" and isinstance(res.get("details"), dict):
+                        res["details"]["displayName"] = display
+                data = json.dumps(doc, indent=2).encode("utf-8")
+            zout.writestr(info, data)
+    if len(patched) != 1:
+        raise SystemExit(f"expected exactly one flow in the package, found {len(patched)}")
+    return patched[0]
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\\n\\n")[0])
+    ap.add_argument("package")
+    ap.add_argument("definition")
+    ap.add_argument("out")
+    ap.add_argument("--name", help="new display name for the flow")
+    a = ap.parse_args(argv)
+    where = patch(a.package, a.definition, a.out, a.name)
+    print(f"wrote {a.out} (definition replaced in {where})")
+    print("Import: make.powerautomate.com -> My flows -> Import -> Import Package (Legacy) -> Create as new")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+'''
+
+FILES['diagnostics/automation/sharepoint-probe.js'] = '''/*
+ * Automation check - SharePoint probe (browser console)
+ * ------------------------------------------------------
+ * Answers: how far can SharePoint lists be created and changed by script
+ * from this machine, with this account, on this site?
+ *
+ * How to run
+ *   1. Open the SharePoint site in Edge (any page of the site, e.g. Site contents).
+ *   2. F12 -> Console. Paste this whole file, press Enter.
+ *      (Edge may ask you to type "allow pasting" first - a browser safety prompt.)
+ *   3. The read-only checks run at once. Nothing is created or changed.
+ *   4. Optional write test (creates one list "ZZ_AutomationProbe_<time>", adds a
+ *      column and an item, then moves the list to the site's recycle bin):
+ *          await AAProbe.writeTest()
+ *      Optional declarative test (same, via a site script; needs site owner):
+ *          await AAProbe.siteScriptTest()
+ *   5. Copy the report:  copy(AAProbe.report())   and paste it into
+ *      a note or into the chat.
+ *
+ * Privacy
+ *   - Uses only your own browser session against this site (SharePoint REST API).
+ *   - Reads no tokens, passwords or secrets. The report holds no names, e-mail
+ *     addresses or host names: only yes/no, counts and HTTP status codes.
+ */
+(function () {
+  'use strict';
+
+  const results = [];
+  const started = new Date().toISOString();
+
+  // ------------------------------------------------------------ site + http
+  function siteUrl() {
+    const ctx = window._spPageContextInfo;
+    if (ctx && ctx.webAbsoluteUrl) return ctx.webAbsoluteUrl.replace(/\\/$/, \'');
+    const m = location.pathname.match(/^\\/(sites|teams)\\/[^/]+/i);
+    return location.origin + (m ? m[0] : \'');
+  }
+  const SITE = siteUrl();
+
+  let digest = null;
+  async function getDigest() {
+    if (digest) return digest;
+    const r = await fetch(SITE + '/_api/contextinfo', {
+      method: 'POST', credentials: 'include',
+      headers: { Accept: 'application/json;odata=nometadata' },
+    });
+    if (!r.ok) throw httpError(r, 'contextinfo');
+    digest = (await r.json()).FormDigestValue;
+    return digest;
+  }
+
+  function httpError(r, what) {
+    const e = new Error(what + ': HTTP ' + r.status);
+    e.status = r.status;
+    return e;
+  }
+
+  async function sp(method, path, body, extraHeaders) {
+    const headers = Object.assign({ Accept: 'application/json;odata=nometadata' }, extraHeaders || {});
+    const opts = { method: method === 'GET' ? 'GET' : 'POST', credentials: 'include', headers };
+    if (method !== 'GET') {
+      headers['X-RequestDigest'] = await getDigest();
+      if (method !== 'POST') { headers['X-HTTP-Method'] = method; headers['IF-MATCH'] = '*'; }
+      if (body !== undefined) {
+        headers['Content-Type'] = body && body.__metadata ? 'application/json;odata=verbose' : 'application/json;odata=nometadata';
+        opts.body = JSON.stringify(body);
+      }
+    }
+    const r = await fetch(SITE + path, opts);
+    if (!r.ok) throw httpError(r, method + ' ' + path.split('?')[0]);
+    const text = await r.text();
+    return text ? JSON.parse(text) : {};
+  }
+
+  // ------------------------------------------------------------ reporting
+  function record(id, label, outcome, detail) {
+    const row = { id, label, outcome, detail: detail || \'' };
+    results.push(row);
+    const mark = { PASS: 'PASS', FAIL: 'FAIL', INFO: 'INFO', SKIP: 'SKIP' }[outcome] || outcome;
+    console.log('[' + mark + '] ' + label + (detail ? ' - ' + detail : \''));
+    return row;
+  }
+  async function check(id, label, fn) {
+    try {
+      const out = await fn();
+      return record(id, label, out && out.outcome ? out.outcome : 'PASS', out && out.detail);
+    } catch (e) {
+      return record(id, label, 'FAIL', e.status ? 'HTTP ' + e.status : String(e.message || e).slice(0, 120));
+    }
+  }
+
+  // SP.PermissionKind values (bit = kind - 1) in EffectiveBasePermissions {High, Low}
+  const PERM = { AddListItems: 2, EditListItems: 3, DeleteListItems: 4, ManageLists: 12, AddAndCustomizePages: 19, ManagePermissions: 26, ManageWeb: 31, UseRemoteAPIs: 38 };
+  function hasPerm(mask, kind) {
+    const bit = kind - 1;
+    const word = bit < 32 ? Number(mask.Low) : Number(mask.High);
+    return Math.floor(word / Math.pow(2, bit % 32)) % 2 === 1;
+  }
+
+  // ------------------------------------------------------------ read-only checks
+  async function readChecks() {
+    const isSp = /\\.sharepoint\\.com$/i.test(location.hostname) || !!window._spPageContextInfo;
+    record('sp.host', 'Page is a SharePoint page', isSp ? 'PASS' : 'INFO', isSp ? \'' : 'not a sharepoint.com host - results may not apply');
+
+    await check('sp.rest', 'SharePoint REST reachable with the browser session', async () => {
+      const w = await sp('GET', '/_api/web?$select=WebTemplate,Configuration');
+      return { detail: 'site template ' + w.WebTemplate + '#' + w.Configuration + ' (GROUP = team site with M365 group, SITEPAGEPUBLISHING = communication site)' };
+    });
+
+    await check('sp.admin', 'Site collection admin', async () => {
+      const u = await sp('GET', '/_api/web/currentuser?$select=IsSiteAdmin');
+      return { outcome: 'INFO', detail: u.IsSiteAdmin ? 'yes' : 'no' };
+    });
+
+    await check('sp.perms', 'Effective permissions on the site', async () => {
+      const p = await sp('GET', '/_api/web/effectivebasepermissions');
+      const mask = p.EffectiveBasePermissions || p;
+      const names = Object.keys(PERM).map(k => k + '=' + (hasPerm(mask, PERM[k]) ? 'yes' : 'no'));
+      const canLists = hasPerm(mask, PERM.ManageLists);
+      record('sp.perms.lists', 'May create lists (ManageLists)', canLists ? 'PASS' : 'FAIL', canLists ? \'' : 'ask the site owner for Edit or Owner');
+      record('sp.perms.script', 'Custom script allowed on this site (AddAndCustomizePages)', 'INFO',
+        hasPerm(mask, PERM.AddAndCustomizePages) ? 'yes - .aspx/.html in libraries may render' : 'no - NoScript site; scripts only from the console or files opened locally');
+      return { outcome: 'INFO', detail: names.join(', ') };
+    });
+
+    await check('sp.lists', 'Lists visible on the site', async () => {
+      const r = await sp('GET', '/_api/web/lists?$filter=Hidden eq false&$select=Title&$top=500');
+      const titles = (r.value || []).map(l => l.Title);
+      const aa = titles.filter(t => /^AA_/.test(t));
+      const probes = titles.filter(t => /^ZZ_AutomationProbe_/.test(t));
+      return { outcome: 'INFO', detail: titles.length + ' lists; AA_* present: ' + (aa.length ? aa.join(' ') : 'none') + (probes.length ? '; leftover probe lists: ' + probes.length : \'') };
+    });
+
+    await check('sp.digest', 'Write token (form digest) can be fetched', async () => {
+      await getDigest();
+    });
+
+    await check('sp.designs', 'Site designs readable (declarative provisioning)', async () => {
+      const r = await sp('POST', '/_api/Microsoft.SharePoint.Utilities.WebTemplateExtensions.SiteScriptUtility.GetSiteDesigns', {});
+      return { outcome: 'INFO', detail: (r.value || []).length + ' site designs offered to you' };
+    });
+
+    await check('sp.listscript', 'A list schema can be exported as a site script (GetSiteScriptFromList)', async () => {
+      const r = await sp('GET', "/_api/web/lists?$filter=Hidden eq false and BaseTemplate eq 100&$select=RootFolder/ServerRelativeUrl&$expand=RootFolder&$top=1");
+      const first = (r.value || [])[0];
+      if (!first) return { outcome: 'SKIP', detail: 'no custom list on this site to export' };
+      const listUrl = location.origin + first.RootFolder.ServerRelativeUrl;
+      const out = await sp('POST', '/_api/Microsoft.SharePoint.Utilities.WebTemplateExtensions.SiteScriptUtility.GetSiteScriptFromList', { listUrl });
+      const json = typeof out.value === 'string' ? out.value : JSON.stringify(out);
+      return { detail: 'site script JSON of ' + json.length + ' characters' };
+    });
+  }
+
+  // ------------------------------------------------------------ write tests (opt-in)
+  const stamp = () => new Date().toISOString().replace(/[-:T]/g, \'').slice(0, 14);
+  const lp = t => "/_api/web/lists/getbytitle('" + t.replace(/'/g, "\''") + "')";
+
+  async function writeTest() {
+    const title = 'ZZ_AutomationProbe_' + stamp();
+    console.log('Write test with list ' + title + ' (moved to the recycle bin at the end)');
+    let created = false;
+    await check('sp.w.list', 'Create a list via REST', async () => {
+      await sp('POST', '/_api/web/lists', { __metadata: { type: 'SP.List' }, BaseTemplate: 100, Title: title, Description: 'Automation probe - safe to delete' });
+      created = true;
+    });
+    if (!created) return report();
+    await check('sp.w.field', 'Add a text column', async () => {
+      await sp('POST', lp(title) + '/fields', { __metadata: { type: 'SP.FieldText' }, FieldTypeKind: 2, Title: 'ProbeText', StaticName: 'ProbeText' });
+    });
+    await check('sp.w.fieldxml', 'Add a choice column from schema XML (createfieldasxml)', async () => {
+      const xml = '<Field Type="Choice" DisplayName="ProbeStatus" Name="ProbeStatus" Format="Dropdown"><CHOICES><CHOICE>Open</CHOICE><CHOICE>Done</CHOICE></CHOICES></Field>';
+      await sp('POST', lp(title) + '/fields/createfieldasxml', { parameters: { __metadata: { type: 'SP.XmlSchemaFieldCreationInformation' }, SchemaXml: xml, Options: 0 } });
+    });
+    let itemId = null;
+    await check('sp.w.item', 'Add an item', async () => {
+      const meta = await sp('GET', lp(title) + '?$select=ListItemEntityTypeFullName');
+      const it = await sp('POST', lp(title) + '/items', { __metadata: { type: meta.ListItemEntityTypeFullName }, Title: 'probe', ProbeText: 'hello' });
+      itemId = it.Id || (it.d && it.d.Id) || null;
+    });
+    await check('sp.w.read', 'Read the item back', async () => {
+      const r = await sp('GET', lp(title) + '/items?$select=Id,Title,ProbeText&$top=5');
+      const ok = (r.value || []).some(x => x.ProbeText === 'hello');
+      return { outcome: ok ? 'PASS' : 'FAIL', detail: ok ? \'' : 'item not found' };
+    });
+    await check('sp.w.update', 'Update the item (MERGE)', async () => {
+      if (!itemId) return { outcome: 'SKIP', detail: 'no item id' };
+      const meta = await sp('GET', lp(title) + '?$select=ListItemEntityTypeFullName');
+      await sp('MERGE', lp(title) + '/items(' + itemId + ')', { __metadata: { type: meta.ListItemEntityTypeFullName }, ProbeText: 'updated' });
+    });
+    await check('sp.w.recycle', 'Move the probe list to the recycle bin', async () => {
+      await sp('POST', lp(title) + '/recycle');
+    });
+    return report();
+  }
+
+  async function siteScriptTest() {
+    const title = 'ZZ_AutomationProbe_SS_' + stamp();
+    const script = {
+      $schema: 'https://developer.microsoft.com/json-schemas/sp/site-design-script-actions.schema.json',
+      actions: [{ verb: 'createSPList', listName: title, templateType: 100, subactions: [
+        { verb: 'setDescription', description: 'Automation probe (site script) - safe to delete' },
+        { verb: 'addSPField', fieldType: 'Text', displayName: 'ProbeText', internalName: 'ProbeText', addToDefaultView: true },
+      ] }],
+      version: 1,
+    };
+    await check('sp.ss.apply', 'Apply a site script to this site (ExecuteTemplateScript)', async () => {
+      const r = await sp('POST', '/_api/Microsoft.SharePoint.Utilities.WebTemplateExtensions.SiteScriptUtility.ExecuteTemplateScript',
+        { script: JSON.stringify(script) });
+      const steps = r.value || [];
+      const failed = steps.filter(s => s.ErrorCode && s.ErrorCode !== 0);
+      return { outcome: failed.length ? 'FAIL' : 'PASS', detail: steps.length + ' steps' + (failed.length ? ', failed: ' + failed.map(s => s.Title + ' (' + s.OutcomeText + ')').join('; ') : \'') };
+    });
+    await check('sp.ss.recycle', 'Move the site-script probe list to the recycle bin', async () => {
+      await sp('POST', lp(title) + '/recycle');
+    });
+    return report();
+  }
+
+  // ------------------------------------------------------------ report
+  function report() {
+    const lines = [
+      '## SharePoint probe - ' + started.slice(0, 10),
+      \'',
+      'Site: ' + new URL(SITE).pathname + ' (host left out)',
+      'Browser: ' + (navigator.userAgentData && navigator.userAgentData.brands ? navigator.userAgentData.brands.map(b => b.brand).filter(b => !/Not/.test(b)).join(', ') : navigator.userAgent.split(' ').pop()),
+      \'',
+      '| Check | Result | Detail |',
+      '|---|---|---|',
+    ].concat(results.map(r => '| ' + r.label + ' | ' + r.outcome + ' | ' + String(r.detail).replace(/\\|/g, '/') + ' |'));
+    return lines.join('\\n');
+  }
+
+  window.AAProbe = { writeTest, siteScriptTest, report, results };
+  window.AAProbe.ready = readChecks().then(() => {
+    console.log('\\nRead-only checks done. Optional: await AAProbe.writeTest()   |   await AAProbe.siteScriptTest()');
+    console.log('Copy the report with: copy(AAProbe.report())');
+    return report();
+  });
+})();
 '''
 
 FILES['diagnostics/environment-check.html'] = '''<!DOCTYPE html>
