@@ -6,6 +6,25 @@ A team tool for social-media spokesperson accounts. It shows which credential ro
 
 Status: prototype, 2026-12-08. The diagnostic in the real environment is still to be run.
 
+## Install on the work machine
+
+No git, no downloads: everything travels as **one file**, `install_access_approvals.py` (pure ASCII, Python standard library only, any Python 3.8+).
+
+1. On GitHub, open [`install_access_approvals.py`](install_access_approvals.py) and click **Copy raw file** (the copy icon above the code).
+2. On the work machine, paste it into an empty text file and save it as `install_access_approvals.py`, e.g. in `Documents`.
+3. Open the Anaconda Prompt (or any prompt with Python) and run:
+
+   ```bat
+   cd /d %USERPROFILE%\Documents
+   python install_access_approvals.py --open
+   ```
+
+   It writes everything into `access-approvals\` next to the file and opens the diagnostic in the browser. To install somewhere else: `python install_access_approvals.py "C:\path\to\folder"`.
+
+Re-run it the same way to update. It never touches the tool's data (`events`, `imports`, `state`, `workspace.json`, `_diagnostics`).
+
+The installer is generated: after changing any file, run `python3 scripts/build_installer.py`. The pre-commit hook refuses commits with an outdated installer.
+
 ## Folder structure
 
 | Path | What |
@@ -17,6 +36,8 @@ Status: prototype, 2026-12-08. The diagnostic in the real environment is still t
 | `fallback-lists/` | Fallback: Microsoft Lists + Power Automate, if the diagnostic shows that folder access is blocked |
 | `docs/data-model.md` | Shared data model (fields, statuses, roles, files in the folder) |
 | `samples/` | Invented sample exports (CSV with a title row and German dates, JSON, XLSX) for trying the import |
+| `install_access_approvals.py` | **Copy-paste installer** for the work machine (generated, do not edit) |
+| `scripts/build_installer.py` | Builds the installer from the project files; `--check` reports if it is outdated |
 | `tests/` | Browser tests (Playwright) incl. a local stand-in for the SharePoint REST API — see `tests/README.md` |
 | `scripts/check_public_safe.sh` | Blocks commits that contain organisation names, personal data or local paths. Activate once per clone: `git config core.hooksPath .githooks` |
 
