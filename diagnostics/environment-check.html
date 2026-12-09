@@ -553,6 +553,9 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.78rem;background:var
     } else if (isSP && st('spRead') === 'fail') {
       title = 'This SharePoint view <b>cannot reach data</b>';
       text = 'Scripts run, but SharePoint blocks data access here (typical for the preview). Use it for viewing only. Now open the file from the synced folder and run the folder test.';
+    } else if (st('sandbox') === 'warn') {
+      title = 'Locked-down preview: <b>view only</b>';
+      text = 'SharePoint shows the page in a sandboxed frame: it cannot store anything, pick a folder or reach SharePoint data. The SharePoint lists mode cannot run from here. Use the file from the synced folder (option B).';
     } else if (st('fsapi') === 'pass' && !fsOK && st('fsPick') !== 'fail') {
       title = 'Folder test <b>still open</b>';
       text = 'Folder access is available in this browser. Press "Connect folder…" to finish the check.';
@@ -600,7 +603,7 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.78rem;background:var
   };
   document.getElementById('btnDownload').onclick = () => {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([report()], { type: 'text/plain' }));
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + report()], { type: 'text/plain;charset=utf-8' }));
     a.download = `environment-check-${new Date().toISOString().slice(0, 10)}.txt`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);

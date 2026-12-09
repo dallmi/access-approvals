@@ -4,7 +4,7 @@ A team tool for social-media spokesperson accounts. It shows which credential ro
 
 **It stores no passwords or secrets.** It reads exports from the source tools and keeps only the columns it needs.
 
-Status: prototype, 2026-12-08. The diagnostic in the real environment is still to be run.
+Status: prototype. Diagnostic run in the real environment on 2026-12-09: the shared-folder mode (option B) works; see *Real environment* below.
 
 ## Install on the work machine
 
@@ -51,7 +51,7 @@ The landing page offers three ways. The tool works the same in all of them; only
 | Mode | When | What it needs |
 |---|---|---|
 | **Shared folder** (option B) | Default for the team | Edge/Chrome, a SharePoint folder synced with OneDrive |
-| **SharePoint lists** (option A) | Only if SharePoint itself serves the HTML page (diagnostic Section 2 all PASS) | The page opened from SharePoint, edit rights on the site. The tool creates `AA_Events`, `AA_Imports`, `AA_State` on first connect |
+| **SharePoint lists** (option A) | Only if SharePoint itself serves the HTML page (diagnostic Section 2 all PASS). The SharePoint preview does not (2026-12-09) | The page opened from SharePoint, edit rights on the site. The tool creates `AA_Events`, `AA_Imports`, `AA_State` on first connect |
 | **Demo** | Trying it out | Nothing; nothing is saved |
 
 The lists mode has two advantages: changes arrive within 15 seconds without OneDrive, and SharePoint records the real account behind every entry. Opened from disk, the page cannot reach the lists: the browser blocks it, and the tool says so.
@@ -61,7 +61,7 @@ The lists mode has two advantages: changes arrive within 15 seconds without OneD
 1. **Connect a folder.** Pick the SharePoint folder that is synced with OneDrive. The first time, the tool sets up `events/`, `imports/`, `state/` and `workspace.json`.
 2. **Import.** Drag an export into the tool. On the first import of a source you map its columns once; after that the mapping is recognised automatically. Each import is saved as a separate snapshot. The tool always uses the latest snapshot and compares it with the previous one.
 3. **Team actions** (notes, assignments, decisions, settings) are saved as one file per action. Existing files are never edited, so OneDrive cannot produce conflict copies.
-4. **Other team members** see changes after the next sync plus at most 15 seconds.
+4. **Other team members** see changes once OneDrive has synced them: measured 1 to 2.5 minutes (see *Real environment*), plus at most 15 seconds until the tool reads the folder again.
 5. **Reminder data.** After every change the tool rewrites `state/digest.json`. The reminder flow reads that file.
 
 ### Approval logic
@@ -91,19 +91,21 @@ The lists mode has two advantages: changes arrive within 15 seconds without OneD
 
 The folder in these tests was simulated with the browser's internal storage, SharePoint with a local imitation of the endpoints the tool uses.
 
-**Not tested:**
-- the real OneDrive sync
-- company browser policies
-- the SharePoint preview
-- the lists mode against real SharePoint (whether the page can be served there at all is the open point)
+## Real environment (2026-12-09, diagnostic)
 
-The diagnostic tests exactly these.
+| What | Result |
+|---|---|
+| Company browser (Edge on Windows), page opened from the synced SharePoint folder | scripts run, local storage and IndexedDB work, folder access API available |
+| Folder access (option B): pick, read, write, subfolder, timestamps, folder remembered after reload | works; first write in a new folder about 4 s, then under 0.5 s |
+| Sync between two machines, both directions | works; delay 68 to 147 s (median 113 s). OneDrive delivers in batches: several events arrive at the same moment. No conflict copies |
+| SharePoint preview (click on the file in SharePoint) | view only: sandboxed frame without its own origin, no storage, no folder access, no SharePoint data. Lists mode (option A) cannot run from there |
+| Exports from the real source tools | still open: none available yet |
 
 ## Open questions
 
 1. **Diagnostic results:**
-   - Is folder access allowed in the company browser?
-   - How long does the sync take?
+   - ~~Is folder access allowed in the company browser?~~ Yes (2026-12-09).
+   - ~~How long does the sync take?~~ 1 to 2.5 minutes (2026-12-09).
    - What do the real exports look like?
 2. **Source tools:** Which tools are there, and what does each one export?
 3. **Where approvals happen:**
