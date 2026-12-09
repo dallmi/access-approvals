@@ -18,6 +18,7 @@ npm test
 | `lists.test.js` | SharePoint lists mode against `sp-mock.js` |
 | `stamps.test.js` | FolderStore reads `stamps/` (event and import stamps, `_bootstrap.json`) |
 | `identity.test.js` | Verified status (assert-based): a decision awaits its stamp, counts once stamped, "Name ≠ sign-in" attributes it to the signed-in person, a changed file does not count; badges in Activity; Settings › Workflows read-only for a non-admin, a new version with diff for the admin, "Who could approve?" |
+| `mcp-folder.test.js` | Same folder, same answer: a demo folder built with Node (`mcp/`), an agent comment written by the desk and stamped, then opened in the browser's folder mode. The comment shows there as written by the agent, not awaiting confirmation, and every request's counted approvals equal the desk's |
 | `automation-probe.test.js` | Automation check: SharePoint and Dataverse console probes against local stand-ins, read-only part and write tests |
 | `test_patch_flow_package.py` | Automation check: definition swapped into an exported flow package. Run with `python3 tests/test_patch_flow_package.py` |
 | `test_run_automation_check.py` | Automation check: the guided run with scripted answers (resume, addresses kept out of the result, throwaway-flow guard). Run with `python3 tests/test_run_automation_check.py` |

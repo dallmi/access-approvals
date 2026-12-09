@@ -24,6 +24,10 @@ The installer is generated: after changing any file, run `python3 scripts/build_
 
 This prototype becomes the first workflow of the **Approval Desk**, one approval engine for many workflows. Design: [`docs/superpowers/specs/2026-12-09-approval-desk-design.md`](docs/superpowers/specs/2026-12-09-approval-desk-design.md). Plans and their order: [`docs/superpowers/plans/README.md`](docs/superpowers/plans/README.md).
 
+## MCP server (demo shell)
+
+`mcp/` holds a local MCP server that lets an AI agent read the same folder, comment as itself and point out what waits for a person; it can never decide. It is a demo shell: not in the installer, run on a personal machine, with a stamp stand-in for the demo folder. Setup, the demo script and the tool list: [`mcp/README.md`](mcp/README.md).
+
 ## Folder structure
 
 | Path | What |

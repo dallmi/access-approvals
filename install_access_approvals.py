@@ -51,6 +51,10 @@ The installer is generated: after changing any file, run `python3 scripts/build_
 
 This prototype becomes the first workflow of the **Approval Desk**, one approval engine for many workflows. Design: [`docs/superpowers/specs/2026-12-09-approval-desk-design.md`](docs/superpowers/specs/2026-12-09-approval-desk-design.md). Plans and their order: [`docs/superpowers/plans/README.md`](docs/superpowers/plans/README.md).
 
+## MCP server (demo shell)
+
+`mcp/` holds a local MCP server that lets an AI agent read the same folder, comment as itself and point out what waits for a person; it can never decide. It is a demo shell: not in the installer, run on a personal machine, with a stamp stand-in for the demo folder. Setup, the demo script and the tool list: [`mcp/README.md`](mcp/README.md).
+
 ## Folder structure
 
 | Path | What |
@@ -5307,7 +5311,7 @@ Default roles (editable): **Social Media Lead** (all types, all platforms), **Se
 
 ```
 <shared folder>/
-  workspace.json                      written once when the folder is initialised
+  workspace.json                      written once when the folder is initialised (demo folders from mcp/demo also carry demo: true, demoAdmin and flowAccount, see below)
   events/<iso>_<person>_<id>.json     one file per team action, never edited
   imports/<sourceId>/<iso>_<person>_<id>.json   normalized import snapshot, never edited
   state/digest.json                   derived summary for Power Automate reminders (overwritten)
@@ -5316,11 +5320,15 @@ Default roles (editable): **Social Media Lead** (all types, all platforms), **Se
   stamps/_bootstrap.json              first admins { "admins": [{ email, from?, until? }] }, written by the site owner
 ```
 
-Event: `{ id, type, at, by, payload }`. Types: `workspace_initialized` (payload `{}`, written as the first event into a folder without event files; in stamp mode a marker only, it grants nothing), `settings_set`, `workflow_upsert` (payload = a workflow definition; a new version), `source_upsert`, `source_remove`, `person_upsert`, `person_remove`, `role_upsert`, `role_remove`, `alias_set`, `alias_remove`, `note_added`, `item_assigned`, `decision_recorded`, `approval_requested` (sent to the Power Automate approval flow), `approval_completed` (written by that flow).
+Event: `{ id, type, at, by, payload, actor? }`. `actor` is written only by agents (the MCP server in `mcp/`): `{ kind: "agent", name, for }`, `for` being the id of the person the agent acts for. `by` then reads `<agent name> (for <person name>)`. The field is informational; who counts is decided by the stamp's sign-in, as for every event. Types: `workspace_initialized` (payload `{}`, written as the first event into a folder without event files; in stamp mode a marker only, it grants nothing), `settings_set`, `workflow_upsert` (payload = a workflow definition; a new version), `source_upsert`, `source_remove`, `person_upsert`, `person_remove`, `role_upsert`, `role_remove`, `alias_set`, `alias_remove`, `note_added`, `item_assigned`, `decision_recorded`, `approval_requested` (sent to the Power Automate approval flow), `approval_completed` (written by that flow).
 
 Import snapshot: `{ id, sourceId, sourceName, kind, importedAt, importedBy, fileName, rowCount, records[] }`.
 
 Item keys: `rot:<sourceId>:<accountKey>`, `req:<sourceId>:<requestId>`, `acc:<sourceId>:<person>|<accountKey>|<accessRole>`. `accountKey` = canonical account (after aliases), lowercased, leading `@` removed, plus `|` + lowercased platform.
+
+### `workspace.json` in a demo folder (demo only)
+
+`{ app, version, createdAt }` for every workspace. The demo folder built by `mcp/demo/make-demo-folder.mjs` adds `demo: true`, `demoAdmin` (e-mail the stamp stand-in signs setup events and imports as) and `flowAccount` (e-mail it signs `approval_completed` as). The stamp stand-in `mcp/demo/stamper.mjs` refuses a folder without `demo: true`. The tool itself ignores these three fields; a real workspace never has them.
 
 ## Stamps (`stamps/<eventId>.json`) \u2014 who really acted
 
