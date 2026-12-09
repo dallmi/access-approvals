@@ -43,8 +43,7 @@
             "operationId": "MyProfile_V2",
             "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365users"
           },
-          "parameters": {},
-          "authentication": "@parameters('$authentication')"
+          "parameters": {}
         }
       }
     }
