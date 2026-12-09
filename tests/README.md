@@ -16,6 +16,8 @@ npm test
 | `app.test.js` | Tool in demo mode and in folder mode (two tabs as two team members) |
 | `flow.test.js` | Power Automate mode: sending to approvers, reading a flow result file |
 | `lists.test.js` | SharePoint lists mode against `sp-mock.js` |
+| `stamps.test.js` | FolderStore reads `stamps/` (event and import stamps, `_bootstrap.json`) |
+| `identity.test.js` | Verified status (assert-based): a decision awaits its stamp, counts once stamped, "Name ≠ sign-in" attributes it to the signed-in person, a changed file does not count; badges in Activity; Settings › Workflows read-only for a non-admin, a new version with diff for the admin, "Who could approve?" |
 | `test_installer.py` | Copy-paste installer: up to date, pure ASCII, writes every file byte for byte, leaves tool data alone. Run with `python3 tests/test_installer.py` |
 
 **Stand-ins.** The shared folder is simulated with the browser's private file storage (OPFS). SharePoint is simulated by `sp-mock.js`, a small local server that implements only the REST endpoints the tool uses, with the same rules: write token on every POST, list item type in `__metadata`, paging. Neither replaces a test in the real environment.

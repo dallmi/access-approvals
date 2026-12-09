@@ -8,13 +8,11 @@ const BUNDLED_WORKFLOWS = [];  // filled by scripts/build_app.py from workflows/
 const ui = { tab: 'overview', f: {}, sort: {}, drawer: null, showAll: false, sheet: 0 };
 
 const me = () => cfg && cfg.people[localStorage.getItem('aa_me') || ''] || null;
-// The rules are core canDecide (judged now, against the current import); the UI adds what only the UI knows:
-// flow mode and a sent request take decisions out of the tool, and a decision awaiting its stamp blocks a second one.
+// The checks of the decide command (core checkDecide: pinned approval mode, sent to the flow, closed, an own
+// decision awaiting its stamp, then canDecide), so the buttons the UI offers and the command always agree.
 function decideCheck(req, person) {
   if (!person) return { ok: false, reason: 'no-person' };
-  if (flowMode() || ['approved', 'rejected', 'sent'].includes(req.local.state)) return { ok: false, reason: 'item-closed' };
-  if ((req.uncounted || []).some(d => d.byId === person.id && d.status === 'pending')) return { ok: false, reason: 'awaiting' };
-  return canDecide(cfg, 'access-approvals', 'decide', req, person.id, new Date().toISOString());
+  return checkDecide(cfg, req, person.id, 'access-approvals', 'decide', new Date().toISOString());
 }
 const mayDecide = (req, person) => decideCheck(req, person).ok;
 
@@ -31,22 +29,39 @@ function derive() {
 // low-level writer for the events it returns. The UI never builds an event itself.
 const actor = () => { const p = me(); return { id: p ? p.id : null, name: p ? p.name : 'unknown', email: p ? p.email || null : (store && store.user && store.user.Email) || null, kind: 'person' }; };
 const SETUP_ACTOR = { id: null, name: 'setup', email: null, kind: 'person' };
+// In list mode SharePoint says who is signed in: the admin check for configuration uses that account (and the person
+// carrying its e-mail), not the "You are" label. Folder mode cannot know the sign-in before the stamp: the label it is.
+function configActor() {
+  const a = actor();
+  if (!store || store.identity !== 'author' || !store.user) return a;
+  const em = norm(store.user.Email || ''), p = em && Object.values(cfg.people).find(x => norm(x.email || '') === em);
+  return { ...a, id: p ? p.id : null, email: store.user.Email || null };
+}
+const isConfig = c => CONFIG_TYPES.includes(c.type) || (c.type === 'import' && !!c.source);
 async function emit(e) { await store.writeEvent(e); data.events.push(e); }
 // o.silent: no refresh (the caller refreshes once after a batch); o.setup: the workspace set-up routine (see execute.js).
 // Returns the execute result; on { error } it shows the message as a toast and writes nothing.
 async function run(command, o = {}) {
-  const r = execute({ cfg, view }, o.setup ? SETUP_ACTOR : actor(), command, { now: new Date().toISOString(), newId: uid, setup: !!o.setup });
+  const r = execute({ cfg, view }, o.setup ? SETUP_ACTOR : isConfig(command) ? configActor() : actor(), command, { now: new Date().toISOString(), newId: uid, setup: !!o.setup });
   if (r.error) { toast(r.error); return r; }
   for (const e of r.events) await emit(e);
   for (const i of r.imports || []) { await store.writeImport(i); data.imports.push(i); }
   if (!o.silent) { refresh(); scheduleDigest(); }
   return r;
 }
-// A batch (settings, configuration file): stops at the first refused command; true when all were written.
+// A batch (settings, configuration file, workflow screen): every command is checked first (core executeAll);
+// if any is refused nothing is written. True when all were written.
 async function runAll(commands, o = {}) {
-  for (const c of commands) if ((await run(c, { ...o, silent: true })).error) return false;
+  if (!commands.length) return true;
+  const r = executeAll({ cfg, view }, o.setup ? SETUP_ACTOR : commands.some(isConfig) ? configActor() : actor(), commands, { now: new Date().toISOString(), newId: uid, setup: !!o.setup });
+  if (r.error) { toast(commands.length > 1 ? 'Nothing saved: ' + r.error : r.error); return false; }
+  for (const e of r.events) await emit(e);
+  for (const i of r.imports) { await store.writeImport(i); data.imports.push(i); }
   return true;
 }
+// May "You are" change the configuration? The friendly check of execute (replay decides what counts). Demo mode
+// has no admins: everything stays editable there.
+const canConfigure = () => !store || store.identity === 'demo' || mayConfigure(cfg, configActor(), new Date().toISOString(), false);
 let digestTimer = null;
 function scheduleDigest() { if (store && store.shared) { clearTimeout(digestTimer); digestTimer = setTimeout(writeDigest, 1500); } }
 async function writeDigest() { try { await store.writeDigest(buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown')); } catch (e) { console.warn('digest', e); } }

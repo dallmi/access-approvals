@@ -31,6 +31,7 @@ This prototype becomes the first workflow of the **Approval Desk**, one approval
 | `diagnostics/environment-check.html` | **Run first.** Checks in the real environment whether the browser may use a synced folder, what the SharePoint preview can do, and what the exports look like (columns and types only, no values) |
 | `app/access-approvals.html` | **The tool.** One HTML file with no external dependencies. Stores its data in a synced folder (option B) or, if SharePoint serves the page, in SharePoint lists (option A) |
 | `power-automate/approval-flow.md` | Optional: approvals in Teams/Outlook via Power Automate, handed over through the folder or the lists (standard connectors only) |
+| `power-automate/identity-stamp-flow.md` | **Required for the shared folder:** the flow that stamps every event and import file with the real SharePoint sign-in, the `stamps/` permissions and the first-admins file `stamps/_bootstrap.json` |
 | `power-automate/reminder-flow.md` | Power Automate flow: weekday email from the digest (`state/digest.json` or list `AA_State`) |
 | `fallback-lists/` | Fallback: Microsoft Lists + Power Automate, if the diagnostic shows that folder access is blocked |
 | `docs/data-model.md` | Shared data model (fields, statuses, roles, files in the folder) |
@@ -46,7 +47,7 @@ Open `app/access-approvals.html` in Edge or Chrome and click **Open demo**. The 
 
 - In the top right, set **You are → Lea Brunner**. Go to **Approvals** and tick **Waiting for me**. Open a request, then approve it, add a note and assign it.
 - **Import:** drag a file from `samples/` onto the page. The import assistant recognises the columns.
-- **Settings:** roles (who may approve what), people, thresholds, aliases.
+- **Settings:** roles (who may approve what), people, thresholds, aliases, and **Workflows** (stages, grants, required approvals, version history, "Who could approve?").
 
 ## Where the data lives
 
@@ -73,13 +74,25 @@ The lists mode has two advantages: changes arrive within 15 seconds without OneD
 - A role may approve request types × platforms (`*` = all).
 - Anyone who holds a matching role may decide.
 - Nobody may decide on a request that concerns themselves.
-- Optional four-eyes: Settings → *Approvals needed: 2*.
+- Optional four-eyes: Settings → *Approvals needed: 2*, or per stage in Settings › Workflows.
 - **Alternatively via Power Automate:** Settings → *Approvals are decided: Via Power Automate*. The tool then shows *Send to approvers* and writes an event file. A flow starts a standard approval in Teams/Outlook and writes the result back; the tool shows it with names verified by the Microsoft 365 sign-in. See `power-automate/approval-flow.md`.
 - A decision recorded in the tool is the team's record. **It must still be completed in the source tool.** The tool says so wherever a decision is made.
 
 ### Identity
 
-"You are" is not a login. It only labels entries. The tamper-proof record is SharePoint's version history, which keeps the real uploader of every file. In lists mode the tool also shows that account ("signed in as") next to every entry and preselects "You are" from the signed-in e-mail.
+"You are" is not a login. It only labels entries. **What counts is the real sign-in**, matched to a person by e-mail (spec 5.6):
+
+- **Folder mode: the identity stamp flow.** A Power Automate flow (standard SharePoint connector) watches `events/` and `imports/` in the document library and writes, for every file, `stamps/<id>.json` with SharePoint's *Created By*, *Modified By*, times and version label (`power-automate/identity-stamp-flow.md`). A decision or configuration change counts only once its stamp exists, names a person in Settings, and shows the file unchanged since creation. Expect 5 to 8 minutes (sync up, flow, sync down). Until then the tool shows the action as *Awaiting confirmation*.
+- **`stamps/` permissions.** The folder has its own permissions: members read, only the flow's account (and the site owner) write. A site owner sets this without IT. Without it, anyone could forge a stamp.
+- **First admins: `stamps/_bootstrap.json`.** Written by the site owner, never by the tool: `{ "admins": [{ "email": "anna.keller@example.com", "from": "…", "until": "…" }] }` (`from`/`until` optional; to remove an admin set `until`, never delete the entry). Only admins change the configuration (people, roles, rules, sources, workflows); everyone else sees Settings read-only. Without the file nobody is admin, and the tool shows a banner saying so.
+- **Imports are stamped too.** Decisions are judged only against confirmed imports, and a member's decision on a request from their own import does not count (admins excepted).
+- **Badges.** Every decision and every Activity row shows *Awaiting confirmation*, *Confirmed · e-mail*, *Name ≠ sign-in* (counted for the signed-in person, never the label), *Invalid: reason* or *Changed after creation*. Deleted event files show up in Activity, since their stamps remain.
+- **Setup order:** 1. create the stamp flow (and its copy for `imports/`) and protect `stamps/`; 2. the site owner writes `stamps/_bootstrap.json`; 3. connect the folder in the tool and add the team with their e-mail addresses (required for anyone holding a role); 4. in Settings › Workflows, enter the flow accounts if approvals run via Power Automate.
+- **Lists mode** has SharePoint's author on every item instead of a stamp and preselects "You are" from the signed-in e-mail. The demo has no sign-in: everything counts there.
+
+### Workflows (Settings › Workflows)
+
+Per workflow: the stages with the roles that may decide (request type × platform), required approvals, separation-of-duty switches, approval mode, **Save as vN** (a new version; requests imported before keep theirs), the version history with a field-by-field diff, and **Who could approve?** for a current request. Read-only for non-admins.
 
 ## Tested (2026-12-08, Chromium, automated)
 

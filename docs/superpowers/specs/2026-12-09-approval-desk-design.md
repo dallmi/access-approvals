@@ -156,7 +156,8 @@ For Access Approvals the same screen shows its one decide stage with the role ma
 **Admin rights.**
 - A built-in role `admin`. Only actors holding it may write configuration events: `workflow_upsert`, `role_upsert`/`role_remove`, `person_upsert`/`person_remove`, `settings_set`, `source_upsert`/`source_remove`, `alias_*`.
 - The core enforces this on write (`execute`) and on read (`replay`): a configuration event from a non-admin is kept, marked invalid, ignored and shown in Activity. The UI hides configuration screens from non-admins.
-- Bootstrap: whoever initialises a workspace becomes the first admin (`workspace_initialized` event). Existing demo workspaces: the first person in the log becomes admin on migration.
+- Bootstrap (revised 2026-12-09, rulings R8 and R10): members can edit, delete and copy files in `events/`, so the first admins cannot come from there. In folder (stamp) mode they are listed in the protected file `stamps/_bootstrap.json`, written by the site owner: `{ "admins": [{ "email", "from"?, "until"? }] }`. An entry counts for events whose rule time (stamp `created`) lies in `[from, until)`; to remove an admin the site owner sets `until` and keeps the entry, so that person's earlier configuration stays valid. No valid entry: nobody is admin and every configuration event is invalid (`no-bootstrap`); the tool shows a banner. Further admins come from admin configuration (`admin` role). `workspace_initialized` is only a marker in stamp mode and grants nothing. Lists (author) mode: the earliest `workspace_initialized`/`person_upsert` by its SharePoint author. Demo: no admins, everything editable.
+- The UI shows configuration screens read-only ("Only admins can change this.") to anyone whose "You are" (lists mode: the signed-in account) is not admin; replay remains the authority. Configuration batches (settings form, configuration file, workflow screen) are checked as a whole before anything is written.
 - The last admin cannot be removed.
 - Every configuration change is a new definition version with author and time, visible as a history with a diff per workflow.
 
@@ -179,7 +180,10 @@ For Access Approvals the same screen shows its one decide stage with the role ma
 - **Decisions through Power Automate approvals** are verified by the responders' Microsoft 365 sign-in, as today; the flow's result file is itself stamped.
 - **Lists adapter** (if ever usable): `event.account` (SharePoint author) replaces the stamp.
 - **Demo mode** has no sign-in; every action counts and the UI says it is a demo.
-- People need an e-mail address to decide or administer; the settings screen enforces it.
+- People need an e-mail address to decide or administer; the settings screen enforces it (and `execute` refuses a person holding a role without one).
+- **Imports are stamped too** (revised 2026-12-09, rulings R7 and R12). Members can write `imports/`, so the same flow stamps import files (`stamps/import-<importId>.json`). Decisions and flow responses are judged only against trusted imports (stamp verified for that file, unchanged, id used once), the one latest at the decision's rule time; with none the decision is invalid (`untrusted-item`), and while an import of that source is still unstamped the result is *awaiting confirmation*. The self check uses requester and beneficiary across all trusted imports up to that time. **Own-import rule:** a decision on an item whose judged import was stamped by the decider counts only if the decider is admin (`own-import`); otherwise a member could route, reopen or invent a request with their own import and then decide it. The display still uses all imports.
+- **Deletions become visible** (ruling R9). Stamps are protected, so a stamp whose event or import file is missing shows that the file was deleted. The UI words it softly ("file missing — it may still be syncing"), because OneDrive can deliver a stamp before its file.
+- **Flow mode and sent requests.** A tool decision on an item whose pinned definition decides via Power Automate does not count (`flow-mode`), nor one after a valid `approval_requested` for the item (`sent-to-flow`); the first valid request is kept, so a later bad one cannot lift the block.
 
 **Residual risk.** Whoever owns the flow's account could write stamps. Acceptable and documented for the PoC; for operation the flow runs under a dedicated service account, or the check moves to the later server with its own sign-in.
 
@@ -264,6 +268,8 @@ Each step ends with a working tool.
 Project, repository and folder become **approval-desk**; the tool title becomes "Approval Desk"; "Access Approvals" stays the name of the first workflow. Touches: GitHub repository name (GitHub redirects the old URL), local folder, `app/` file name, installer name and target folder, README, docs, and the inventory entries outside the repo. Done as delivery step 6 so earlier steps keep working paths.
 
 ## 10. Open points
+
+- **Open decision: who may import** (not decided, raised 2026-12-09 with ruling R12). The own-import rule stops one member from importing and deciding the same request, but not two members colluding (one imports a forged request, the other approves it). Restricting imports to a role (e.g. "Importer", or admins) would close that; it changes 5.7 (`import`: person) and adds a setup step.
 
 - Real press-release process (who submits, which stages, where the back-and-forth happens). The PoC definition in 5.3 is an assumption until then; it is configuration, so it can change without code.
 - Diagnostic in the real environment (still open from the prototype): folder access, sync time, whether SharePoint serves the page.
