@@ -1,0 +1,131 @@
+"""Flow definitions for the factory and the script that fills them.
+
+Checks what the real factory rejected on 2026-12-09 (authentication property, missing
+connectionReferenceName, connection references as an object), that every action a
+definition refers to exists, that only the three placeholders are used, and that
+prepare_flows.py turns the addresses a browser shows into site and folder.
+These checks prove structure, not that Power Automate accepts every expression.
+Run with: python3 tests/test_flow_definitions.py"""
+import io
+import json
+import re
+import subprocess
+import sys
+import tempfile
+from contextlib import redirect_stdout
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFS = ROOT / "power-automate" / "definitions"
+sys.path.insert(0, str(ROOT / "power-automate" / "scripts"))
+import prepare_flows as pf  # noqa: E402
+
+checks = []
+
+
+def ok(cond, msg):
+    checks.append((bool(cond), msg))
+
+
+def walk_actions(actions, out):
+    for name, a in actions.items():
+        out[name] = a
+        if a.get("type") == "If":
+            walk_actions(a.get("actions", {}), out)
+            walk_actions(a.get("else", {}).get("actions", {}), out)
+    return out
+
+
+def scopes(actions):
+    """(scope dict) for every nesting level, to check runAfter within a scope."""
+    yield actions
+    for a in actions.values():
+        if a.get("type") == "If":
+            yield from scopes(a.get("actions", {}))
+            yield from scopes(a.get("else", {}).get("actions", {}))
+
+
+ok(subprocess.run([sys.executable, str(ROOT / "scripts" / "build_flow_definitions.py"), "--check"],
+                  capture_output=True).returncode == 0, "definitions are up to date with the generator")
+
+for path in sorted(DEFS.glob("*.json")):
+    n = path.stem
+    text = path.read_text()
+    d = json.loads(text)
+    ok(text.isascii(), f"{n}: ASCII only")
+    ok(isinstance(d["connectionReferences"], list) and all(set(r) == {"id", "source"} for r in d["connectionReferences"]),
+       f"{n}: connection references as a list of id/source")
+    ok(set(re.findall(r"__[A-Z_]+__", text)) <= {"__SITE_URL__", "__LIBRARY__", "__FOLDER__"}, f"{n}: only known placeholders")
+    defn = d["definition"]
+    acts = walk_actions(defn["actions"], {})
+    ops = [a for a in list(acts.values()) + list(defn["triggers"].values()) if a.get("type") == "OpenApiConnection"]
+    ok(all("authentication" not in a["inputs"] for a in ops), f"{n}: no authentication property")
+    ok(all(a["inputs"]["host"].get("connectionReferenceName") == a["inputs"]["host"]["apiId"].split("/")[-1] for a in ops),
+       f"{n}: connectionReferenceName names the connector")
+    used = {a["inputs"]["host"]["apiId"] for a in ops}
+    ok(used == {r["id"] for r in d["connectionReferences"]}, f"{n}: references exactly the connectors it uses")
+    refs = set(re.findall(r"(?:body|outputs)\('([^']+)'\)", text))
+    ok(refs <= set(acts), f"{n}: every body()/outputs() names an action ({sorted(refs - set(acts))} missing)")
+    ok(all(set(s_a.get("runAfter", {})) <= set(scope) for scope in scopes(defn["actions"]) for s_a in scope.values()),
+       f"{n}: runAfter points to actions in the same scope")
+    first = [k for scope in scopes(defn["actions"]) for k, v in scope.items() if not v.get("runAfter")]
+    ok(len(first) == len([sc for sc in scopes(defn["actions"]) if sc]), f"{n}: exactly one first action per non-empty scope")
+
+# identity stamp specifics (power-automate/identity-stamp-flow.md)
+ev = json.loads((DEFS / "identity-stamp-events.json").read_text())
+im = json.loads((DEFS / "identity-stamp-imports.json").read_text())
+evt, imt = json.dumps(ev), json.dumps(im)
+ok("__FOLDER__/events" in evt and "__FOLDER__/imports" in imt, "stamp flows watch events/ and imports/")
+ok('"event": "@outputs(\'Event\')"' in evt and '"import": "@outputs(\'Event\')"' in imt, "stamp carries the content as an object")
+ok("concat('import-'" in imt and "concat('', " in evt, "import stamps are named import-<id>.json")
+ok("GetOnUpdatedFileItems" in evt and "UpdateFile" in evt, "created-or-modified trigger, update branch present")
+
+# filling and address parsing
+host = "https://contoso.sharepoint.com"
+cases = [
+    (host + "/:f:/r/teams/Comms-POC/Shared%20Documents/AI%20Factory/Desk?csf=1&web=1&e=abc",
+     {"site": host + "/teams/Comms-POC", "folder": "/Shared Documents/AI Factory/Desk"}),
+    (host + "/teams/Comms-POC/Shared%20Documents/Forms/AllItems.aspx?id=%2Fteams%2FComms%2DPOC%2FShared%20Documents%2FA%2FB&viewid=x",
+     {"site": host + "/teams/Comms-POC", "folder": "/Shared Documents/A/B"}),
+    (host + "/sites/X/Shared%20Documents/A", {"site": host + "/sites/X", "folder": "/Shared Documents/A"}),
+    (host + "/teams/X/Shared%20Documents/Forms/AllItems.aspx", None),
+    (host + "/:f:/s/X/EaBc?e=1", None),
+    (host + "/teams/X", None),
+    ("https://example.org/teams/X/Docs/A", None),
+]
+for raw, want in cases:
+    ok(pf.parse_folder_address(raw) == want, "folder address " + raw.split(".com", 1)[-1][:45])
+
+vals = pf.values_for({"site": host + "/teams/X", "folder": '/Shared Documents/A "q"/B', "library": "Dokumente"})
+for path in sorted(DEFS.glob("*.json")):
+    d = pf.fill(path.read_text(), vals)
+    t = json.dumps(d)
+    ok("__" not in t.replace("__ORG__", ""), f"{path.stem}: filled completely")
+    ok('/Shared Documents/A \\"q\\"/B' in t, f"{path.stem}: quotes in a folder name stay valid JSON")
+
+# the script end to end, with answers and clipboard replaced
+with tempfile.TemporaryDirectory() as d:
+    answers = iter([host + "/:f:/r/teams/X/Shared%20Documents/Desk?e=1", "", "", "w", "", "", ""])
+    clips = []
+    pf.ask = lambda prompt: next(answers)
+    pf.clipboard_set = lambda text: clips.append(text) or True
+    with redirect_stdout(io.StringIO()):
+        code = pf.main([], root=d)
+    saved = json.loads(Path(d, "_diagnostics", "automation.local.json").read_text())
+    ok(code == 0 and len(clips) == 5, "four flows on the clipboard, one of them twice ('w')")
+    ok(saved["flows"] == {"site": host + "/teams/X", "folder": "/Shared Documents/Desk", "library": "Dokumente"},
+       "settings kept on the machine")
+    ok(all("__" not in c for c in clips) and json.loads(clips[0])["displayName"].endswith("events"), "clipboard holds filled JSON")
+    ok(len(list(Path(d, "_diagnostics", "flows").glob("*.json"))) == 4, "filled copies written to _diagnostics/flows")
+    answers2 = iter(["", ""])  # second run: keep saved settings, one flow
+    pf.ask = lambda prompt: next(answers2)
+    clips.clear()
+    with redirect_stdout(io.StringIO()):
+        pf.main(["approval"], root=d)
+    ok(len(clips) == 1 and "Approval Desk - approval" in clips[0], "single flow by name, saved settings reused")
+
+fails = 0
+for good, msg in checks:
+    print(("ok   " if good else "FAIL ") + msg)
+    fails += not good
+sys.exit(1 if fails else 0)

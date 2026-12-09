@@ -1,0 +1,246 @@
+{
+  "displayName": "Approval Desk - weekday reminder",
+  "connectionReferences": [
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+      "source": "Embedded"
+    },
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_office365",
+      "source": "Embedded"
+    }
+  ],
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+      "$connections": {
+        "defaultValue": {},
+        "type": "Object"
+      },
+      "$authentication": {
+        "defaultValue": {},
+        "type": "SecureObject"
+      }
+    },
+    "triggers": {
+      "Weekdays_at_8": {
+        "type": "Recurrence",
+        "recurrence": {
+          "frequency": "Week",
+          "interval": 1,
+          "timeZone": "W. Europe Standard Time",
+          "schedule": {
+            "weekDays": [
+              "Monday",
+              "Tuesday",
+              "Wednesday",
+              "Thursday",
+              "Friday"
+            ],
+            "hours": [
+              "8"
+            ],
+            "minutes": [
+              0
+            ]
+          }
+        }
+      }
+    },
+    "actions": {
+      "Get_digest": {
+        "type": "OpenApiConnection",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_sharepointonline",
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetFileContentByPath",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": {
+            "dataset": "__SITE_URL__",
+            "path": "__FOLDER__/state/digest.json",
+            "inferContentType": false
+          }
+        },
+        "runAfter": {}
+      },
+      "Digest": {
+        "type": "Compose",
+        "inputs": "@json(base64ToString(body('Get_digest')?['$content']))",
+        "runAfter": {
+          "Get_digest": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Today": {
+        "type": "Compose",
+        "inputs": "@utcNow('yyyy-MM-dd')",
+        "runAfter": {
+          "Digest": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Rotations": {
+        "type": "Select",
+        "runAfter": {
+          "Today": [
+            "Succeeded"
+          ]
+        },
+        "inputs": {
+          "from": "@coalesce(outputs('Digest')?['rotations'], json('[]'))",
+          "select": {
+            "Account": "@item()?['account']",
+            "Platform": "@item()?['platform']",
+            "Spokesperson": "@item()?['spokesperson']",
+            "Owner": "@item()?['owner']",
+            "Due": "@item()?['nextDue']",
+            "Days left": "@if(empty(item()?['nextDue']), 9999, div(sub(ticks(item()?['nextDue']), ticks(outputs('Today'))), 864000000000))"
+          }
+        }
+      },
+      "UrgentRotations": {
+        "type": "Query",
+        "runAfter": {
+          "Rotations": [
+            "Succeeded"
+          ]
+        },
+        "inputs": {
+          "from": "@body('Rotations')",
+          "where": "@lessOrEquals(item()?['Days left'], 7)"
+        }
+      },
+      "OldRequests": {
+        "type": "Query",
+        "runAfter": {
+          "UrgentRotations": [
+            "Succeeded"
+          ]
+        },
+        "inputs": {
+          "from": "@coalesce(outputs('Digest')?['pendingRequests'], json('[]'))",
+          "where": "@greaterOrEquals(item()?['ageDays'], 7)"
+        }
+      },
+      "ExpiringAccess": {
+        "type": "Query",
+        "runAfter": {
+          "OldRequests": [
+            "Succeeded"
+          ]
+        },
+        "inputs": {
+          "from": "@coalesce(outputs('Digest')?['expiringAccess'], json('[]'))",
+          "where": "@lessOrEquals(item()?['daysLeft'], 14)"
+        }
+      },
+      "Anything_to_report": {
+        "type": "If",
+        "expression": {
+          "and": [
+            {
+              "greater": [
+                "@add(add(length(body('UrgentRotations')), length(body('OldRequests'))), length(body('ExpiringAccess')))",
+                0
+              ]
+            }
+          ]
+        },
+        "actions": {
+          "Table_rotations": {
+            "type": "Table",
+            "runAfter": {},
+            "inputs": {
+              "from": "@body('UrgentRotations')",
+              "format": "HTML"
+            }
+          },
+          "Table_requests": {
+            "type": "Table",
+            "runAfter": {
+              "Table_rotations": [
+                "Succeeded"
+              ]
+            },
+            "inputs": {
+              "from": "@body('OldRequests')",
+              "format": "HTML",
+              "columns": [
+                {
+                  "header": "Request",
+                  "value": "@item()?['requestId']"
+                },
+                {
+                  "header": "Account",
+                  "value": "@item()?['account']"
+                },
+                {
+                  "header": "Type",
+                  "value": "@item()?['requestType']"
+                },
+                {
+                  "header": "For",
+                  "value": "@item()?['requestedFor']"
+                },
+                {
+                  "header": "Days open",
+                  "value": "@item()?['ageDays']"
+                },
+                {
+                  "header": "Approver roles",
+                  "value": "@join(item()?['approverRoles'], ', ')"
+                }
+              ]
+            }
+          },
+          "Table_access": {
+            "type": "Table",
+            "runAfter": {
+              "Table_requests": [
+                "Succeeded"
+              ]
+            },
+            "inputs": {
+              "from": "@body('ExpiringAccess')",
+              "format": "HTML"
+            }
+          },
+          "Send_an_email": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_office365",
+                "connectionName": "shared_office365",
+                "operationId": "SendEmailV2",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+              },
+              "parameters": {
+                "emailMessage/To": "@{join(outputs('Digest')?['teamEmails'], ';')}",
+                "emailMessage/Subject": "Access Approvals - what needs attention today",
+                "emailMessage/Body": "<p>Good morning - this is what needs attention in Access Approvals.</p><h3>Rotations due within 7 days or overdue</h3>@{body('Table_rotations')}<h3>Approvals open for 7 days or more</h3>@{body('Table_requests')}<h3>Access expiring within 14 days</h3>@{body('Table_access')}<p style=\"color:#7A7870\">Data as of @{outputs('Digest')?['generatedAt']} (last change by @{outputs('Digest')?['generatedBy']}). If this date is old, import fresh exports in the tool.</p>"
+              }
+            },
+            "runAfter": {
+              "Table_access": [
+                "Succeeded"
+              ]
+            }
+          }
+        },
+        "else": {
+          "actions": {}
+        },
+        "runAfter": {
+          "ExpiringAccess": [
+            "Succeeded"
+          ]
+        }
+      }
+    }
+  }
+}

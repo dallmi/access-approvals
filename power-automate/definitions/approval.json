@@ -1,0 +1,181 @@
+{
+  "displayName": "Approval Desk - approval in Teams and Outlook",
+  "connectionReferences": [
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+      "source": "Embedded"
+    },
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_approvals",
+      "source": "Embedded"
+    }
+  ],
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+      "$connections": {
+        "defaultValue": {},
+        "type": "Object"
+      },
+      "$authentication": {
+        "defaultValue": {},
+        "type": "SecureObject"
+      }
+    },
+    "triggers": {
+      "When_a_file_is_created": {
+        "type": "OpenApiConnection",
+        "recurrence": {
+          "interval": 1,
+          "frequency": "Minute"
+        },
+        "splitOn": "@triggerOutputs()?['body/value']",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_sharepointonline",
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetOnNewFileItems",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": {
+            "dataset": "__SITE_URL__",
+            "table": "__LIBRARY__",
+            "folderPath": "__FOLDER__/events"
+          }
+        }
+      }
+    },
+    "actions": {
+      "Get_file_content": {
+        "type": "OpenApiConnection",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_sharepointonline",
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetFileContent",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": {
+            "dataset": "__SITE_URL__",
+            "id": "@triggerOutputs()?['body/{Identifier}']",
+            "inferContentType": false
+          }
+        },
+        "runAfter": {}
+      },
+      "Event": {
+        "type": "Compose",
+        "inputs": "@json(base64ToString(body('Get_file_content')?['$content']))",
+        "runAfter": {
+          "Get_file_content": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Is_approval_request": {
+        "type": "If",
+        "expression": {
+          "and": [
+            {
+              "equals": [
+                "@outputs('Event')?['type']",
+                "approval_requested"
+              ]
+            }
+          ]
+        },
+        "actions": {
+          "Start_and_wait_for_an_approval": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_approvals",
+                "connectionName": "shared_approvals",
+                "operationId": "StartAndWaitForAnApproval",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_approvals"
+              },
+              "parameters": {
+                "approvalType": "Basic",
+                "WebhookApprovalCreationInput/title": "Access request @{outputs('Event')?['payload']?['requestId']} - @{outputs('Event')?['payload']?['account']} (@{outputs('Event')?['payload']?['platform']})",
+                "WebhookApprovalCreationInput/assignedTo": "@{join(outputs('Event')?['payload']?['approverEmails'], ';')}",
+                "WebhookApprovalCreationInput/details": "**@{outputs('Event')?['payload']?['requestType']}** for **@{outputs('Event')?['payload']?['requestedFor']}**\n\nAccount: @{outputs('Event')?['payload']?['account']} - @{outputs('Event')?['payload']?['platform']}\n\nRequested by @{outputs('Event')?['payload']?['requestedBy']} on @{outputs('Event')?['payload']?['requestedAt']}\n\nSource: @{outputs('Event')?['payload']?['sourceName']}\n\nAfter approving, the request must still be completed in the source tool.",
+                "WebhookApprovalCreationInput/enableNotifications": true,
+                "WebhookApprovalCreationInput/enableReassignment": true
+              }
+            },
+            "runAfter": {}
+          },
+          "Responses": {
+            "type": "Select",
+            "runAfter": {
+              "Start_and_wait_for_an_approval": [
+                "Succeeded"
+              ]
+            },
+            "inputs": {
+              "from": "@body('Start_and_wait_for_an_approval')?['responses']",
+              "select": {
+                "name": "@item()?['responder']?['displayName']",
+                "email": "@item()?['responder']?['email']",
+                "response": "@item()?['approverResponse']",
+                "comments": "@item()?['comments']",
+                "at": "@item()?['responseDate']"
+              }
+            }
+          },
+          "Result": {
+            "type": "Compose",
+            "inputs": {
+              "id": "@{substring(replace(guid(), '-', ''), 0, 8)}",
+              "type": "approval_completed",
+              "at": "@{utcNow()}",
+              "by": "Power Automate",
+              "payload": {
+                "itemKey": "@{outputs('Event')?['payload']?['itemKey']}",
+                "requestEventId": "@{outputs('Event')?['id']}",
+                "outcome": "@{if(equals(body('Start_and_wait_for_an_approval')?['outcome'], 'Approve'), 'approved', 'rejected')}",
+                "responses": "@body('Responses')"
+              }
+            },
+            "runAfter": {
+              "Responses": [
+                "Succeeded"
+              ]
+            }
+          },
+          "Create_result_file": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_sharepointonline",
+                "connectionName": "shared_sharepointonline",
+                "operationId": "CreateFile",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+              },
+              "parameters": {
+                "dataset": "__SITE_URL__",
+                "folderPath": "__FOLDER__/events",
+                "name": "@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', substring(replace(guid(), '-', ''), 0, 8), '.json')}",
+                "body": "@string(outputs('Result'))"
+              }
+            },
+            "runAfter": {
+              "Result": [
+                "Succeeded"
+              ]
+            }
+          }
+        },
+        "else": {
+          "actions": {}
+        },
+        "runAfter": {
+          "Event": [
+            "Succeeded"
+          ]
+        }
+      }
+    }
+  }
+}

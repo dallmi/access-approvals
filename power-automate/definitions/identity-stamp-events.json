@@ -1,0 +1,336 @@
+{
+  "displayName": "Approval Desk - identity stamp events",
+  "connectionReferences": [
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+      "source": "Embedded"
+    }
+  ],
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+      "$connections": {
+        "defaultValue": {},
+        "type": "Object"
+      },
+      "$authentication": {
+        "defaultValue": {},
+        "type": "SecureObject"
+      }
+    },
+    "triggers": {
+      "When_a_file_is_created_or_modified": {
+        "type": "OpenApiConnection",
+        "recurrence": {
+          "interval": 1,
+          "frequency": "Minute"
+        },
+        "splitOn": "@triggerOutputs()?['body/value']",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_sharepointonline",
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetOnUpdatedFileItems",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": {
+            "dataset": "__SITE_URL__",
+            "table": "__LIBRARY__",
+            "folderPath": "__FOLDER__/events"
+          }
+        }
+      }
+    },
+    "actions": {
+      "Get_file_content": {
+        "type": "OpenApiConnection",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_sharepointonline",
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetFileContent",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": {
+            "dataset": "__SITE_URL__",
+            "id": "@triggerOutputs()?['body/{Identifier}']",
+            "inferContentType": false
+          }
+        },
+        "runAfter": {}
+      },
+      "Event": {
+        "type": "Compose",
+        "inputs": "@json(base64ToString(body('Get_file_content')?['$content']))",
+        "runAfter": {
+          "Get_file_content": [
+            "Succeeded"
+          ]
+        }
+      },
+      "IdChars": {
+        "type": "Query",
+        "runAfter": {
+          "Event": [
+            "Succeeded"
+          ]
+        },
+        "inputs": {
+          "from": "@range(0, length(string(outputs('Event')?['id'])))",
+          "where": "@contains('abcdefghijklmnopqrstuvwxyz0123456789', substring(string(outputs('Event')?['id']), item(), 1))"
+        }
+      },
+      "Valid_id": {
+        "type": "If",
+        "expression": {
+          "and": [
+            {
+              "not": {
+                "equals": [
+                  "@string(outputs('Event')?['id'])",
+                  ""
+                ]
+              }
+            },
+            {
+              "equals": [
+                "@length(body('IdChars'))",
+                "@length(string(outputs('Event')?['id']))"
+              ]
+            }
+          ]
+        },
+        "actions": {
+          "Stamp": {
+            "type": "Compose",
+            "inputs": {
+              "eventId": "@{string(outputs('Event')?['id'])}",
+              "fileName": "@{triggerOutputs()?['body/{FilenameWithExtension}']}",
+              "itemId": "@{triggerOutputs()?['body/ID']}",
+              "createdBy": "@{toLower(triggerOutputs()?['body/Author/Email'])}",
+              "modifiedBy": "@{toLower(triggerOutputs()?['body/Editor/Email'])}",
+              "created": "@{triggerOutputs()?['body/Created']}",
+              "modified": "@{triggerOutputs()?['body/Modified']}",
+              "versionLabel": "@{triggerOutputs()?['body/{VersionNumber}']}",
+              "stampedAt": "@{utcNow()}",
+              "event": "@outputs('Event')"
+            },
+            "runAfter": {}
+          },
+          "StampNoBody": {
+            "type": "Compose",
+            "inputs": {
+              "eventId": "@{string(outputs('Event')?['id'])}",
+              "fileName": "@{triggerOutputs()?['body/{FilenameWithExtension}']}",
+              "itemId": "@{triggerOutputs()?['body/ID']}",
+              "createdBy": "@{toLower(triggerOutputs()?['body/Author/Email'])}",
+              "modifiedBy": "@{toLower(triggerOutputs()?['body/Editor/Email'])}",
+              "created": "@{triggerOutputs()?['body/Created']}",
+              "modified": "@{triggerOutputs()?['body/Modified']}",
+              "versionLabel": "@{triggerOutputs()?['body/{VersionNumber}']}",
+              "stampedAt": "@{utcNow()}"
+            },
+            "runAfter": {
+              "Stamp": [
+                "Succeeded"
+              ]
+            }
+          },
+          "Find_stamp": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_sharepointonline",
+                "connectionName": "shared_sharepointonline",
+                "operationId": "GetFileItems",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+              },
+              "parameters": {
+                "dataset": "__SITE_URL__",
+                "table": "__LIBRARY__",
+                "$filter": "FileLeafRef eq '@{concat('', string(outputs('Event')?['id']), '.json')}'",
+                "folderPath": "__FOLDER__/stamps",
+                "$top": 1
+              }
+            },
+            "runAfter": {
+              "StampNoBody": [
+                "Succeeded"
+              ]
+            }
+          },
+          "Stamp_exists": {
+            "type": "If",
+            "expression": {
+              "and": [
+                {
+                  "greater": [
+                    "@length(body('Find_stamp')?['value'])",
+                    0
+                  ]
+                }
+              ]
+            },
+            "actions": {
+              "Get_stamp_content": {
+                "type": "OpenApiConnection",
+                "inputs": {
+                  "host": {
+                    "connectionReferenceName": "shared_sharepointonline",
+                    "connectionName": "shared_sharepointonline",
+                    "operationId": "GetFileContent",
+                    "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                  },
+                  "parameters": {
+                    "dataset": "__SITE_URL__",
+                    "id": "@first(body('Find_stamp')?['value'])?['{Identifier}']",
+                    "inferContentType": false
+                  }
+                },
+                "runAfter": {}
+              },
+              "Old": {
+                "type": "Compose",
+                "inputs": "@json(base64ToString(body('Get_stamp_content')?['$content']))",
+                "runAfter": {
+                  "Get_stamp_content": [
+                    "Succeeded"
+                  ]
+                }
+              },
+              "Same_file": {
+                "type": "If",
+                "expression": {
+                  "and": [
+                    {
+                      "equals": [
+                        "@outputs('Old')?['fileName']",
+                        "@triggerOutputs()?['body/{FilenameWithExtension}']"
+                      ]
+                    }
+                  ]
+                },
+                "actions": {
+                  "StampUpdate": {
+                    "type": "Compose",
+                    "inputs": "@setProperty(setProperty(setProperty(setProperty(setProperty(outputs('Old'), 'modifiedBy', toLower(triggerOutputs()?['body/Editor/Email'])), 'modified', triggerOutputs()?['body/Modified']), 'versionLabel', string(triggerOutputs()?['body/{VersionNumber}'])), 'stampedAt', utcNow()), 'replaced', or(equals(outputs('Old')?['replaced'], true), not(equals(string(outputs('Old')?['itemId']), string(triggerOutputs()?['body/ID'])))))",
+                    "runAfter": {}
+                  },
+                  "Update_stamp": {
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "connectionReferenceName": "shared_sharepointonline",
+                        "connectionName": "shared_sharepointonline",
+                        "operationId": "UpdateFile",
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                      },
+                      "parameters": {
+                        "dataset": "__SITE_URL__",
+                        "id": "@first(body('Find_stamp')?['value'])?['{Identifier}']",
+                        "body": "@string(outputs('StampUpdate'))"
+                      }
+                    },
+                    "runAfter": {
+                      "StampUpdate": [
+                        "Succeeded"
+                      ]
+                    }
+                  }
+                },
+                "else": {
+                  "actions": {}
+                },
+                "runAfter": {
+                  "Old": [
+                    "Succeeded"
+                  ]
+                }
+              }
+            },
+            "else": {
+              "actions": {
+                "Untouched": {
+                  "type": "If",
+                  "expression": {
+                    "and": [
+                      {
+                        "equals": [
+                          "@string(triggerOutputs()?['body/{VersionNumber}'])",
+                          "1.0"
+                        ]
+                      },
+                      {
+                        "equals": [
+                          "@toLower(triggerOutputs()?['body/Editor/Email'])",
+                          "@toLower(triggerOutputs()?['body/Author/Email'])"
+                        ]
+                      }
+                    ]
+                  },
+                  "actions": {
+                    "Create_stamp": {
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionReferenceName": "shared_sharepointonline",
+                          "connectionName": "shared_sharepointonline",
+                          "operationId": "CreateFile",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                        },
+                        "parameters": {
+                          "dataset": "__SITE_URL__",
+                          "folderPath": "__FOLDER__/stamps",
+                          "name": "@concat('', string(outputs('Event')?['id']), '.json')",
+                          "body": "@string(outputs('Stamp'))"
+                        }
+                      },
+                      "runAfter": {}
+                    }
+                  },
+                  "else": {
+                    "actions": {
+                      "Create_stamp_without_content": {
+                        "type": "OpenApiConnection",
+                        "inputs": {
+                          "host": {
+                            "connectionReferenceName": "shared_sharepointonline",
+                            "connectionName": "shared_sharepointonline",
+                            "operationId": "CreateFile",
+                            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                          },
+                          "parameters": {
+                            "dataset": "__SITE_URL__",
+                            "folderPath": "__FOLDER__/stamps",
+                            "name": "@concat('', string(outputs('Event')?['id']), '.json')",
+                            "body": "@string(outputs('StampNoBody'))"
+                          }
+                        },
+                        "runAfter": {}
+                      }
+                    }
+                  },
+                  "runAfter": {}
+                }
+              }
+            },
+            "runAfter": {
+              "Find_stamp": [
+                "Succeeded"
+              ]
+            }
+          }
+        },
+        "else": {
+          "actions": {}
+        },
+        "runAfter": {
+          "IdChars": [
+            "Succeeded"
+          ]
+        }
+      }
+    }
+  }
+}
