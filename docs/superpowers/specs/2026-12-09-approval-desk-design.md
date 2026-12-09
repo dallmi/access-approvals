@@ -272,7 +272,7 @@ Project, repository and folder become **approval-desk**; the tool title becomes 
 ## 10. Open points
 
 - **Versioning role grants** (open, 2026-12-09): grants are not part of the workflow definition, so they are neither versioned nor pinned per item. Moving them into the definition (or versioning roles) would make "who could approve" stable for items in flight.
-- **Open decision: who may import** (not decided, raised 2026-12-09 with ruling R12). The own-import rule stops one member from importing and deciding the same request, but not two members colluding (one imports a forged request, the other approves it). Restricting imports to a role (e.g. "Importer", or admins) would close that; it changes 5.7 (`import`: person) and adds a setup step.
+- **Decided 2026-12-09: imports only by an "Importer" role.** The own-import rule stops one member from importing and deciding the same request, but not two members colluding (one imports a forged request, the other approves it). Decision: only people holding a built-in role "Importer" (granted by an admin, like any role) may import; imports by anyone else are untrusted for decisions. Importers may still decide on imports made by others (no strict separation of import and approval; that stays possible later if compliance asks). Changes 5.7 (`import`: person with role Importer). Implemented in Plan 2.
 
 - Real press-release process (who submits, which stages, where the back-and-forth happens). The PoC definition in 5.3 is an assumption until then; it is configuration, so it can change without code.
 - Diagnostic in the real environment (still open from the prototype): folder access, sync time, whether SharePoint serves the page.
