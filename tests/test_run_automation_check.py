@@ -121,6 +121,20 @@ def main():
         checks.append((run.state["package"].startswith("skipped") and not Path(d, "_diagnostics", "probe-package.zip").exists(),
                        "package step skipped when the export is not the throwaway flow"))
 
+    # addresses as they come from the browser
+    host = "https://contoso.sharepoint.com"
+    cases = [
+        (host + "/:f:/r/teams/Comms-POC/Shared%20Documents/AI%20Factory/Desk?d=w123&csf=1&web=1&e=abc", host + "/teams/Comms-POC"),
+        (host + "/:f:/s/TeamX/EaBcD123?e=x", host + "/sites/TeamX"),
+        (host + "/:x:/t/TeamY/EaBcD123", host + "/teams/TeamY"),
+        (host + "/sites/TeamZ/Lists/Tasks/AllItems.aspx", host + "/sites/TeamZ"),
+        ('"' + host + '/sites/TeamZ"', host + "/sites/TeamZ"),
+        ("https://contoso-my.sharepoint.com/personal/someone/Documents", None),
+        ("https://example.org/sites/x", None),
+    ]
+    for raw, want in cases:
+        checks.append((rac.site_address(raw) == want, "site address from " + raw.split(".com", 1)[-1][:40]))
+
     fails = 0
     for good, msg in checks:
         print(("ok   " if good else "FAIL ") + msg)

@@ -2517,6 +2517,27 @@ import local_tooling_check  # noqa: E402
 import patch_flow_package  # noqa: E402
 
 SP_URL = re.compile(r"^https://[A-Za-z0-9-]+\\.sharepoint\\.com/(sites|teams)/[^/?#\\s]+", re.I)
+# Links that SharePoint puts into the address bar or "Copy link": /:f:/r/<real path>, /:f:/s/<site>/..., /:f:/t/<site>/...
+SP_LINK = re.compile(r"^(https://[A-Za-z0-9-]+\\.sharepoint\\.com)/:[a-z]:/([rst])/(.*)$", re.I)
+
+
+def site_address(raw):
+    """Team-site address from any address of the site (folder, list, page, sharing link), or None."""
+    url = raw.strip().strip('"').strip()
+    m = SP_LINK.match(url)
+    if m:
+        host, kind, rest = m.groups()
+        prefix = {"r": "", "s": "sites/", "t": "teams/"}[kind.lower()]
+        url = host + "/" + prefix + rest
+    m = SP_URL.match(url)
+    return m.group(0) if m else None
+
+
+def dataverse_address(raw):
+    m = DV_URL.match(raw.strip().strip('"').strip())
+    return m.group(0) if m else None
+
+
 DV_URL = re.compile(r"^https://[A-Za-z0-9-]+\\.crm\\d*\\.dynamics\\.com", re.I)
 
 # Appended to a probe when it goes to the clipboard: run the write tests at once and copy the report.
@@ -2658,7 +2679,7 @@ def heading(n, text):
     print("\\n" + "=" * 78 + f"\\n Step {n} - {text}\\n" + "=" * 78)
 
 
-def address(run, key, pattern, prompt):
+def address(run, key, parse, prompt):
     """Ask for an address once, keep it only in automation.local.json."""
     if run.local.get(key):
         print(f"   Using the address saved on this machine ({key}).")
@@ -2666,12 +2687,17 @@ def address(run, key, pattern, prompt):
             return run.local[key]
     while True:
         raw = ask(prompt)
-        m = pattern.match(raw.strip().strip('"'))
-        if m:
-            run.local[key] = m.group(0)
+        found = parse(raw)
+        if found:
+            run.local[key] = found
             run.save()
-            return run.local[key]
-        print("   That does not look right. Copy it from the browser's address bar.")
+            path = "/" + found.split("://", 1)[-1].partition("/")[2]
+            print("   Using " + (path if path != "/" else "the environment") + " (saved on this machine only).")
+            return found
+        if "-my.sharepoint.com" in raw.lower():
+            print("   That is your personal OneDrive, not a team site. Open the team site's folder instead.")
+        else:
+            print("   That does not look right. Copy it from the browser's address bar.")
 
 
 def probe_report(run, marker, console_hint):
@@ -2726,7 +2752,7 @@ def step_sharepoint(run):
     if run.done("sharepoint"):
         print("   Done before - skipped.")
         return
-    url = address(run, "site_url", SP_URL,
+    url = address(run, "site_url", site_address,
                   "   Paste the team site's address (e.g. https://<name>.sharepoint.com/sites/<site>):")
     write = run.local.get("write_tests", True)
     print("   The write tests create a list 'ZZ_AutomationProbe_<time>' (and one via site script),")
@@ -2772,7 +2798,7 @@ def step_dataverse(run):
         print("   No instance url (M5) - the environment has no Dataverse. Skipped.")
         run.put("dataverse", "no Dataverse")
         return
-    url = address(run, "instance_url", DV_URL,
+    url = address(run, "instance_url", dataverse_address,
                   "   Paste the 'Instance url' from Session details (https://<name>.crm<N>.dynamics.com):")
     status, rep = browser_step(run, url + "/api/data/v9.2/", "dataverse-probe.js",
                                DV_SUFFIX % {"write": "true" if run.local.get("write_tests", True) else "false"},
