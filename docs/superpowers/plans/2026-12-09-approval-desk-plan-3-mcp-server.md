@@ -2,23 +2,19 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A local MCP server (Node, stdio) through which an AI agent reads and works on the same folder that the browser UI has open in folder mode. The agent works only through the core command layer, never decides, and comes with a demo folder and a scripted demo.
+**Goal:** A local MCP server (Node, stdio) through which an AI agent reads and works on the same Access Approvals folder that the browser UI has open in folder mode. The agent works only through the core command layer and never decides. It comes with a demo folder and a scripted demo, and is built so that later workflows plug in through registrations instead of code changes.
 
-**Architecture:** A new `mcp/` package holds a Node file-system store with the same folder layout and file naming as the browser `FolderStore`. A "desk" module replays that folder with the unchanged core (`replay`, `deriveAccess`, `execute`, `checkDecide`) and returns stable JSON shapes. The MCP server maps one tool to each command. For the local demo there is no Power Automate, so a demo-only stamper stands in for the identity stamp flow. Everything then runs under the real stamp-mode rules, just as in the tenant.
+**Architecture:** A new `mcp/` package holds a Node file-system store with the same folder layout and file naming as the browser `FolderStore`. A "desk" module replays that folder with the unchanged core (`replay`, `deriveAccess`, `execute`, `checkDecide`) and returns stable JSON shapes. The MCP server is generated from a **tool table** (data: name, input schema, handler); item shapes come from a **workflow view registry** keyed by workflow id. A later workflow or command adds one registry entry and its core command, and leaves the server, store and existing tools untouched. For the local demo there is no Power Automate, so a demo-only stamper stands in for the identity stamp flow. Everything then runs under the real stamp-mode rules, just as in the tenant.
 
 **Tech Stack:** Node ≥ 22 (ES modules), `@modelcontextprotocol/sdk` (official MCP SDK; `McpServer`, `StdioServerTransport`, and `Client` + `StdioClientTransport` in tests), `zod` for tool input schemas, `node --test`, and the existing Playwright suite for one browser cross-check.
 
 **Spec:** [`docs/superpowers/specs/2026-12-09-approval-desk-design.md`](../specs/2026-12-09-approval-desk-design.md): 5.10 MCP server, 5.7 commands and actor, 5.6 identity, 5.9 storage interface, delivery step 5.
 
-**Parts.** This plan has two parts:
-- **Part A (Tasks 1–5)** needs only Plan 1, which is merged. It covers Access Approvals: reading, comments, and the refused `decide`.
-- **Part B (Tasks 6–7)** starts only after Plan 2 is merged. It adds the native commands (`submit`, `add_version`, `add_flag`, `remind`, `metrics`), the press-release data and the full scripted demo.
-
-If Plan 2 is not merged when Part A finishes, finish the branch after Task 5. Part B then runs later on a fresh branch.
+**Scope (decided 2026-12-09, spec §10).** Access Approvals only. Native workflows and the press release are parked until the tool has proven its value, so this plan builds no native commands, no press-release data and nothing that depends on Plan 2. It needs only Plan 1, which is merged. What it does build for later is the two seams named above, each covered by a test that extends the server without changing it. The section *Extension points* at the end says what a later workflow adds.
 
 ## Global Constraints
 
-- **Core is read-only for this plan.** Do not change `core/`, `app/` or `workflows/`; Plan 2 owns them. The server calls `execute()` for every write and never builds a command event itself. The one exception is the shell-level `actor` field added to events, described below.
+- **Core is read-only for this plan.** Do not change `core/`, `app/` or `workflows/`; Plan 2 owns them (the `deriveAccess` workflow-id fix is Plan 2's). The server calls `execute()` for every write and never builds a command event itself. The one exception is the shell-level `actor` field added to events, described below.
 - **Agents.** Agents may submit, comment, flag, query and remind; only people decide (spec 4, anti-goals). `decide` is refused for `kind: "agent"` (5.7). Assign, send_to_flow, import and configuration are not exposed as tools; `execute` refuses them for agents anyway.
 - **Actor.** The actor is "a configured agent identity acting for a named person" (5.7):
   - shape: `{ id: <person id>, name: "<agent name> (for <person name>)", email: <person email>, kind: "agent" }`;
@@ -32,6 +28,7 @@ If Plan 2 is not merged when Part A finishes, finish the branch after Task 5. Pa
 - **Public repo.** No brand name. Synthetic people only, with `example.com` addresses. No absolute paths in committed files. `scripts/check_public_safe.sh` runs in the pre-commit hook.
 - **Not in the installer** (5.10). `scripts/build_installer.py` `EXCLUDE` gets `mcp`.
 - **stdout is the protocol.** The server logs only to stderr.
+- **Extensibility without shell changes.** `server.mjs` contains no tool names and no workflow ids; it registers whatever `tools.mjs` exports. `desk.mjs` contains no workflow-specific projection; it looks the workflow up in `views.mjs`. No `if (workflow === 'access-approvals')` outside `views.mjs`. Do not build anything for native workflows beyond these seams (YAGNI).
 - Dependencies live only in `mcp/package.json`, and `mcp/package-lock.json` is committed. `node_modules/` is already ignored at any depth.
 
 ## Review Focus
@@ -125,10 +122,10 @@ People are taken from the `person_upsert` events in the folder, the latest per i
 - [ ] **Step 4: Run** `npm test`. Expected: PASS.
 - [ ] **Step 5: Commit** with the message "MCP demo: stamp stand-in and demo folder for the stamp-mode rules".
 
-### Task 3: Desk: state, projections and the command runner
+### Task 3: Desk: state, workflow views and the command runner
 
 **Files:**
-- Create: `mcp/desk.mjs`
+- Create: `mcp/desk.mjs`, `mcp/views.mjs`
 - Test: `mcp/test/desk.test.mjs`
 
 **Interfaces:**
@@ -136,16 +133,20 @@ People are taken from the `person_upsert` events in the folder, the latest per i
   - `NodeFolderStore`, `newId` (Task 1);
   - `replay`, `deriveAccess`, `execute`, `checkDecide`, `peopleWithRoles` from `core/`;
   - `makeDemoFolder`, `stampFolder` (Task 2), in tests.
-- Produces `openDesk({ root, workflowsDir, agentName, actFor, clock? }) → desk`:
+- Produces the **workflow view registry** in `mcp/views.mjs`:
+  - `VIEWS: { [workflowId]: View }`, with one entry now: `'access-approvals'`.
+  - `View = { items(state) → item[], summary(item, state) → ItemSummary, detail(item, state) → ItemDetail, canDecide(item, state, personId, now) → bool }`. For Access Approvals: `items` = `view.requests ∪ view.rotations ∪ view.access`; `canDecide` = `checkDecide(cfg, it, personId, 'access-approvals', 'decide', now).ok` for requests, `false` otherwise.
+  - `viewFor(workflowId) → View | null`. Items whose workflow has no view are left out of the lists and `get_item` answers `no view for workflow <id>`. A workflow present in `cfg.workflows` without a view is still listed by `list_workflows`, with `viewable: false`.
+- Produces `openDesk({ root, workflowsDir, agentName, actFor, clock?, views = VIEWS }) → desk` (the desk only talks to views, never to Access Approvals fields):
   - `desk.load(): Promise<{ cfg, view }>`. It reads fresh, then runs `replay(..., 'stamp', imports)` and `deriveAccess(cfg, cfg.imports, now)`.
   - `desk.actor(cfg) → actor | { error }`. The errors are `agent acts for an unknown person` and `the person the agent acts for has no e-mail address`.
   - `desk.run(command) → Promise<{ written: string[] } | { error }>`. It loads, builds the actor, calls `execute` with `{ now: clock(), newId }`, adds `actor` to each event, writes the events and returns the file names. It never writes on error.
-  - `desk.listWorkflows(cfg) → [{ id, name, origin, version, stages: [{ id, name, required }] }]`
+  - `desk.listWorkflows(cfg) → [{ id, name, origin, version, viewable, stages: [{ id, name, required }] }]`
   - `desk.listItems(state, { workflow?, kind?, state?, assignedTo?, overdue?, limit = 50 }) → { total, items: ItemSummary[] }`
     - `overdue` means requests with `age > settings.oldRequestDays`, or rotation/access items with bucket `overdue`/`expired`.
   - `desk.getItem(state, key) → ItemDetail | { error: 'unknown item' }`
-  - `desk.myQueue(state) → ItemSummary[]`: request items where `checkDecide(cfg, it, actFor, 'access-approvals', 'decide', now).ok`. These are the principal's items; the agent can point to them but not decide them.
-  - **ItemSummary:** `{ key, workflow, kind, account, platform, requestType?, requestedFor?, requestedBy?, requestedAt?, sourceStatus: status, state: local?.state ?? null, approvals: local ? counted + '/' + need : null, assignedTo: assigned?.name ?? null, ageDays: age ?? null, source: sourceName }`
+  - `desk.myQueue(state) → ItemSummary[]`: items of every registered view where `view.canDecide(it, state, actFor, now)`. These are the principal's items; the agent can point to them but not decide them.
+  - **ItemSummary** (common to every view: `key, workflow, kind, state, assignedTo, ageDays`; the rest is the Access Approvals view's): `{ key, workflow, kind, account, platform, requestType?, requestedFor?, requestedBy?, requestedAt?, sourceStatus: status, state: local?.state ?? null, approvals: local ? counted + '/' + need : null, assignedTo: assigned?.name ?? null, ageDays: age ?? null, source: sourceName }`
   - **ItemDetail:** ItemSummary plus:
     - `notes: [{ at, by, text }]`
     - `decisions: [{ at, by, decision, comment }]` (counted only)
@@ -160,15 +161,16 @@ People are taken from the `person_upsert` events in the folder, the latest per i
   - `sees files written by another writer`: write a `note_added` event straight into `events/`, as the browser does, stamp it, and the next `getItem` shows it without a new desk.
   - `unknown principal`: with `actFor: 'p-nobody'`, `run(comment)` returns `{ error: 'agent acts for an unknown person' }`.
   - `limit`: `listItems(s, { limit: 2 }).items.length === 2`, and `total` stays the full count.
+  - `a second workflow plugs in by registration`: pass `views: { ...VIEWS, 'test-flow': fakeView }` where `fakeView.items` returns one item `{ key: 'tf:1', workflowId: 'test-flow' }`; `listItems(s, { workflow: 'test-flow' })` returns it and `getItem(s, 'tf:1')` uses `fakeView.detail`. No other file changes.
 - [ ] **Step 2: Run** `npm test`. Expected: FAIL.
 - [ ] **Step 3: Implement** `desk.mjs`. Read the bundled workflows from `workflowsDir/*.json`. The default is `../workflows` relative to the module (`new URL(..., import.meta.url)`).
 - [ ] **Step 4: Run** `npm test`. Expected: PASS.
 - [ ] **Step 5: Commit** with the message "MCP: desk — fresh replay per call, stable item shapes, writes only through execute".
 
-### Task 4: MCP server and tools (Part A)
+### Task 4: MCP server and the tool table
 
 **Files:**
-- Create: `mcp/server.mjs`
+- Create: `mcp/server.mjs`, `mcp/tools.mjs`
 - Test: `mcp/test/server.test.mjs`
 
 **Interfaces:**
@@ -177,7 +179,9 @@ People are taken from the `person_upsert` events in the folder, the latest per i
   - `DESK_FOLDER` is required; the server exits with code 2 and a stderr message without it;
   - `DESK_ACT_FOR` is the person id;
   - `DESK_AGENT_NAME` defaults to `Agent`.
-- Produces an MCP server named `approval-desk` with these tools. Each returns a single `text` content holding JSON. Errors come back as `{ isError: true, content: [{ type: 'text', text: <message> }] }` and never throw.
+- Produces the **tool table** `TOOLS` in `mcp/tools.mjs`: an array of `{ name, description, input: <zod shape>, handler(desk, args) → Promise<json | { error }> }`. Command tools are one-liners over `desk.run({ type, ...args })`; agent rights come only from core `execute`, never from the table.
+- Produces `createServer({ desk, tools = TOOLS }) → McpServer` and the stdio entry in `server.mjs`. `createServer` registers each row, wraps the result as text JSON and turns `{ error }` into `isError`.
+- The MCP server is named `approval-desk` and has these tools. Each returns a single `text` content holding JSON. Errors come back as `{ isError: true, content: [{ type: 'text', text: <message> }] }` and never throw.
 
 | Tool | Input (zod) | Calls |
 |---|---|---|
@@ -192,6 +196,7 @@ People are taken from the `person_upsert` events in the folder, the latest per i
 
 - [ ] **Step 1: Write the failing tests** with the SDK `Client` + `StdioClientTransport`, spawning `node server.mjs` with env pointing at a fresh demo folder:
   - `lists the six tools`: `listTools()` names equal the table above.
+  - `a new command is one row`: `createServer({ desk, tools: [...TOOLS, { name: 'echo_test', description: 'x', input: { v: z.string() }, handler: async (_, a) => a }] })` over an in-memory transport pair exposes `echo_test` and returns `{ v }`. `server.mjs` is not touched.
   - `list_items returns JSON`: `JSON.parse(result.content[0].text).items.length > 0` and `isError` is falsy.
   - `comment writes one file`; `comment with empty text` returns `isError` and writes 0 files (the SDK may reject the input before the handler; either way `isError` or an `McpError` and no file).
   - `decide is refused for the agent`: `isError`, the text contains `agents may not decide or configure`, and 0 files are written.
@@ -203,7 +208,7 @@ People are taken from the `person_upsert` events in the folder, the latest per i
 - [ ] **Step 4: Run** `npm test`. Expected: PASS.
 - [ ] **Step 5: Commit** with the message "MCP: stdio server with read tools, comment, and the refused decide".
 
-### Task 5: Browser cross-check, docs, Part A demo
+### Task 5: Browser cross-check, docs, demo script
 
 **Files:**
 - Create: `tests/mcp-folder.test.js`, `mcp/README.md`
@@ -230,7 +235,7 @@ People are taken from the `person_upsert` events in the folder, the latest per i
   - **Run the stamp stand-in.** `node mcp/demo/stamper.mjs .local/demo-folder --watch`. Say what it does and that it never runs on a real folder.
   - **Connect an agent.** Claude Code: `claude mcp add approval-desk --env DESK_FOLDER=… --env DESK_ACT_FOR=p-lea --env DESK_AGENT_NAME="Drafting agent" -- node mcp/server.mjs`, plus the equivalent JSON block for desktop MCP clients, with relative or placeholder paths only.
   - **Open the same folder in the browser** (folder mode).
-  - **Demo script, Part A:**
+  - **Demo script:**
     1. Ask the agent which requests are waiting.
     2. The agent comments on one.
     3. The comment appears in the UI within seconds.
@@ -239,65 +244,21 @@ People are taken from the `person_upsert` events in the folder, the latest per i
     6. The agent reads the item and reports it approved.
   - **The tools.** The table from Task 4.
   - **Limits.** Demo identity, no digest writing, item text is untrusted data.
-- [ ] **Step 4: Update** the other docs listed under Files. In the plans README, mark Plan 3 "Part A done" with the date, and Part B "waits for Plan 2".
+  - **Adding a workflow or command later.** The steps from *Extension points* below, in two short lists.
+- [ ] **Step 4: Update** the other docs listed under Files. In the plans README, mark Plan 3 done with the date.
 - [ ] **Step 5: Run** `cd mcp && npm test`, `cd tests && npm run test:core && node mcp-folder.test.js`, `python3 -m pytest tests -q`, `scripts/check_public_safe.sh --tree`. Expected: all pass.
 - [ ] **Step 6: Commit** with the message "MCP: browser cross-check on the same folder; README with the demo script".
 
 ---
 
-### Task 6 (Part B, after Plan 2 is merged): native tools
+## Extension points (not built now)
 
-**Files:**
-- Modify: `mcp/desk.mjs`, `mcp/server.mjs`
-- Test: `mcp/test/native.test.mjs`
+Native workflows and the press release are parked (spec §10, 2026-12-09). When a further workflow comes, the MCP side changes like this, and nothing else in `mcp/`:
 
-**Interfaces:**
-- Consumes: Plan 2's commands in `core/execute.js` (`submit`, `add_version`, `add_flag`, `remind`), its `metrics()`, and its native item view. **Plan 2's command fields are binding.** The inputs below come from spec 5.3/5.4; where Plan 2 named a field differently, the tool schema follows Plan 2. Read `core/execute.js` and Plan 2's plan file before writing the schemas.
-- Produces these tools:
-
-| Tool | Input | Effect |
+| Later need | Where | Change |
 |---|---|---|
-| `submit` | `workflow`, `fields` (object, per the definition), `versionLabel?`, `note?` | new native item, version 1 |
-| `add_version` | `itemKey`, `document`, `versionLabel?`, `note?` | version n+1, re-approval |
-| `add_flag` | `itemKey`, `text`, `version?` | finding on the current (or named) version |
-| `remind` | `itemKey` | `reminder_sent` |
-| `metrics` | `workflow?` | spec 5.11 measures |
-
-- Native items also go into `listItems`, `getItem` and `myQueue`, with `workflow` and `stage` filters. `ItemDetail` gains `versions: [{ n, document, versionLabel, at, by }]`, `stage: { id, name }`, `stages: [{ id, name, approvals, need, decided: [{ by, version }] }]` and `flags: [{ version, text, by }]`.
-
-- [ ] **Step 1: Write the failing tests** against a demo folder that has Plan 2's press-release definition and roles (Task 7 adds them to the generator; until then, write them in the test):
-  - `agent submits`: `submit` returns the new key; `get_item` shows version 1 at stage `content`.
-  - `agent adds a version`: after a person approval on stage `content`, `add_version` moves the item back to stage 1 under `restart-from-first-stage`. The earlier approval is listed under version 1 and not counted.
-  - `flag shows on the version`.
-  - `remind writes reminder_sent`.
-  - `metrics` returns the 5.11 fields.
-  - `decide still refused`.
-- [ ] **Step 2: Run** `npm test`. Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `npm test`. Expected: PASS.
-- [ ] **Step 5: Commit** with the message "MCP: native tools — submit, add_version, add_flag, remind, metrics".
-
-### Task 7 (Part B): press-release demo and the scripted demo
-
-**Files:**
-- Modify: `mcp/demo/make-demo-folder.mjs`, `mcp/README.md`, `docs/superpowers/plans/README.md`
-- Create: `mcp/demo/run-demo.mjs`
-- Test: `mcp/test/scripted-demo.test.mjs`
-
-**Interfaces:**
-- Consumes: Task 6 tools; Plan 2's press-release demo data (people, roles, definition).
-- Produces:
-  - The demo folder now also holds the press-release workflow data from Plan 2's demo set, with the same people.
-  - `run-demo.mjs <folder>` runs the spec 7 step 5 script through a real MCP client against a real server, and prints each step:
-    1. The agent (for the author) submits a release.
-    2. A comms lead approves stage 1. In the script this is a person `decide` through `openDesk` with a person actor; in the live demo the person clicks in the UI.
-    3. The agent adds version 2.
-    4. `get_item` shows the approvals restarted at stage 1, and the version 1 approval is no longer counted.
-
-  The script exits with code 0 only when all four checks hold.
-
-- [ ] **Step 1: Write the failing test** `scripted demo passes`: it runs `run-demo.mjs` on a fresh demo folder (with stamping between steps) and expects exit code 0 and the four step lines on stdout.
-- [ ] **Step 2: Run** `npm test`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Add **Demo script, Part B** to `mcp/README.md`, the live version of the four steps with the browser open.
-- [ ] **Step 4: Run** all suites as in Task 5 Step 5. Expected: PASS.
-- [ ] **Step 5: Update** the plans README: Plan 3 done. Then commit with the message "MCP: press-release demo and scripted end-to-end demo".
+| A second **mirrored** workflow (another export to track) | `workflows/<id>.json` + `mcp/views.mjs` | a definition and a source with `workflow: <id>`; a `VIEWS` entry, which can reuse the Access Approvals view if the records have the same shape. Requires the Plan 2 fix that removes the hard-coded `access-approvals` id from `core/access.js` `deriveAccess` |
+| A **native** workflow (submit, versions, stages) | core (new commands, a native view in `replay`), then `mcp/views.mjs` | a `VIEWS` entry whose `detail` adds versions, stages and flags |
+| New agent commands (`submit`, `add_version`, `add_flag`, `remind`) | `mcp/tools.mjs` | one row each over `desk.run`; agent rights already come from core `execute` |
+| `metrics` | `mcp/tools.mjs` | one row over the core `metrics()` once it exists |
+| A later API server instead of a local folder | `mcp/folder-store.mjs` | another store with the same five methods; desk and tools unchanged |
