@@ -3153,15 +3153,17 @@ FILES['diagnostics/automation/flows/COPY-1-definitionJson.txt'] = '''{"displayNa
 
 FILES['diagnostics/automation/flows/COPY-2-expression.txt'] = '''json(triggerBody()['text'])?['definition']'''
 
-FILES['diagnostics/automation/flows/COPY-3-connection-test-v4.txt'] = '''{"displayName":"ZZ Connection probe","connectionReferences":[{"id":"/providers/Microsoft.PowerApps/apis/shared_office365users","source":"Embedded"}],"definition":{"$schema":"https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#","contentVersion":"1.0.0.0","parameters":{"$connections":{"defaultValue":{},"type":"Object"},"$authentication":{"defaultValue":{},"type":"SecureObject"}},"triggers":{"manual":{"type":"Request","kind":"Button","inputs":{"schema":{"type":"object","properties":{},"required":[]}}}},"actions":{"Get_my_profile":{"runAfter":{},"type":"OpenApiConnection","inputs":{"host":{"connectionReferenceName":"shared_office365users","connectionName":"shared_office365users","operationId":"MyProfile_V2","apiId":"/providers/Microsoft.PowerApps/apis/shared_office365users"},"parameters":{}}}}}}'''
+FILES['diagnostics/automation/flows/COPY-3-connection-test-v5.txt'] = '''{"displayName":"ZZ Connection probe","connectionReferences":[{"id":"/providers/Microsoft.PowerApps/apis/shared_flowmanagement","source":"Embedded"}],"definition":{"$schema":"https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#","contentVersion":"1.0.0.0","parameters":{"$connections":{"defaultValue":{},"type":"Object"},"$authentication":{"defaultValue":{},"type":"SecureObject"}},"triggers":{"manual":{"type":"Request","kind":"Button","inputs":{"schema":{"type":"object","properties":{},"required":[]}}}},"actions":{"List_my_environments":{"runAfter":{},"type":"OpenApiConnection","inputs":{"host":{"connectionReferenceName":"shared_flowmanagement","connectionName":"shared_flowmanagement","operationId":"ListUserEnvironments","apiId":"/providers/Microsoft.PowerApps/apis/shared_flowmanagement"},"parameters":{}}}}}}'''
 
-FILES['diagnostics/automation/flows/COPY-4-factory-connections-expression.txt'] = '''json(triggerBody()['text'])?['connectionReferences']'''
+FILES['diagnostics/automation/flows/COPY-5-filter-condition.txt'] = '''@contains(string(json(triggerBody()['text'])?['connectionReferences']), item()?['properties']?['apiId'])'''
+
+FILES['diagnostics/automation/flows/COPY-6-select-map.txt'] = '''json(concat('{"id":"', item()?['properties']?['apiId'], '","connectionName":"', item()?['name'], '","source":"Embedded"}'))'''
 
 FILES['diagnostics/automation/flows/probe-connection.json'] = '''{
   "displayName": "ZZ Connection probe",
   "connectionReferences": [
     {
-      "id": "/providers/Microsoft.PowerApps/apis/shared_office365users",
+      "id": "/providers/Microsoft.PowerApps/apis/shared_flowmanagement",
       "source": "Embedded"
     }
   ],
@@ -3192,15 +3194,15 @@ FILES['diagnostics/automation/flows/probe-connection.json'] = '''{
       }
     },
     "actions": {
-      "Get_my_profile": {
+      "List_my_environments": {
         "runAfter": {},
         "type": "OpenApiConnection",
         "inputs": {
           "host": {
-            "connectionReferenceName": "shared_office365users",
-            "connectionName": "shared_office365users",
-            "operationId": "MyProfile_V2",
-            "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365users"
+            "connectionReferenceName": "shared_flowmanagement",
+            "connectionName": "shared_flowmanagement",
+            "operationId": "ListUserEnvironments",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_flowmanagement"
           },
           "parameters": {}
         }

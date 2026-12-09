@@ -1,0 +1,1 @@
+json(concat('{"id":"', item()?['properties']?['apiId'], '","connectionName":"', item()?['name'], '","source":"Embedded"}'))
