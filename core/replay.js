@@ -1,7 +1,7 @@
 import { DEFAULT_SETTINGS, norm, list, isoTime, codeOrder } from './util.js';
 import { defineWorkflow, migrateRole, defVersionAt, approvalModeOf } from './workflows.js';
 import { resolveIdentity } from './identity.js';
-import { itemKey, importOrder, recordList } from './access.js';
+import { itemKey, importOrder, recordList, sourceWorkflow } from './access.js';
 import { canDecide, isAdmin, isImporter, adminCount, bootstrapAdminsAt, ADMIN_ROLE, builtInAdminRole, IMPORTER_ROLE, builtInImporterRole } from './rules.js';
 
 export const CONFIG_TYPES = ['workspace_initialized', 'settings_set', 'workflow_upsert', 'source_upsert', 'source_remove', 'person_upsert', 'person_remove', 'role_upsert', 'role_remove', 'alias_set', 'alias_remove'];
@@ -11,14 +11,19 @@ const lowerFlowMail = s => String(s == null ? '' : s).trim().toLowerCase();
 const FILE_ID = /^[a-z0-9]+$/;
 const idText = x => (x && (typeof x.id === 'string' || typeof x.id === 'number') ? String(x.id) : '');
 // The content a stamp carries (ruling R13): `stamp.event` / `stamp.import` as the flow read the file at creation.
-// Only an object whose id equals the stamp's key counts; anything else is a bad stamp and its body is ignored.
+// Only an object whose id equals the stamp's key counts; anything else under that key is a bad stamp (badBody).
 const stampBody = (stamp, field, id) => { const b = stamp && typeof stamp === 'object' ? stamp[field] : null; return b && typeof b === 'object' && !Array.isArray(b) && idText(b) === id ? b : null; };
+// A stamp whose `event` / `import` key is present but holds no usable body (not an object, an array, another id) is
+// a bad stamp: the event or import is invalid/bad-stamp and never falls back to the body-less rules (F5). Only a
+// stamp without the key at all (older stamps) keeps those rules.
+const badBody = (stamp, field, id) => !!stamp && typeof stamp === 'object' && Object.prototype.hasOwnProperty.call(stamp, field) && !stampBody(stamp, field, id);
 
 // Validity from the sign-in alone; null = the sign-in is good (verified or demo), the rules decide the rest.
 function signinValidity(id) {
   if (id.status === 'pending') return { status: 'pending' };
   if (id.status === 'tampered') return { status: 'tampered' };
   if (id.status === 'conflict') return { status: 'invalid', reason: 'conflict' };
+  if (id.status === 'bad-stamp') return { status: 'invalid', reason: 'bad-stamp' };
   return null;
 }
 
@@ -44,7 +49,7 @@ function itemAt(c, trusted, blocked, key, at, strict, union) {
   if (!r) return { reason: 'unknown-item' };
   const parties = [];
   if (union) upTo.forEach(x => { const y = recordsOf(c, src, x).get(key); if (y) parties.push(y.requestedFor, y.requestedBy, y.submittedBy); });
-  const workflowId = src.workflow || 'access-approvals';
+  const workflowId = sourceWorkflow(src);
   return { importer: latest.email, item: { ...r, key, workflowId, defVersion: defVersionAt(c, workflowId, latest.t), parties: parties.filter(Boolean) } };
 }
 
@@ -124,6 +129,14 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
     const st = mode === 'stamp' ? stamps[id] : undefined;
     const body = mode === 'stamp' ? stampBody(st, 'event', id) : null;
     if (body) { fromStamp(id, body); fs.forEach(f => { if (f._file !== st.fileName) copy(id, f); }); return; }
+    // a bad stamp (F5): the file the stamp names (else one representative by content) is shown, it does nothing
+    if (badBody(st, 'event', id)) {
+      const own = fs.filter(f => f._file === st.fileName);
+      const shown = own.length === 1 ? own[0] : fs.slice().sort((a, b) => codeOrder(JSON.stringify(a), JSON.stringify(b)))[0];
+      fs.forEach(f => { if (f !== shown) copy(id, f); });
+      entries.push({ e: asId(shown, id), badStamp: true });
+      return;
+    }
     if (fs.length === 1) { entries.push({ e: asId(fs[0], id) }); return; }
     const own = st ? fs.filter(f => f._file === st.fileName) : [];
     if (own.length === 1) { entries.push({ e: asId(own[0], id) }); fs.forEach(f => { if (f !== own[0]) copy(id, f); }); return; }
@@ -136,7 +149,7 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
   const tie = (a, b) => codeOrder(a.e.id, b.e.id) || (dup.has(a.e.id) ? codeOrder(JSON.stringify(a.e), JSON.stringify(b.e)) : 0);
   // the sign-in without people: status, e-mail and server time do not depend on who is configured.
   // Ids are ^[a-z0-9]+$, so "_bootstrap" (the admin list) and "import-…" (import stamps) are never an event's stamp.
-  const identityOf = (x, state) => (x.conflict ? conflictOf(x.e) : resolveIdentity(state, x.e, mode === 'stamp' ? stamps[x.e.id] : undefined, mode, !!x.bodied));
+  const identityOf = (x, state) => (x.conflict ? conflictOf(x.e) : x.badStamp ? { ...conflictOf(x.e), status: 'bad-stamp' } : resolveIdentity(state, x.e, mode === 'stamp' ? stamps[x.e.id] : undefined, mode, !!x.bodied));
   const signin = x => identityOf(x, { people: {} });
 
   // Bootstrap (spec 5.5, rulings R8, R10). Members can edit, delete and copy files in events/, so in stamp mode the
@@ -236,6 +249,10 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
         s = { status: r.status, email: r.email, time: r.time, ...(r.changed ? { changed: true } : {}) };
         fs.forEach(i => { if (i._file !== st.fileName) c.copies.push({ kind: 'import', id, file: i._file }); });
         c.imports.push(eff);
+      } else if (badBody(st, 'import', id)) {
+        // a bad stamp (F5): not trusted and, like a changed import without a body, it blocks its source
+        s = { status: 'invalid', reason: 'bad-stamp', email: null, time: serverTime(st, fs[0].importedAt) };
+        c.imports.push(...fs);
       } else {
         const own = st ? fs.filter(i => i._file === st.fileName) : [];
         if (fs.length > 1 && own.length !== 1) { s = { status: 'conflict', email: null, time: fs[0].importedAt }; fs.forEach(i => c.copies.push({ kind: 'import', id, file: i._file })); }
@@ -304,6 +321,8 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
     const p = e.payload && typeof e.payload === 'object' ? e.payload : {};
     // who signed in, with the people applied up to this rule time, so later e-mail changes never re-attribute it
     const id = c.identity[e.id] = identityOf(x, c);
+    // a bad stamp (F5): kept and marked, no effect of any kind (not even a note)
+    if (id.status === 'bad-stamp') { mark(e, signinValidity(id)); return; }
     // configuration that is pending, tampered, in conflict or not from an admin is kept and marked, never applied
     if (CONFIG_TYPES.includes(e.type)) { const v = configValidity(e, id, t); mark(e, v || { status: 'valid' }); if (v) return; }
     switch (e.type) {

@@ -114,6 +114,7 @@ export function execute(state, actor, command, { now, newId, setup } = {}) {
   }
   if (type === 'send_to_flow') {
     if (it.flow && (it.flow.requested || it.flow.completed)) return fail('already sent to approvers');
+    if (it.local && ['approved', 'rejected'].includes(it.local.state)) return fail('this request is already decided');
     const emails = approverEmailsFor(c, it);
     if (!emails.length) return fail('no approver email found');
     return { events: [event({
@@ -123,8 +124,9 @@ export function execute(state, actor, command, { now, newId, setup } = {}) {
     })] };
   }
 
-  // decide
-  const workflow = cmd.workflow || it.workflowId || 'access-approvals', stage = cmd.stage || 'decide';
+  // decide: in the item's own workflow (its source's); a command naming another one is refused
+  const workflow = it.workflowId || 'access-approvals', stage = cmd.stage || 'decide';
+  if (cmd.workflow && cmd.workflow !== workflow) return fail('this item belongs to another workflow');
   const person = who.id ? c.people[who.id] : null;
   if (!person) return fail('unknown person');
   if (cmd.decision !== 'approved' && cmd.decision !== 'rejected') return fail('unknown decision');

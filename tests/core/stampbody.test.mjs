@@ -180,11 +180,11 @@ test('the file content is ignored when the stamp carries a body', () => {
   assert.deepEqual(state.people.marc.roles, []);
 });
 
-test('a stamp body whose id differs from the stamp key is ignored (bad stamp): the file decides under the old rules', () => {
+test('a stamp body whose id differs from the stamp key makes the event invalid (bad-stamp)', () => {
   const { st } = run([rev, dm]);
   const bad = { ...st.rev, event: { ...st.rev.event, id: 'other' } };
   const kept = run([rev, dm], { stamps: { rev: bad } });
-  assert.deepEqual(kept.state.validity.rev, { status: 'valid' });
+  assert.deepEqual(kept.state.validity.rev, { status: 'invalid', reason: 'bad-stamp' });
   assert.equal(kept.state.bodies.rev, undefined);
   const gone = run([rev, dm], { files: [dm], stamps: { rev: bad } });
   assert.equal(gone.state.validity.rev, undefined);

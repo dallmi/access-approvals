@@ -26,15 +26,18 @@ export const importOrder = (x, y) => codeOrder(isoTime(x.importedAt), isoTime(y.
 // The records of an import as written by anyone: only objects in an array count (a forged file must not crash replay).
 export const recordList = i => (i && Array.isArray(i.records) ? i.records.filter(r => r && typeof r === 'object') : []);
 
+// The workflow an item belongs to: its source's (`src.workflow`), Access Approvals when the source names none.
+export const sourceWorkflow = src => (src && src.workflow) || 'access-approvals';
+
 export function deriveAccess(c, imports, now) {
   const out = { rotations: [], requests: [], access: [], sources: [], diffs: {}, byKey: new Map() };
   const bySource = {};
   imports.forEach(i => (bySource[i.sourceId] = bySource[i.sourceId] || []).push(i));
   Object.values(bySource).forEach(a => a.sort(importOrder));
   const common = (src, r, key, latest) => ({
-    ...r, key, kind: src.kind, sourceId: src.id, sourceName: src.name,
+    ...r, key, kind: src.kind, sourceId: src.id, sourceName: src.name, workflowId: sourceWorkflow(src),
     accountKey: accountKey(c, r.account, r.platform), accountName: canonical(c, r.account),
-    defVersion: defVersionAt(c, src.workflow || 'access-approvals', isoTime(latest.importedAt)),
+    defVersion: defVersionAt(c, sourceWorkflow(src), isoTime(latest.importedAt)),
     assigned: c.assign[key] ? c.people[c.assign[key].personId] || null : null,
     notes: c.notes[key] || []
   });
@@ -52,13 +55,13 @@ export function deriveAccess(c, imports, now) {
         it.daysLeft = daysUntil(it.due, now); it.bucket = dueBucket(it.daysLeft, c);
       } else if (src.kind === 'request') {
         it.age = r.requestedAt ? -daysUntil(r.requestedAt, now) : null;
-        it.roles = approverRoles(c, 'access-approvals', 'decide', r, it.defVersion);
+        it.roles = approverRoles(c, it.workflowId, 'decide', r, it.defVersion);
         // only counted decisions (valid, verified or demo) decide the state: tool decisions and flow responses alike.
         // local.list and local.approvals show the counted tool decisions; it.uncounted the others with their reason;
         // local.counted = approvals that count for the state (tool decisions and flow responses), shown in the pill.
         const ds = c.decisions[key] || [];
         const appr = new Set(ds.filter(d => d.decision === 'approved').map(d => d.byId)).size;
-        const t = stageTally(c, 'access-approvals', 'decide', key, it.defVersion);
+        const t = stageTally(c, it.workflowId, 'decide', key, it.defVersion);
         const fl = c.flow[key] || {};
         it.flow = fl;
         it.uncounted = (c.uncounted || {})[key] || [];

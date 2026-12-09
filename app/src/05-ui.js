@@ -26,7 +26,7 @@ const REASON_TEXT = {
   'untrusted-item': 'the import is not confirmed', 'unknown-item': 'request not in the imported data', 'item-closed': 'request already closed',
   'flow-mode': 'this workflow is decided via Power Automate', 'sent-to-flow': 'already sent to approvers', conflict: 'file copied or id used twice',
   'unknown-person': 'the sign-in matches no person', 'unknown-decision': 'unknown decision', 'not-flow-account': 'not written by a flow account',
-  'no-email': 'no e-mail address', 'bad-id': 'unexpected file id'
+  'no-email': 'no e-mail address', 'bad-id': 'unexpected file id', 'bad-stamp': 'the sign-in record is damaged'
 };
 const reasonText = r => REASON_TEXT[r] || r || 'not allowed';
 const pills = bs => bs.map(([cls, t]) => `<span class="pill ${cls}">${esc(t)}</span>`).join(' ');
@@ -62,7 +62,7 @@ function importBadges(importId, file) {
   // R14: an import whose signer holds no `importer` is ignored: shown in the history, never used
   if (t.status === 'invalid' && t.reason === 'not-importer') return [['p-grey', 'Not from an Importer · ignored']];
   return [{ verified: ['p-green', 'Confirmed · ' + t.email], pending: ['p-amber', 'Awaiting confirmation'], tampered: ['p-red', 'Not trusted'],
-    conflict: ['p-red', 'Not trusted'], 'bad-id': ['p-red', 'Not trusted'] }[t.status] || ['p-grey', t.status],
+    conflict: ['p-red', 'Not trusted'], 'bad-id': ['p-red', 'Not trusted'], invalid: ['p-red', 'Not trusted'] }[t.status] || ['p-grey', t.status],
     ...(t.changed ? [['p-bronze', 'File changed after creation · original counts']] : [])];
 }
 // who counts for a decision: the signed-in person when the sign-in names someone else than the label (never the label)
@@ -921,7 +921,7 @@ document.addEventListener('click', async e => {
         if (!(await run({ type: 'comment', itemKey: ui.drawer, text: t })).error) toast('Note added'); break;
       }
       case 'decide': {
-        const r = await run({ type: 'decide', itemKey: ui.drawer, workflow: 'access-approvals', stage: 'decide', decision: a.dataset.decision, comment: ($('#decComment') || {}).value || '' });
+        const r = await run({ type: 'decide', itemKey: ui.drawer, stage: 'decide', decision: a.dataset.decision, comment: ($('#decComment') || {}).value || '' });
         if (!r.error) toast(stampMode()
           ? `${a.dataset.decision === 'approved' ? 'Approval' : 'Rejection'} saved — ${STAMP_NOTE}; then complete it in the source tool`
           : a.dataset.decision === 'approved' ? 'Approval recorded — complete it in the source tool too' : 'Rejection recorded'); break;

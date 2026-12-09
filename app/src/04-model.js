@@ -12,7 +12,7 @@ const me = () => cfg && cfg.people[localStorage.getItem('aa_me') || ''] || null;
 // decision awaiting its stamp, then canDecide), so the buttons the UI offers and the command always agree.
 function decideCheck(req, person) {
   if (!person) return { ok: false, reason: 'no-person' };
-  return checkDecide(cfg, req, person.id, 'access-approvals', 'decide', new Date().toISOString());
+  return checkDecide(cfg, req, person.id, req.workflowId || 'access-approvals', 'decide', new Date().toISOString());
 }
 // metrics for the Overview; the clock is read here, core stays pure
 const metricsNow = () => metrics(cfg, view, new Date());

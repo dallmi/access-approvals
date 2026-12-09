@@ -286,10 +286,19 @@ function personByEmail(state, email) {
   return Object.values(state.people || {}).find(p => mail(p.email) === email) || null;
 }
 
-// The person the event's label names: payload.byId if present, else the person whose name equals event.by.
+// The person the event's label names. An agent writes for its principal (MCP desk: `actor: { kind: 'agent', for }`,
+// `by: "<agent> (for <name>)"`): when `actor.for` is a person and the label ends with "(for <that person's name>)",
+// the principal is named, so the label matches exactly when the principal signed. This only sets labelMismatch
+// (the display); who counts is always the stamp's sign-in. Else payload.byId if present, else the person whose
+// name equals event.by.
 function namedPerson(state, event) {
   const p = event.payload || {};
   const people = Object.values(state.people || {});
+  const a = event.actor;
+  if (a && typeof a === 'object' && a.kind === 'agent' && a.for) {
+    const principal = people.find(x => x.id === a.for);
+    if (principal && norm(event.by).endsWith(norm(`(for ${principal.name})`))) return principal;
+  }
   if (p.byId) return people.find(x => x.id === p.byId) || null;
   return people.find(x => norm(x.name) === norm(event.by)) || null;
 }
@@ -351,15 +360,18 @@ const importOrder = (x, y) => codeOrder(isoTime(x.importedAt), isoTime(y.importe
 // The records of an import as written by anyone: only objects in an array count (a forged file must not crash replay).
 const recordList = i => (i && Array.isArray(i.records) ? i.records.filter(r => r && typeof r === 'object') : []);
 
+// The workflow an item belongs to: its source's (`src.workflow`), Access Approvals when the source names none.
+const sourceWorkflow = src => (src && src.workflow) || 'access-approvals';
+
 function deriveAccess(c, imports, now) {
   const out = { rotations: [], requests: [], access: [], sources: [], diffs: {}, byKey: new Map() };
   const bySource = {};
   imports.forEach(i => (bySource[i.sourceId] = bySource[i.sourceId] || []).push(i));
   Object.values(bySource).forEach(a => a.sort(importOrder));
   const common = (src, r, key, latest) => ({
-    ...r, key, kind: src.kind, sourceId: src.id, sourceName: src.name,
+    ...r, key, kind: src.kind, sourceId: src.id, sourceName: src.name, workflowId: sourceWorkflow(src),
     accountKey: accountKey(c, r.account, r.platform), accountName: canonical(c, r.account),
-    defVersion: defVersionAt(c, src.workflow || 'access-approvals', isoTime(latest.importedAt)),
+    defVersion: defVersionAt(c, sourceWorkflow(src), isoTime(latest.importedAt)),
     assigned: c.assign[key] ? c.people[c.assign[key].personId] || null : null,
     notes: c.notes[key] || []
   });
@@ -377,13 +389,13 @@ function deriveAccess(c, imports, now) {
         it.daysLeft = daysUntil(it.due, now); it.bucket = dueBucket(it.daysLeft, c);
       } else if (src.kind === 'request') {
         it.age = r.requestedAt ? -daysUntil(r.requestedAt, now) : null;
-        it.roles = approverRoles(c, 'access-approvals', 'decide', r, it.defVersion);
+        it.roles = approverRoles(c, it.workflowId, 'decide', r, it.defVersion);
         // only counted decisions (valid, verified or demo) decide the state: tool decisions and flow responses alike.
         // local.list and local.approvals show the counted tool decisions; it.uncounted the others with their reason;
         // local.counted = approvals that count for the state (tool decisions and flow responses), shown in the pill.
         const ds = c.decisions[key] || [];
         const appr = new Set(ds.filter(d => d.decision === 'approved').map(d => d.byId)).size;
-        const t = stageTally(c, 'access-approvals', 'decide', key, it.defVersion);
+        const t = stageTally(c, it.workflowId, 'decide', key, it.defVersion);
         const fl = c.flow[key] || {};
         it.flow = fl;
         it.uncounted = (c.uncounted || {})[key] || [];
@@ -486,14 +498,19 @@ const lowerFlowMail = s => String(s == null ? '' : s).trim().toLowerCase();
 const FILE_ID = /^[a-z0-9]+$/;
 const idText = x => (x && (typeof x.id === 'string' || typeof x.id === 'number') ? String(x.id) : '');
 // The content a stamp carries (ruling R13): `stamp.event` / `stamp.import` as the flow read the file at creation.
-// Only an object whose id equals the stamp's key counts; anything else is a bad stamp and its body is ignored.
+// Only an object whose id equals the stamp's key counts; anything else under that key is a bad stamp (badBody).
 const stampBody = (stamp, field, id) => { const b = stamp && typeof stamp === 'object' ? stamp[field] : null; return b && typeof b === 'object' && !Array.isArray(b) && idText(b) === id ? b : null; };
+// A stamp whose `event` / `import` key is present but holds no usable body (not an object, an array, another id) is
+// a bad stamp: the event or import is invalid/bad-stamp and never falls back to the body-less rules (F5). Only a
+// stamp without the key at all (older stamps) keeps those rules.
+const badBody = (stamp, field, id) => !!stamp && typeof stamp === 'object' && Object.prototype.hasOwnProperty.call(stamp, field) && !stampBody(stamp, field, id);
 
 // Validity from the sign-in alone; null = the sign-in is good (verified or demo), the rules decide the rest.
 function signinValidity(id) {
   if (id.status === 'pending') return { status: 'pending' };
   if (id.status === 'tampered') return { status: 'tampered' };
   if (id.status === 'conflict') return { status: 'invalid', reason: 'conflict' };
+  if (id.status === 'bad-stamp') return { status: 'invalid', reason: 'bad-stamp' };
   return null;
 }
 
@@ -519,7 +536,7 @@ function itemAt(c, trusted, blocked, key, at, strict, union) {
   if (!r) return { reason: 'unknown-item' };
   const parties = [];
   if (union) upTo.forEach(x => { const y = recordsOf(c, src, x).get(key); if (y) parties.push(y.requestedFor, y.requestedBy, y.submittedBy); });
-  const workflowId = src.workflow || 'access-approvals';
+  const workflowId = sourceWorkflow(src);
   return { importer: latest.email, item: { ...r, key, workflowId, defVersion: defVersionAt(c, workflowId, latest.t), parties: parties.filter(Boolean) } };
 }
 
@@ -599,6 +616,14 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
     const st = mode === 'stamp' ? stamps[id] : undefined;
     const body = mode === 'stamp' ? stampBody(st, 'event', id) : null;
     if (body) { fromStamp(id, body); fs.forEach(f => { if (f._file !== st.fileName) copy(id, f); }); return; }
+    // a bad stamp (F5): the file the stamp names (else one representative by content) is shown, it does nothing
+    if (badBody(st, 'event', id)) {
+      const own = fs.filter(f => f._file === st.fileName);
+      const shown = own.length === 1 ? own[0] : fs.slice().sort((a, b) => codeOrder(JSON.stringify(a), JSON.stringify(b)))[0];
+      fs.forEach(f => { if (f !== shown) copy(id, f); });
+      entries.push({ e: asId(shown, id), badStamp: true });
+      return;
+    }
     if (fs.length === 1) { entries.push({ e: asId(fs[0], id) }); return; }
     const own = st ? fs.filter(f => f._file === st.fileName) : [];
     if (own.length === 1) { entries.push({ e: asId(own[0], id) }); fs.forEach(f => { if (f !== own[0]) copy(id, f); }); return; }
@@ -611,7 +636,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   const tie = (a, b) => codeOrder(a.e.id, b.e.id) || (dup.has(a.e.id) ? codeOrder(JSON.stringify(a.e), JSON.stringify(b.e)) : 0);
   // the sign-in without people: status, e-mail and server time do not depend on who is configured.
   // Ids are ^[a-z0-9]+$, so "_bootstrap" (the admin list) and "import-…" (import stamps) are never an event's stamp.
-  const identityOf = (x, state) => (x.conflict ? conflictOf(x.e) : resolveIdentity(state, x.e, mode === 'stamp' ? stamps[x.e.id] : undefined, mode, !!x.bodied));
+  const identityOf = (x, state) => (x.conflict ? conflictOf(x.e) : x.badStamp ? { ...conflictOf(x.e), status: 'bad-stamp' } : resolveIdentity(state, x.e, mode === 'stamp' ? stamps[x.e.id] : undefined, mode, !!x.bodied));
   const signin = x => identityOf(x, { people: {} });
 
   // Bootstrap (spec 5.5, rulings R8, R10). Members can edit, delete and copy files in events/, so in stamp mode the
@@ -711,6 +736,10 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
         s = { status: r.status, email: r.email, time: r.time, ...(r.changed ? { changed: true } : {}) };
         fs.forEach(i => { if (i._file !== st.fileName) c.copies.push({ kind: 'import', id, file: i._file }); });
         c.imports.push(eff);
+      } else if (badBody(st, 'import', id)) {
+        // a bad stamp (F5): not trusted and, like a changed import without a body, it blocks its source
+        s = { status: 'invalid', reason: 'bad-stamp', email: null, time: serverTime(st, fs[0].importedAt) };
+        c.imports.push(...fs);
       } else {
         const own = st ? fs.filter(i => i._file === st.fileName) : [];
         if (fs.length > 1 && own.length !== 1) { s = { status: 'conflict', email: null, time: fs[0].importedAt }; fs.forEach(i => c.copies.push({ kind: 'import', id, file: i._file })); }
@@ -779,6 +808,8 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
     const p = e.payload && typeof e.payload === 'object' ? e.payload : {};
     // who signed in, with the people applied up to this rule time, so later e-mail changes never re-attribute it
     const id = c.identity[e.id] = identityOf(x, c);
+    // a bad stamp (F5): kept and marked, no effect of any kind (not even a note)
+    if (id.status === 'bad-stamp') { mark(e, signinValidity(id)); return; }
     // configuration that is pending, tampered, in conflict or not from an admin is kept and marked, never applied
     if (CONFIG_TYPES.includes(e.type)) { const v = configValidity(e, id, t); mark(e, v || { status: 'valid' }); if (v) return; }
     switch (e.type) {
@@ -1065,6 +1096,7 @@ function execute(state, actor, command, { now, newId, setup } = {}) {
   }
   if (type === 'send_to_flow') {
     if (it.flow && (it.flow.requested || it.flow.completed)) return fail('already sent to approvers');
+    if (it.local && ['approved', 'rejected'].includes(it.local.state)) return fail('this request is already decided');
     const emails = approverEmailsFor(c, it);
     if (!emails.length) return fail('no approver email found');
     return { events: [event({
@@ -1074,8 +1106,9 @@ function execute(state, actor, command, { now, newId, setup } = {}) {
     })] };
   }
 
-  // decide
-  const workflow = cmd.workflow || it.workflowId || 'access-approvals', stage = cmd.stage || 'decide';
+  // decide: in the item's own workflow (its source's); a command naming another one is refused
+  const workflow = it.workflowId || 'access-approvals', stage = cmd.stage || 'decide';
+  if (cmd.workflow && cmd.workflow !== workflow) return fail('this item belongs to another workflow');
   const person = who.id ? c.people[who.id] : null;
   if (!person) return fail('unknown person');
   if (cmd.decision !== 'approved' && cmd.decision !== 'rejected') return fail('unknown decision');
@@ -1600,7 +1633,7 @@ const me = () => cfg && cfg.people[localStorage.getItem('aa_me') || ''] || null;
 // decision awaiting its stamp, then canDecide), so the buttons the UI offers and the command always agree.
 function decideCheck(req, person) {
   if (!person) return { ok: false, reason: 'no-person' };
-  return checkDecide(cfg, req, person.id, 'access-approvals', 'decide', new Date().toISOString());
+  return checkDecide(cfg, req, person.id, req.workflowId || 'access-approvals', 'decide', new Date().toISOString());
 }
 // metrics for the Overview; the clock is read here, core stays pure
 const metricsNow = () => metrics(cfg, view, new Date());
@@ -1685,7 +1718,7 @@ const REASON_TEXT = {
   'untrusted-item': 'the import is not confirmed', 'unknown-item': 'request not in the imported data', 'item-closed': 'request already closed',
   'flow-mode': 'this workflow is decided via Power Automate', 'sent-to-flow': 'already sent to approvers', conflict: 'file copied or id used twice',
   'unknown-person': 'the sign-in matches no person', 'unknown-decision': 'unknown decision', 'not-flow-account': 'not written by a flow account',
-  'no-email': 'no e-mail address', 'bad-id': 'unexpected file id'
+  'no-email': 'no e-mail address', 'bad-id': 'unexpected file id', 'bad-stamp': 'the sign-in record is damaged'
 };
 const reasonText = r => REASON_TEXT[r] || r || 'not allowed';
 const pills = bs => bs.map(([cls, t]) => `<span class="pill ${cls}">${esc(t)}</span>`).join(' ');
@@ -1721,7 +1754,7 @@ function importBadges(importId, file) {
   // R14: an import whose signer holds no `importer` is ignored: shown in the history, never used
   if (t.status === 'invalid' && t.reason === 'not-importer') return [['p-grey', 'Not from an Importer · ignored']];
   return [{ verified: ['p-green', 'Confirmed · ' + t.email], pending: ['p-amber', 'Awaiting confirmation'], tampered: ['p-red', 'Not trusted'],
-    conflict: ['p-red', 'Not trusted'], 'bad-id': ['p-red', 'Not trusted'] }[t.status] || ['p-grey', t.status],
+    conflict: ['p-red', 'Not trusted'], 'bad-id': ['p-red', 'Not trusted'], invalid: ['p-red', 'Not trusted'] }[t.status] || ['p-grey', t.status],
     ...(t.changed ? [['p-bronze', 'File changed after creation · original counts']] : [])];
 }
 // who counts for a decision: the signed-in person when the sign-in names someone else than the label (never the label)
@@ -2580,7 +2613,7 @@ document.addEventListener('click', async e => {
         if (!(await run({ type: 'comment', itemKey: ui.drawer, text: t })).error) toast('Note added'); break;
       }
       case 'decide': {
-        const r = await run({ type: 'decide', itemKey: ui.drawer, workflow: 'access-approvals', stage: 'decide', decision: a.dataset.decision, comment: ($('#decComment') || {}).value || '' });
+        const r = await run({ type: 'decide', itemKey: ui.drawer, stage: 'decide', decision: a.dataset.decision, comment: ($('#decComment') || {}).value || '' });
         if (!r.error) toast(stampMode()
           ? `${a.dataset.decision === 'approved' ? 'Approval' : 'Rejection'} saved — ${STAMP_NOTE}; then complete it in the source tool`
           : a.dataset.decision === 'approved' ? 'Approval recorded — complete it in the source tool too' : 'Rejection recorded'); break;
