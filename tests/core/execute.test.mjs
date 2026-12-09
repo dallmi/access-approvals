@@ -56,10 +56,13 @@ test('agents may not decide or configure', () => {
     assert.deepEqual(run(w, agent, c), { error: 'agents may not decide or configure' }, c.type);
   assert.deepEqual(run(w, { ...agent, kind: 'flow' }, { type: 'decide', itemKey: KEY, decision: 'approved' }), { error: 'flows may not decide or configure' });
 });
-test('agents may still comment and assign', () => {
+test('agents may comment; assign, send_to_flow and import are for people only', () => {
   const agent = { id: null, name: 'Bot', email: null, kind: 'agent' };
   assert.equal(run(world(), agent, { type: 'comment', itemKey: KEY, text: 'hello' }).events[0].type, 'note_added');
-  assert.equal(run(world(), agent, { type: 'assign', itemKey: KEY, personId: 'p-lea' }).events[0].type, 'item_assigned');
+  const snap = { sourceId: 'portal', sourceName: 'Portal', kind: 'request', fileName: 'r.csv', rowCount: 1, records: [rec()] };
+  for (const kind of ['agent', 'flow'])
+    for (const c of [{ type: 'assign', itemKey: KEY, personId: 'p-lea' }, { type: 'send_to_flow', itemKey: KEY }, { type: 'import', snapshot: snap }, { type: 'import', snapshot: snap, source: { id: 'portal', name: 'P', kind: 'request' } }])
+      assert.deepEqual(run(world(), { ...agent, kind }, c), { error: 'only people may do this' }, kind + ' ' + c.type);
 });
 test('decide refuses without role, unknown decision, unknown item, unknown person', () => {
   const w = world();
@@ -74,10 +77,17 @@ test('decide refuses the requester (self) and a second decision', () => {
   // the item is approved now: closed
   assert.match(run(w, actorOf('anna'), { type: 'decide', itemKey: KEY, decision: 'approved' }).error, /closed/);
 });
-test('a decision of the same person still awaiting its check blocks a second one', () => {
-  const w = world([ev('d1', T(10), 'decision_recorded', { itemKey: KEY, decision: 'approved', byId: 'p-lea' })]);
-  assert.equal(w.cfg.validity.d1.status, 'invalid');   // lea has no role: not counted
-  assert.ok(w.view.byKey.get(KEY).uncounted.length);
+test('a decision of the same person still awaiting its check blocks a second one (stamp mode)', () => {
+  const st = (e, email) => ({ eventId: e.id, fileName: e.id + '.json', createdBy: email, modifiedBy: email, created: e.at, modified: e.at, versionLabel: '1.0', stampedAt: e.at });
+  const events = [...base(), ev('d1', T(10), 'decision_recorded', { itemKey: KEY, decision: 'approved', byId: 'p-marc' })];
+  const stamps = { _bootstrap: { admins: [MAIL.anna] }, 'import-i1': st({ id: 'i1', at: T(9) }, MAIL.anna) };
+  const imports = [{ ...imp()[0], _file: 'i1.json' }];
+  events.filter(e => e.id !== 'd1').forEach(e => { e._file = e.id + '.json'; stamps[e.id] = st(e, MAIL.anna); });
+  events.find(e => e.id === 'd1')._file = 'd1.json';   // no stamp: pending
+  const cfg = replay(events, bundled, stamps, 'stamp', imports);
+  assert.equal(cfg.validity.d1.status, 'pending');
+  const w = { cfg, view: deriveAccess(cfg, imports, new Date(NOW)) };
+  assert.match(run(w, actorOf('marc'), { type: 'decide', itemKey: KEY, decision: 'approved' }).error, /waiting for its sign-in check/);
 });
 
 // carried from the Task 6 review: tool decisions do not count under approvalMode "flow" or once sent to flow
@@ -102,6 +112,22 @@ test('replay: a tool decision under approvalMode flow is invalid/flow-mode (pinn
   // plain tool mode stays valid
   c = replay([...base(), dec], bundled, {}, 'demo', imp());
   assert.equal(c.validity.d1.status, 'valid');
+});
+test('replay: a tool decision after a valid approval_requested is invalid/sent-to-flow', () => {
+  const req = ev('f1', T(10), 'approval_requested', { itemKey: KEY, approverEmails: [MAIL.marc] });
+  const dec = (id, at, by = 'marc') => ev(id, at, 'decision_recorded', { itemKey: KEY, decision: 'approved', byId: 'p-' + by });
+  let c = replay([...base(), dec('d0', T(9, 30)), req], bundled, {}, 'demo', imp());
+  assert.equal(c.validity.d0.status, 'valid');   // before the request
+  c = replay([...base(), req, dec('d1', T(11), 'anna')], bundled, {}, 'demo', imp());
+  assert.deepEqual([c.validity.d1.status, c.validity.d1.reason], ['invalid', 'sent-to-flow']);
+  // an approval_requested still awaiting its stamp (pending) does not block (stamp mode, everything else stamped)
+  const st = (e, email) => ({ eventId: e.id, fileName: e.id + '.json', createdBy: email, modifiedBy: email, created: e.at, modified: e.at, versionLabel: '1.0', stampedAt: e.at });
+  const evs = [...base(), req, dec('d1', T(11), 'anna')];
+  const stamps = { _bootstrap: { admins: [MAIL.anna] }, 'import-i1': st({ id: 'i1', at: T(9) }, MAIL.anna) };
+  evs.forEach(e => { e._file = e.id + '.json'; if (e.id !== 'f1') stamps[e.id] = st(e, MAIL.anna); });
+  c = replay(evs, bundled, stamps, 'stamp', [{ ...imp()[0], _file: 'i1.json' }]);
+  assert.equal(c.validity.f1.status, 'pending');
+  assert.equal(c.validity.d1.status, 'valid');   // Anna is admin, so her own import does not matter here
 });
 test('replay: a flow response still counts under approvalMode flow', () => {
   const done = ev('c1', T(11), 'approval_completed', { itemKey: KEY, outcome: 'approved', responses: [{ email: MAIL.marc, response: 'Approve' }] });

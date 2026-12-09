@@ -69,6 +69,9 @@ export function execute(state, actor, command, { now, newId, setup } = {}) {
   // agents and flows never decide or configure, whatever else is true
   if ((type === 'decide' || config) && who.kind && who.kind !== 'person') return fail(who.kind === 'agent' ? AGENT_ERROR : 'flows may not decide or configure');
 
+  // assign, send_to_flow and import are for people only (comment stays open to agents)
+  if (['assign', 'send_to_flow', 'import'].includes(type) && who.kind && who.kind !== 'person') return fail('only people may do this');
+
   if (config) {
     if (!mayConfigure(c, who, now, setup)) return fail(NOT_ADMIN);
     const payload = { ...cmd }; delete payload.type;

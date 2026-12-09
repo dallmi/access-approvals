@@ -176,6 +176,8 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
     if (found.item && found.importer && person && lowerFlowMail(person.email) === found.importer && !isAdmin(c, personId, t)) v = { status: 'invalid', reason: 'own-import' };
     else if (found.item) { const r = canDecide(c, found.item.workflowId, stage, found.item, personId, t); v = r.ok ? { status: 'valid' } : { status: 'invalid', reason: r.reason };
       // approvalMode "flow" (of the definition the item pinned): only flow responses count, never a tool decision
+      // once a valid approval_requested exists for the item, the flow decides: a tool decision after it never counts
+      if (v.status === 'valid' && viaTool && ((c.flow[key] || {}).requested && (c.validity[c.flow[key].requested.eventId] || {}).status === 'valid')) v = { status: 'invalid', reason: 'sent-to-flow' };
       if (v.status === 'valid' && viaTool && approvalModeOf(c, found.item.workflowId, found.item.defVersion) === 'flow') v = { status: 'invalid', reason: 'flow-mode' };
     }
     else v = { status: 'invalid', reason: found.reason };
