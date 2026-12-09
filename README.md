@@ -92,7 +92,7 @@ The lists mode has two advantages: changes arrive within 15 seconds without OneD
 
 ### Workflows (Settings › Workflows)
 
-Per workflow: the stages with the roles that may decide (request type × platform), required approvals, separation-of-duty switches, approval mode, **Save as vN** (a new version; requests imported before keep theirs), the version history with a field-by-field diff, and **Who could approve?** for a current request. Read-only for non-admins.
+Per workflow: the stages with the roles that may decide (request type × platform), required approvals, separation-of-duty switches, approval mode, **Save as vN** (a new version; requests imported before keep theirs), the version history with a field-by-field diff, and **Who could approve?** for a current request. Read-only for non-admins. Only definition changes are versioned; role grants live on the roles, apply at once (also to requests in flight) and are audited in Activity.
 
 ## Tested (2026-12-08, Chromium, automated)
 

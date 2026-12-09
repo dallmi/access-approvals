@@ -32,6 +32,10 @@ const reasonText = r => REASON_TEXT[r] || r || 'not allowed';
 const pills = bs => bs.map(([cls, t]) => `<span class="pill ${cls}">${esc(t)}</span>`).join(' ');
 const badgeText = bs => bs.map(b => b[1]).join(' · ');
 const demoMode = () => !store || store.identity === 'demo';
+// folder mode: nothing counts before its stamp, so messages about saving say so
+const STAMP_NOTE = 'it counts once your sign-in is confirmed (usually 5–8 minutes)';
+const stampMode = () => !!store && store.identity === 'stamp';
+const savedMsg = what => (stampMode() ? `${what} — ${STAMP_NOTE}` : what);
 // [[class, text]] for one event: how its sign-in and its rules came out. Demo: only what does not count.
 function eventBadges(eventId) {
   const id = cfg.identity[eventId], v = cfg.validity[eventId];
@@ -455,11 +459,11 @@ function vWorkflows(ro) {
         <h4>Stages</h4>${stages}
         <h4>Rules</h4><div>${SOD.map(([k, l]) => `<label class="chk"><input type="checkbox" id="wf-sod-${k}" ${sod[k] ? 'checked' : ''} ${dis}> ${esc(l)}</label>`).join('')}</div>
         <div class="form" style="margin-top:.6rem"><label for="wf-mode">Approvals are decided</label><select id="wf-mode" style="max-width:320px" ${dis}><option value="tool" ${def.approvalMode !== 'flow' ? 'selected' : ''}>In this tool</option><option value="flow" ${def.approvalMode === 'flow' ? 'selected' : ''}>Via Power Automate (Teams/Outlook)</option></select></div>
-        <div class="actions" style="display:flex;justify-content:flex-end;align-items:center;gap:.75rem;margin-top:.75rem"><span class="hint">Applies to items imported after the change; items in flight keep v${cur.version}. Role grants change with the roles.</span><button class="btn primary" data-action="saveWorkflow" data-wf="${esc(wf)}" ${dis}>Save as v${cur.version + 1}</button></div></div>
+        <div class="actions" style="display:flex;justify-content:flex-end;align-items:center;gap:.75rem;margin-top:.75rem"><span class="hint">Definition changes (stages, approvals needed, rules, mode) make a new version that applies to items imported after it; items in flight keep v${cur.version}. Role grants live on the roles: they apply at once, also to items in flight, and are recorded in Activity, not here.</span><button class="btn primary" data-action="saveWorkflow" data-wf="${esc(wf)}" ${dis}>Save as v${cur.version + 1}</button></div></div>
       <div class="card"><h2>Who could approve? <small>a current request, the people per stage</small></h2>
         <select id="wf-who" data-change="who" style="min-width:320px"><option value="">— pick a current request —</option>${reqs.map(r => `<option value="${esc(r.key)}" ${pick && pick.key === r.key ? 'selected' : ''}>${esc([r.requestId, r.accountName, r.requestType].filter(Boolean).join(' · '))}</option>`).join('')}</select>
         <div id="wf-who-out" style="margin-top:.6rem">${pick ? whoCould(wf, pick) : `<span class="muted small">${reqs.length ? 'Pick a request to see who may decide it now.' : 'No pending request in this workflow.'}</span>`}</div></div>
-      <div class="card"><h2>Version history <small>every saved change is a new version</small></h2>
+      <div class="card"><h2>Version history <small>definition changes only; role grant changes are in Activity</small></h2>
         <div class="scroll" id="wf-history"><table><thead><tr><th>Version</th><th>When</th><th>By</th><th>Changes</th></tr></thead><tbody>${pending}${hist}</tbody></table></div></div>
       ${wf === AA ? `<div class="card"><h2>Flow accounts <small>Power Automate</small></h2>
         <div class="toolbar"><input type="text" id="wf-flow" value="${esc(list(cfg.settings.flowAccounts).join(', '))}" placeholder="e.g. flow@example.com" style="min-width:320px" ${dis}><button class="btn sm" data-action="saveFlowAccounts" ${dis}>Save</button></div>
@@ -498,7 +502,7 @@ async function saveWorkflow(wf) {
   if (!cmds.length) { toast('Nothing changed'); return; }
   const ok = await runAll(cmds);
   refresh(); scheduleDigest();
-  if (ok) toast(store.identity === 'stamp' ? 'Saved — it counts once your sign-in is confirmed' : 'Saved');
+  if (ok) toast(savedMsg('Saved'));
 }
 
 /* ---------- drawer ---------- */
@@ -550,7 +554,7 @@ function renderDrawer(key) {
         ${importNote(it)}
         ${decisionEvents(key).map(e => { const p = e.payload, who = decider(e), counts = (cfg.validity[e.id] || {}).status === 'valid';
           return `<div class="note"><b>${p.decision === 'approved' ? 'Approved' : 'Rejected'}</b> by ${esc(who)}${who !== e.by ? ` <span class="muted small">(entered as ${esc(e.by)})</span>` : ''}${p.comment ? ': ' + esc(p.comment) : ''} ${pills(eventBadges(e.id))}<div class="meta">${fmtTs(e.at)}${counts ? '' : ' · not counted'}</div></div>`; }).join('')}
-        ${can ? `<textarea id="decComment" placeholder="Comment (optional)"></textarea><div class="toolbar" style="margin-top:.4rem"><button class="btn primary" data-action="decide" data-decision="approved">Approve</button><button class="btn" data-action="decide" data-decision="rejected">Reject</button></div><p class="hint">After deciding here, also complete it in the source tool.</p>` : why ? `<p class="hint">${esc(why)}</p>` : ''}`;
+        ${can ? `<textarea id="decComment" placeholder="Comment (optional)"></textarea><div class="toolbar" style="margin-top:.4rem"><button class="btn primary" data-action="decide" data-decision="approved">Approve</button><button class="btn" data-action="decide" data-decision="rejected">Reject</button></div><p class="hint">${stampMode() ? 'Your decision counts once your sign-in is confirmed (usually 5–8 minutes); then also complete it in the source tool.' : 'After deciding here, also complete it in the source tool.'}</p>` : why ? `<p class="hint">${esc(why)}</p>` : ''}`;
     }
     const hist = data.events.filter(e => e.payload && e.payload.itemKey === key).sort((a, b) => b.at.localeCompare(a.at));
     body = `<p class="muted small">${esc(KINDS[k].single)}</p><h3>${esc(k === 'access' ? it.person : it.accountName)}</h3>
@@ -720,7 +724,7 @@ async function saveSettings() {
   const ok = await runAll(changes.map(([key, value]) => ({ type: 'settings_set', key, value })));
   refresh(); scheduleDigest();
   if (!ok) return;
-  toast(changes.length ? `Saved ${changes.length} change(s)` : 'Nothing changed');
+  toast(changes.length ? savedMsg(`Saved ${changes.length} change(s)`) : 'Nothing changed');
 }
 function exportConfig() {
   const c = cfg;
@@ -741,7 +745,7 @@ async function importConfig(file) {
     ];
     const done = await runAll(commands);
     refresh(); scheduleDigest();
-    if (done) toast('Configuration loaded');
+    if (done) toast(savedMsg('Configuration loaded'));
   } catch (e) { toast('Cannot load: ' + e.message); }
 }
 function exportCSV(tab) {
@@ -878,7 +882,9 @@ document.addEventListener('click', async e => {
       }
       case 'decide': {
         const r = await run({ type: 'decide', itemKey: ui.drawer, workflow: 'access-approvals', stage: 'decide', decision: a.dataset.decision, comment: ($('#decComment') || {}).value || '' });
-        if (!r.error) toast(a.dataset.decision === 'approved' ? 'Approval recorded — complete it in the source tool too' : 'Rejection recorded'); break;
+        if (!r.error) toast(stampMode()
+          ? `${a.dataset.decision === 'approved' ? 'Approval' : 'Rejection'} saved — ${STAMP_NOTE}; then complete it in the source tool`
+          : a.dataset.decision === 'approved' ? 'Approval recorded — complete it in the source tool too' : 'Rejection recorded'); break;
       }
       case 'sendApproval': {
         if ((await run({ type: 'send_to_flow', itemKey: ui.drawer })).error) break;
@@ -919,7 +925,7 @@ document.addEventListener('click', async e => {
       case 'saveFlowAccounts': {
         const v = list($('#wf-flow').value).map(x => x.toLowerCase());
         if (JSON.stringify(v) === JSON.stringify(list(cfg.settings.flowAccounts))) { toast('Nothing changed'); break; }
-        if (!(await run({ type: 'settings_set', key: 'flowAccounts', value: v })).error) toast('Flow accounts saved');
+        if (!(await run({ type: 'settings_set', key: 'flowAccounts', value: v })).error) toast(savedMsg('Flow accounts saved'));
         break;
       }
       case 'addAlias': {

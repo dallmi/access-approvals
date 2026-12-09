@@ -84,6 +84,7 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   // 1. Lea approves while "You are" = Lea: awaiting confirmation, the request is still pending
   await a.selectOption('[data-change=me]', { label: 'Lea Brunner' });
   await approve('R-1');
+  assert.ok((await text(a, '#toast')).includes('Approval saved — it counts once your sign-in is confirmed (usually 5–8 minutes); then complete it in the source tool'), 'stamp-mode decide toast');
   let dr = await drawer();
   assert.ok(dr.includes('Awaiting confirmation'), 'R-1 awaiting');
   assert.ok(!dr.includes('Approved here'), 'R-1 not approved yet');

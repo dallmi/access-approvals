@@ -155,11 +155,11 @@ For Access Approvals the same screen shows its one decide stage with the role ma
 
 **Admin rights.**
 - A built-in role `admin`. Only actors holding it may write configuration events: `workflow_upsert`, `role_upsert`/`role_remove`, `person_upsert`/`person_remove`, `settings_set`, `source_upsert`/`source_remove`, `alias_*`.
-- The core enforces this on write (`execute`) and on read (`replay`): a configuration event from a non-admin is kept, marked invalid, ignored and shown in Activity. The UI hides configuration screens from non-admins.
+- The core enforces this on write (`execute`) and on read (`replay`): a configuration event from a non-admin is kept, marked invalid, ignored and shown in Activity. The UI shows configuration screens read-only to non-admins ("Only admins can change this.").
 - Bootstrap (revised 2026-12-09, rulings R8 and R10): members can edit, delete and copy files in `events/`, so the first admins cannot come from there. In folder (stamp) mode they are listed in the protected file `stamps/_bootstrap.json`, written by the site owner: `{ "admins": [{ "email", "from"?, "until"? }] }`. An entry counts for events whose rule time (stamp `created`) lies in `[from, until)`; to remove an admin the site owner sets `until` and keeps the entry, so that person's earlier configuration stays valid. No valid entry: nobody is admin and every configuration event is invalid (`no-bootstrap`); the tool shows a banner. Further admins come from admin configuration (`admin` role). `workspace_initialized` is only a marker in stamp mode and grants nothing. Lists (author) mode: the earliest `workspace_initialized`/`person_upsert` by its SharePoint author. Demo: no admins, everything editable.
 - The UI shows configuration screens read-only ("Only admins can change this.") to anyone whose "You are" (lists mode: the signed-in account) is not admin; replay remains the authority. Configuration batches (settings form, configuration file, workflow screen) are checked as a whole before anything is written.
 - The last admin cannot be removed.
-- Every configuration change is a new definition version with author and time, visible as a history with a diff per workflow.
+- Every change to a workflow definition (stages, required approvals, separation-of-duty rules, approval mode) is a new definition version with author and time, visible as a history with a diff per workflow; items pin the version current at their import. Role grants live on the roles: a grant change applies immediately, also to items in flight, and is audited in Activity (author, time, sign-in), not in the version history.
 
 ### 5.6 Verified identity (decided 2026-12-09, revised after the diagnostic)
 
@@ -269,6 +269,7 @@ Project, repository and folder become **approval-desk**; the tool title becomes 
 
 ## 10. Open points
 
+- **Versioning role grants** (open, 2026-12-09): grants are not part of the workflow definition, so they are neither versioned nor pinned per item. Moving them into the definition (or versioning roles) would make "who could approve" stable for items in flight.
 - **Open decision: who may import** (not decided, raised 2026-12-09 with ruling R12). The own-import rule stops one member from importing and deciding the same request, but not two members colluding (one imports a forged request, the other approves it). Restricting imports to a role (e.g. "Importer", or admins) would close that; it changes 5.7 (`import`: person) and adds a setup step.
 
 - Real press-release process (who submits, which stages, where the back-and-forth happens). The PoC definition in 5.3 is an assumption until then; it is configuration, so it can change without code.
