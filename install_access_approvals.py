@@ -1806,7 +1806,12 @@ Also found:
 - The selected environment is a dedicated maker environment, not the tenant's default (`Default-` is not in its id). Two more environments of the team allow creating flows (a DEV and a PROD one).
 - SharePoint lists offer **Workflows** (templates, build from scratch, AI workflows) and built-in **Approvals**.
 - The team site allows data up to *Internal* only.
+- **The team site is under a retention policy.** Lists and libraries there cannot be deleted by anyone on the site, site collection admins included ("Liste kann nicht geloescht werden, waehrend sie in einem In-Situ-Speicher oder einer Aufbewahrungsrichtlinie ist"); this also caused the HTTP 500 of the recycle step. Items and files can be deleted; SharePoint keeps a copy. Consequence: **never run the SharePoint write test on that site again**, and create the tool's lists there once, with their final names. The leftover probe list stays (empty, harmless).
 - Three write-test steps failed and are fixed or explained: the choice column (wrong content type sent by the probe, fixed), moving the list to the recycle bin (HTTP 500, the probe now says which list to delete by hand), the site script (see L2).
+
+## Next test: flows with a connection (planned)
+
+The factory has so far created a flow without connections. The real flows (identity stamp, approvals, reminder) use SharePoint, Approvals and Outlook. `flows/COPY-3-connection-test.txt` is a flow with one action of the standard connector *Office 365 Users* (read your own profile; no site address needed, so nothing tenant-specific is in the file). Pasted into the factory it shows whether the factory accepts a definition with a connection and what the created flow needs before it runs (picking the connection once, or nothing).
 
 Lessons for the next guided run: the portal is in German, so the steps need the German labels; pasting a report into the console window answered later questions (the run now drops such input); the address bar shows sharing links and the Web API endpoint, which the run now accepts. Repeat a single step with `--redo dataverse` (or `local`, `sharepoint`, `package`, `factory`, a question id like `M5`).
 
@@ -2120,6 +2125,62 @@ FILES['diagnostics/automation/dataverse-probe.js'] = '''/*
 FILES['diagnostics/automation/flows/COPY-1-definitionJson.txt'] = '''{"displayName":"ZZ Automation probe - minimal","connectionReferences":{},"definition":{"$schema":"https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#","contentVersion":"1.0.0.0","parameters":{"$connections":{"defaultValue":{},"type":"Object"},"$authentication":{"defaultValue":{},"type":"SecureObject"}},"triggers":{"manual":{"type":"Request","kind":"Button","inputs":{"schema":{"type":"object","properties":{},"required":[]}}}},"actions":{"Compose_probe":{"runAfter":{},"type":"Compose","inputs":"automation probe"}}}}'''
 
 FILES['diagnostics/automation/flows/COPY-2-expression.txt'] = '''json(triggerBody()['text'])?['definition']'''
+
+FILES['diagnostics/automation/flows/COPY-3-connection-test.txt'] = '''{"displayName":"ZZ Connection probe","connectionReferences":{"shared_office365users":{"source":"Embedded","id":"/providers/Microsoft.PowerApps/apis/shared_office365users","tier":"NotSpecified"}},"definition":{"$schema":"https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#","contentVersion":"1.0.0.0","parameters":{"$connections":{"defaultValue":{},"type":"Object"},"$authentication":{"defaultValue":{},"type":"SecureObject"}},"triggers":{"manual":{"type":"Request","kind":"Button","inputs":{"schema":{"type":"object","properties":{},"required":[]}}}},"actions":{"Get_my_profile":{"runAfter":{},"type":"OpenApiConnection","inputs":{"host":{"connectionName":"shared_office365users","operationId":"MyProfile_V2","apiId":"/providers/Microsoft.PowerApps/apis/shared_office365users"},"parameters":{},"authentication":"@parameters('$authentication')"}}}}}'''
+
+FILES['diagnostics/automation/flows/probe-connection.json'] = '''{
+  "displayName": "ZZ Connection probe",
+  "connectionReferences": {
+    "shared_office365users": {
+      "source": "Embedded",
+      "id": "/providers/Microsoft.PowerApps/apis/shared_office365users",
+      "tier": "NotSpecified"
+    }
+  },
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+      "$connections": {
+        "defaultValue": {},
+        "type": "Object"
+      },
+      "$authentication": {
+        "defaultValue": {},
+        "type": "SecureObject"
+      }
+    },
+    "triggers": {
+      "manual": {
+        "type": "Request",
+        "kind": "Button",
+        "inputs": {
+          "schema": {
+            "type": "object",
+            "properties": {},
+            "required": []
+          }
+        }
+      }
+    },
+    "actions": {
+      "Get_my_profile": {
+        "runAfter": {},
+        "type": "OpenApiConnection",
+        "inputs": {
+          "host": {
+            "connectionName": "shared_office365users",
+            "operationId": "MyProfile_V2",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365users"
+          },
+          "parameters": {},
+          "authentication": "@parameters('$authentication')"
+        }
+      }
+    }
+  }
+}
+'''
 
 FILES['diagnostics/automation/flows/probe-minimal.json'] = '''{
   "displayName": "ZZ Automation probe - minimal",
