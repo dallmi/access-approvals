@@ -39,6 +39,7 @@ const APP = path.join(__dirname, '..', 'app/access-approvals.html');
     const impName = '2026-02-01T10-00-00-000Z_anna_imp1.json';
     await put('stamps', 'import-imp1.json', JSON.stringify({ ...st, eventId: 'imp1', fileName: impName }));
     await put('stamps', 'import-imp2.json', JSON.stringify({ ...st, eventId: 'wrong', fileName: impName }));
+    await put('stamps', 'import-Bad_1.json', JSON.stringify({ ...st, eventId: 'Bad_1', fileName: impName }));   // id outside [a-z0-9]
     const src = await (await root.getDirectoryHandle('imports')).getDirectoryHandle('portal', { create: true });
     const w = await (await src.getFileHandle(impName, { create: true })).createWritable(); await w.write(JSON.stringify({ id: 'imp1', sourceId: 'portal', importedAt: '2026-02-01T10:00:00Z', records: [] })); await w.close();
     const u0 = s.unexpected;
@@ -52,7 +53,7 @@ const APP = path.join(__dirname, '..', 'app/access-approvals.html');
     out.persisted = '_file' in back;
     return out;
   });
-  assert.deepStrictEqual(r, { identity: 'stamp', demo: 'demo', lists: 'author', noFolder: 0, hasStampsDir: true, first: ['abc123'], again: [], changed: '2.0', bootstrap: { admins: ['anna@example.com'] }, bootstrapUnexpected: 0, bootstrapAgain: [], importStamps: ['import-imp1'], importUnexpected: 1, importFile: ['2026-02-01T10-00-00-000Z_anna_imp1.json'], writtenFile: true, persisted: false });
+  assert.deepStrictEqual(r, { identity: 'stamp', demo: 'demo', lists: 'author', noFolder: 0, hasStampsDir: true, first: ['abc123'], again: [], changed: '2.0', bootstrap: { admins: ['anna@example.com'] }, bootstrapUnexpected: 0, bootstrapAgain: [], importStamps: ['import-imp1'], importUnexpected: 2, importFile: ['2026-02-01T10-00-00-000Z_anna_imp1.json'], writtenFile: true, persisted: false });
   assert.deepStrictEqual(errors, []);
   console.log('stamps: ok');
   await browser.close(); srv.close();

@@ -80,6 +80,7 @@ The trigger watches `imports/` only, so writing into `stamps/` does not start it
 What the tool does with it:
 - An import is **trusted** when its stamp exists for this very file, `modifiedBy` equals `createdBy`, `versionLabel` is `1.0`, `created` is a readable time, and no other import file uses the same id. Its time for the rules is the stamp's `created`.
 - A decision is judged against the trusted import of its source that is latest at the decision's own stamp time. If there is none, the decision is *invalid (untrusted item)*; while an import of that source still waits for its stamp, the decision shows as *awaiting confirmation*.
+- Whoever signed that import may not decide on it (*invalid (own import)*), unless they are admin at the time of the decision. Otherwise a member could import a changed copy of a request (another type, platform or status) and then approve it. An import by someone else later replaces theirs.
 - The self check looks at everyone named as requester (`requestedFor`, `requestedBy`) in every trusted import of the item up to the decision. An added import can never remove that relation.
 
 ## Deleted files become visible

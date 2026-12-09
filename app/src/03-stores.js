@@ -50,7 +50,7 @@ class FolderStore {
         // the site owner's list of first admins (spec 5.5, R8); event ids never start with "_"
         if (name === '_bootstrap.json') { this.stampSeen.set(name, f.lastModified); out._bootstrap = j; continue; }
         const imp = name.startsWith('import-'), id = imp ? name.slice(7, -5) : name.slice(0, -5);
-        if (!j || j.eventId !== id) { this.stampSeen.set(name, f.lastModified); this.unexpected++; continue; }
+        if (!j || j.eventId !== id || (imp && !/^[a-z0-9]+$/.test(id))) { this.stampSeen.set(name, f.lastModified); this.unexpected++; continue; }
         this.stampSeen.set(name, f.lastModified); out[imp ? 'import-' + id : id] = j;
       } catch { /* not fully synced yet; retried on next poll */ }
     }
@@ -191,7 +191,7 @@ class ListStore {
       events.push({ id, type: it.EventType, at: it.EventAt || it.Created, by: it.EventBy || (it.Author && it.Author.Title) || 'unknown', payload, account: it.Author ? it.Author.EMail || '' : '' });  // the sign-in is the e-mail only: no e-mail = not verified
     }
     // Imports: item first, attachment second. An item without attachment is still being written: wait for it (up to 10 min).
-    const rows = await this.items('imports', '$select=Id,Title,Created,Attachments', this.last.imports);
+    const rows = await this.items('imports', '$select=Id,Title,Created,Attachments,Author/EMail&$expand=Author', this.last.imports);
     let blocked = false;
     const advance = id => { if (!blocked) this.last.imports = Math.max(this.last.imports, id); };
     const todo = [];
@@ -206,7 +206,8 @@ class ListStore {
     for (let i = 0; i < todo.length; i += 6) {
       const got = await Promise.all(todo.slice(i, i + 6).map(it => this.req(`${this.list('imports')}/items(${it.Id})/AttachmentFiles('import.json')/$value`, { raw: true }).then(t => [it, JSON.parse(t)], () => [it, null])));
       for (const [it, j] of got) {
-        if (j && j.id && Array.isArray(j.records)) { this.seen.add(it.Title); imports.push(j); }
+        // account: the list author's e-mail (the importer, R12), never taken from the attachment
+        if (j && j.id && Array.isArray(j.records)) { this.seen.add(it.Title); j.account = it.Author ? it.Author.EMail || '' : ''; imports.push(j); }
         else { this.last.imports = Math.min(this.last.imports, it.Id - 1); } // retry on next poll
       }
     }
@@ -226,6 +227,7 @@ class ListStore {
     try {
       const id = await this.add('imports', { Title: i.id, SourceId: i.sourceId, SourceName: (i.sourceName || '').slice(0, 255), SourceKind: i.kind || '', FileName: (i.fileName || '').slice(0, 255), RecordCount: i.rowCount, ImportedAt: i.importedAt, ImportedBy: i.importedBy });
       await this.req(`${this.list('imports')}/items(${id})/AttachmentFiles/add(FileName='import.json')`, { method: 'POST', body: JSON.stringify(i) });
+      i.account = this.user ? this.user.Email || '' : '';  // after the attachment: not persisted
     } catch (err) { this.seen.delete(i.id); throw err; }
   }
   async writeDigest(d) {

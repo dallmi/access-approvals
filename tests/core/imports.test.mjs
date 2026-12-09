@@ -42,7 +42,8 @@ function run(events, { imports = [imp('i1', '2026-03-01T09:00:00.000Z', [rec()])
 test('(a) a forged later import that drops the self relation cannot make a self-decision valid (union)', () => {
   const i1 = imp('i1', '2026-03-01T09:00:00.000Z', [rec()]);
   const forged = imp('i2', '2026-03-02T09:00:00.000Z', [rec({ requestedFor: 'Nina Graf' })]);
-  const { state, item } = run([decide('d1', D_AT, 'paul')], { imports: [i1, forged], stamps: { 'import-i2': stampOf(forged, MAIL.paul, forged.importedAt) } });
+  // stamped by a colleague (Lea): Paul's own import would already be invalid/own-import (R12)
+  const { state, item } = run([decide('d1', D_AT, 'paul')], { imports: [i1, forged], stamps: { 'import-i2': stampOf(forged, MAIL.lea, forged.importedAt) } });
   assert.equal(state.importTrust.i2.status, 'verified');
   assert.deepEqual(state.validity.d1, { status: 'invalid', reason: 'self' });
   assert.equal(item.local.state, 'none');
@@ -164,13 +165,72 @@ test('(h) demo mode: imports need no stamps; the self check keeps using the late
   assert.deepEqual(notSelf.state.validity.d1, { status: 'valid' });
 });
 
-test('author mode: imports are trusted as before (no import stamps)', () => {
+test('author mode: imports are trusted by their list author (no import stamps)', () => {
   const all = [...setup(), decide('d1', D_AT, 'anna')].map(e => ({ ...e, account: e.type === 'decision_recorded' ? MAIL[e.payload.byId] : MAIL.admin }));
-  const imports = [imp('i1', '2026-03-01T09:00:00.000Z', [rec()])];
+  const imports = [{ ...imp('i1', '2026-03-01T09:00:00.000Z', [rec()]), account: MAIL.admin }];
   const state = replay(all, bundled, {}, 'author', imports);
   assert.deepEqual(state.validity.d1, { status: 'valid' });
   // the union applies in author mode: a later import cannot erase Paul's self relation
   const paul = all.map(e => (e.id === 'd1' ? { ...e, payload: { ...e.payload, byId: 'paul' }, account: MAIL.paul } : e));
-  const two = [...imports, imp('i2', '2026-03-02T09:00:00.000Z', [rec({ requestedFor: 'Nina Graf' })])];
+  const two = [...imports, { ...imp('i2', '2026-03-02T09:00:00.000Z', [rec({ requestedFor: 'Nina Graf' })]), account: MAIL.admin }];
   assert.deepEqual(replay(paul, bundled, {}, 'author', two).validity.d1, { status: 'invalid', reason: 'self' });
+});
+
+// Ruling R12: a decision judged against an import the decider stamped themselves is invalid/own-import, unless the
+// decider is admin at the decision's rule time. Otherwise a member could route or reopen an item and then decide it.
+test('R12: a member routes the request to their role with their own import, then decides: invalid/own-import', () => {
+  const i1 = imp('i1', '2026-03-01T09:00:00.000Z', [rec({ requestType: 'Rotation' })]);
+  const own = imp('i2', '2026-03-02T09:00:00.000Z', [rec({ requestType: 'New access' })]);
+  const { state, item } = run([decide('d1', D_AT, 'lea')], { imports: [i1, own], stamps: { 'import-i2': stampOf(own, MAIL.lea, own.importedAt) } });
+  assert.deepEqual(state.importTrust.i2, { status: 'verified', email: MAIL.lea, time: own.importedAt });
+  assert.deepEqual(state.validity.d1, { status: 'invalid', reason: 'own-import' });
+  assert.equal(item.local.state, 'none');
+});
+
+test('R12: a member reopens a rejected request with their own import, then approves: invalid/own-import', () => {
+  const closed = imp('i1', '2026-03-01T09:00:00.000Z', [rec({ status: 'rejected' })]);
+  const reopen = imp('i2', '2026-03-02T09:00:00.000Z', [rec({ status: 'pending' })]);
+  const { state } = run([decide('d1', D_AT, 'anna')], { imports: [closed, reopen], stamps: { 'import-i2': stampOf(reopen, MAIL.anna, reopen.importedAt) } });
+  assert.deepEqual(state.validity.d1, { status: 'invalid', reason: 'own-import' });
+});
+
+test('R12: an admin may decide on their own import', () => {
+  const adminP = ev('p-adm', '2026-03-01T08:15:00.000Z', 'person_upsert', { id: 'adm', name: 'Ada Admin', email: MAIL.admin, roles: ['r-lead'] });
+  const i1 = imp('i1', '2026-03-01T09:00:00.000Z', [rec()]);
+  const d = decide('d1', D_AT, 'adm');
+  const { state, item } = run([adminP, d], { imports: [i1], stamps: { d1: stampOf(d, MAIL.admin, D_AT) } });
+  assert.equal(state.importTrust.i1.email, MAIL.admin);
+  assert.deepEqual(state.validity.d1, { status: 'valid' });
+  assert.equal(item.local.state, 'approved');
+});
+
+test('R12: a later import by someone else supersedes the member\'s own import', () => {
+  const i1 = imp('i1', '2026-03-01T09:00:00.000Z', [rec({ requestType: 'Rotation' })]);
+  const own = imp('i2', '2026-03-02T08:00:00.000Z', [rec({ requestType: 'New access' })]);
+  const byAdmin = imp('i3', '2026-03-02T09:00:00.000Z', [rec({ requestType: 'New access' })]);
+  const ok = run([decide('d1', D_AT, 'lea')], { imports: [i1, own, byAdmin], stamps: { 'import-i2': stampOf(own, MAIL.lea, own.importedAt) } });
+  assert.deepEqual(ok.state.validity.d1, { status: 'valid' });
+  // the admin's later import routes it away again: judged against that one -> no-role, not own-import
+  const away = imp('i3', '2026-03-02T09:00:00.000Z', [rec({ requestType: 'Rotation' })]);
+  const no = run([decide('d1', D_AT, 'lea')], { imports: [i1, own, away], stamps: { 'import-i2': stampOf(own, MAIL.lea, own.importedAt) } });
+  assert.deepEqual(no.state.validity.d1, { status: 'invalid', reason: 'no-role' });
+});
+
+test('R12: a flow response by the importer: own-import', () => {
+  const i1 = imp('i1', '2026-03-01T09:00:00.000Z', [rec()]);
+  const fa = ev('fa', '2026-03-01T08:50:00.000Z', 'settings_set', { key: 'flowAccounts', value: ['flow@example.com'] });
+  const ac = ev('ac', '2026-03-02T11:00:00.000Z', 'approval_completed', { itemKey: KEY, outcome: 'approved', responses: [{ email: MAIL.anna, response: 'Approve' }] }, 'Power Automate');
+  const { state, item } = run([fa, ac], { imports: [i1], stamps: { ac: stampOf(ac, 'flow@example.com', ac.at), 'import-i1': stampOf(i1, MAIL.anna, i1.importedAt) } });
+  assert.deepEqual(state.flow[KEY].completed.checked.map(r => [r.status, r.reason]), [['invalid', 'own-import']]);
+  assert.notEqual(item.local.state, 'approved');
+});
+
+test('R12 author mode: the import author is the importer; an import without author is not trusted', () => {
+  const all = [...setup(), decide('d1', D_AT, 'anna')].map(e => ({ ...e, account: e.type === 'decision_recorded' ? MAIL[e.payload.byId] : MAIL.admin }));
+  const own = [{ ...imp('i1', '2026-03-01T09:00:00.000Z', [rec()]), account: MAIL.anna }];
+  assert.deepEqual(replay(all, bundled, {}, 'author', own).validity.d1, { status: 'invalid', reason: 'own-import' });
+  const anon = [imp('i1', '2026-03-01T09:00:00.000Z', [rec()])];
+  const s = replay(all, bundled, {}, 'author', anon);
+  assert.equal(s.importTrust.i1.status, 'pending');
+  assert.deepEqual(s.validity.d1, { status: 'pending' });
 });

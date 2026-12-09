@@ -607,7 +607,8 @@ function signinValidity(id) {
 // the decider saw, not against later imports). `trusted[srcId]` = [{ i, t }] sorted by rule time t. The item carries
 // `parties`: requestedFor/requestedBy/submittedBy of that key in every trusted import up to `at`, so an added import
 // can never erase the self relation (`union`: stamp and author modes; demo keeps the latest import only, because the
-// golden demo data changes requestedBy between imports). { item } or { reason: 'unknown-item' | 'untrusted-item' }.
+// golden demo data changes requestedBy between imports). `importer` = the e-mail that signed the import judged
+// against (null in demo). { item, importer } or { reason: 'unknown-item' | 'untrusted-item' }.
 function itemAt(c, trusted, key, at, strict, union) {
   const srcId = String(key || \'').split(':')[1];
   const src = c.sources[srcId];
@@ -615,16 +616,27 @@ function itemAt(c, trusted, key, at, strict, union) {
   const upTo = (trusted[srcId] || []).filter(x => x.t <= at);
   const latest = upTo[upTo.length - 1];
   if (!latest) return { reason: strict ? 'untrusted-item' : 'unknown-item' };
-  const r = (latest.i.records || []).find(x => itemKey(c, src, x) === key);
+  const r = recordsOf(c, src, latest).get(key);
   if (!r) return { reason: 'unknown-item' };
   const parties = [];
-  if (union) upTo.forEach(x => (x.i.records || []).forEach(y => { if (itemKey(c, src, y) === key) parties.push(y.requestedFor, y.requestedBy, y.submittedBy); }));
+  if (union) upTo.forEach(x => { const y = recordsOf(c, src, x).get(key); if (y) parties.push(y.requestedFor, y.requestedBy, y.submittedBy); });
   const workflowId = src.workflow || 'access-approvals';
-  return { item: { ...r, key, workflowId, defVersion: defVersionAt(c, workflowId, latest.t), parties: parties.filter(Boolean) } };
+  return { importer: latest.email, item: { ...r, key, workflowId, defVersion: defVersionAt(c, workflowId, latest.t), parties: parties.filter(Boolean) } };
+}
+
+// key -> record of one trusted import, built once per import. Item keys depend on the source and the aliases
+// (rotation/access keys), so the map is rebuilt when either changed since (c.aliases is replaced on every alias change).
+function recordsOf(c, src, entry) {
+  const m = entry.map;
+  if (m && m.src === src && m.aliases === c.aliases) return m.byKey;
+  const byKey = new Map();
+  (entry.i.records || []).forEach(x => { const k = itemKey(c, src, x); if (!byKey.has(k)) byKey.set(k, x); });
+  entry.map = { src, aliases: c.aliases, byKey };
+  return byKey;
 }
 
 // A rule result that an import still awaiting its stamp could change (it may turn out to precede the decision)
-const IMPORT_REASONS = ['unknown-item', 'untrusted-item', 'no-role', 'item-closed'];
+const IMPORT_REASONS = ['unknown-item', 'untrusted-item', 'no-role', 'item-closed', 'own-import'];
 const IMPORT_ID = /^[a-z0-9]+$/;
 
 // events -> State. `workflows` = bundled definitions (version 1 each); workflow_upsert and the legacy settings
@@ -720,7 +732,9 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
 
   // Import trust (R7). Members can write imports/, so in stamp mode a decision is judged only against imports whose
   // stamp verifies like an event's (same file, untouched, readable `created`, id used by one import only); their
-  // rule time is the stamp's `created`. Author and demo modes trust every import at its `importedAt`, as before.
+  // rule time is the stamp's `created`. Author mode trusts an import at its `importedAt` when it carries the list
+  // author's e-mail (`account`, set by ListStore), else it is pending; demo trusts every import, as before.
+  // Each trusted entry keeps the importer's e-mail for the own-import rule (R12).
   const strict = mode === 'stamp';
   const impSeen = new Set(), impDup = new Set();
   (imports || []).forEach(i => { const id = String(i.id); if (impSeen.has(id)) impDup.add(id); impSeen.add(id); });
@@ -728,21 +742,26 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   (imports || []).forEach(i => {
     const id = String(i.id);
     let s;
-    if (!strict) s = { status: enforced ? 'verified' : 'demo', email: null, time: i.importedAt };
+    if (!enforced) s = { status: 'demo', email: null, time: i.importedAt };
+    else if (!strict) { const email = lowerFlowMail(i.account); s = { status: email ? 'verified' : 'pending', email: email || null, time: i.importedAt }; }
     else if (impDup.has(id)) s = { status: 'conflict', email: null, time: i.importedAt };
     else if (!IMPORT_ID.test(id)) s = { status: 'bad-id', email: null, time: i.importedAt };
     else { const r = resolveIdentity({ people: {} }, { at: i.importedAt, _file: i._file }, stamps['import-' + id], 'stamp'); s = { status: r.status, email: r.email, time: r.time }; }
     c.importTrust[id] = s;
     if (s.status === 'pending') unstampedSources.add(i.sourceId);
-    if (s.status === 'verified' || s.status === 'demo') (trusted[i.sourceId] = trusted[i.sourceId] || []).push({ i, t: isoTime(s.time) });
+    if (s.status === 'verified' || s.status === 'demo') (trusted[i.sourceId] = trusted[i.sourceId] || []).push({ i, t: isoTime(s.time), email: s.email });
   });
   Object.values(trusted).forEach(a => a.sort((x, y) => x.t.localeCompare(y.t) || importOrder(x.i, y.i)));
-  // May `personId` decide on `key` at rule time t? Against the trusted import latest at t; a result an unstamped
-  // import of that source could still change is pending (never counted) until that import's stamp arrives.
+  // May `personId` decide on `key` at rule time t? Against the trusted import latest at t. If the decider signed that
+  // import themselves, only an admin may (R12: otherwise a member could route, reopen or invent an item with their
+  // own import and then decide it): invalid/own-import. A result an unstamped import of that source could still
+  // change is pending (never counted) until that import's stamp arrives.
   const judge = (key, stage, personId, t) => {
     const found = itemAt(c, trusted, key, t, strict, enforced);
+    const person = c.people[personId];
     let v;
-    if (found.item) { const r = canDecide(c, found.item.workflowId, stage, found.item, personId, t); v = r.ok ? { status: 'valid' } : { status: 'invalid', reason: r.reason }; }
+    if (found.item && found.importer && person && lowerFlowMail(person.email) === found.importer && !isAdmin(c, personId, t)) v = { status: 'invalid', reason: 'own-import' };
+    else if (found.item) { const r = canDecide(c, found.item.workflowId, stage, found.item, personId, t); v = r.ok ? { status: 'valid' } : { status: 'invalid', reason: r.reason }; }
     else v = { status: 'invalid', reason: found.reason };
     if (v.status === 'invalid' && IMPORT_REASONS.includes(v.reason) && unstampedSources.has(String(key || \'').split(':')[1])) v = { status: 'pending' };
     return v;
@@ -768,8 +787,9 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
       case 'person_upsert': case 'person_remove': changePeople(e, p, t); break;
       case 'role_upsert': c.roles[p.id] = migrateRole(p); break;
       case 'role_remove': delete c.roles[p.id]; break;
-      case 'alias_set': c.aliases[norm(p.alias)] = { alias: p.alias, canonical: p.canonical }; break;
-      case 'alias_remove': delete c.aliases[norm(p.alias)]; break;
+      // replaced, not mutated: recordsOf notices the change by identity
+      case 'alias_set': c.aliases = { ...c.aliases, [norm(p.alias)]: { alias: p.alias, canonical: p.canonical } }; break;
+      case 'alias_remove': { const a = { ...c.aliases }; delete a[norm(p.alias)]; c.aliases = a; break; }
       case 'note_added': (c.notes[p.itemKey] = c.notes[p.itemKey] || []).push({ text: p.text, by: e.by, at: e.at }); break;
       case 'item_assigned': c.assign[p.itemKey] = { personId: p.personId, by: e.by, at: e.at }; break;
       case 'decision_recorded': {
@@ -1095,7 +1115,7 @@ class FolderStore {
         // the site owner's list of first admins (spec 5.5, R8); event ids never start with "_"
         if (name === '_bootstrap.json') { this.stampSeen.set(name, f.lastModified); out._bootstrap = j; continue; }
         const imp = name.startsWith('import-'), id = imp ? name.slice(7, -5) : name.slice(0, -5);
-        if (!j || j.eventId !== id) { this.stampSeen.set(name, f.lastModified); this.unexpected++; continue; }
+        if (!j || j.eventId !== id || (imp && !/^[a-z0-9]+$/.test(id))) { this.stampSeen.set(name, f.lastModified); this.unexpected++; continue; }
         this.stampSeen.set(name, f.lastModified); out[imp ? 'import-' + id : id] = j;
       } catch { /* not fully synced yet; retried on next poll */ }
     }
@@ -1236,7 +1256,7 @@ class ListStore {
       events.push({ id, type: it.EventType, at: it.EventAt || it.Created, by: it.EventBy || (it.Author && it.Author.Title) || 'unknown', payload, account: it.Author ? it.Author.EMail || \'' : \'' });  // the sign-in is the e-mail only: no e-mail = not verified
     }
     // Imports: item first, attachment second. An item without attachment is still being written: wait for it (up to 10 min).
-    const rows = await this.items('imports', '$select=Id,Title,Created,Attachments', this.last.imports);
+    const rows = await this.items('imports', '$select=Id,Title,Created,Attachments,Author/EMail&$expand=Author', this.last.imports);
     let blocked = false;
     const advance = id => { if (!blocked) this.last.imports = Math.max(this.last.imports, id); };
     const todo = [];
@@ -1251,7 +1271,8 @@ class ListStore {
     for (let i = 0; i < todo.length; i += 6) {
       const got = await Promise.all(todo.slice(i, i + 6).map(it => this.req(`${this.list('imports')}/items(${it.Id})/AttachmentFiles('import.json')/$value`, { raw: true }).then(t => [it, JSON.parse(t)], () => [it, null])));
       for (const [it, j] of got) {
-        if (j && j.id && Array.isArray(j.records)) { this.seen.add(it.Title); imports.push(j); }
+        // account: the list author's e-mail (the importer, R12), never taken from the attachment
+        if (j && j.id && Array.isArray(j.records)) { this.seen.add(it.Title); j.account = it.Author ? it.Author.EMail || \'' : \''; imports.push(j); }
         else { this.last.imports = Math.min(this.last.imports, it.Id - 1); } // retry on next poll
       }
     }
@@ -1271,6 +1292,7 @@ class ListStore {
     try {
       const id = await this.add('imports', { Title: i.id, SourceId: i.sourceId, SourceName: (i.sourceName || \'').slice(0, 255), SourceKind: i.kind || \'', FileName: (i.fileName || \'').slice(0, 255), RecordCount: i.rowCount, ImportedAt: i.importedAt, ImportedBy: i.importedBy });
       await this.req(`${this.list('imports')}/items(${id})/AttachmentFiles/add(FileName='import.json')`, { method: 'POST', body: JSON.stringify(i) });
+      i.account = this.user ? this.user.Email || \'' : \'';  // after the attachment: not persisted
     } catch (err) { this.seen.delete(i.id); throw err; }
   }
   async writeDigest(d) {
@@ -3196,8 +3218,8 @@ An identity holds `email` (trimmed, lower-cased), `personId` (the person whose e
 
 `replay(events, workflows, stamps, mode, imports)` \u2014 `mode` defaults to `stamp` (no stamp = not counted). One pass in `(rule time, id)` order, where rule time is the stamp's `created` (server clock) for verified events and `at` otherwise, so a backdated `at` changes nothing. Rule time needs only the sign-in, so identity, admin rights and people evolve together: each event's sign-in is matched against the people applied before it. `State.validity[eventId] = { status: "valid" | "pending" | "invalid" | "tampered", reason? }` for decisions, `approval_requested`, `approval_completed` and configuration events; `State.invalid` lists the non-valid ones.
 
-- A decision (`decision_recorded`) counts only when valid: sign-in `verified` (or `demo`), counted for the signed-in person (never the label), and `canDecide` (`core/rules.js`) allows it at its rule time, against the people and roles of that time and the import latest at that time. Reasons: `conflict`, `unknown-person`, `unknown-decision`, `unknown-item`, `untrusted-item`, `no-email`, `self`, `already-decided`, `item-closed`, `no-role`. Separation-of-duty switches come from the item's pinned definition (`sod`).
-- **Trusted imports** (ruling R7). Members can write `imports/`, so in stamp mode decisions are judged only against trusted imports. An import is trusted when `stamps["import-<importId>"]` verifies for it like an event stamp: `fileName` equals the import's real file name (`_file`, set by FolderStore, never persisted), not tampered, `created` readable, and no other import uses the same id (else all copies are `conflict`); ids must match `^[a-z0-9]+$`. Its rule time is the stamp's `created`. `State.importTrust[importId] = { status: "verified" | "pending" | "tampered" | "conflict" | "bad-id" | "demo", email, time }`. A decision uses the trusted import of its source latest at the decision's rule time; with none, the reason is `untrusted-item`. While some import of that source is still unstamped, a result that import could change (`unknown-item`, `untrusted-item`, `no-role`, `item-closed`) is `pending` instead. The self check takes the union of `requestedFor`/`requestedBy`/`submittedBy` of the item across every trusted import up to the rule time, so an added import never erases the self relation (stamp and author modes; demo mode keeps the latest import only, for golden parity). The display (`deriveAccess`) still uses all imports. Author mode trusts every import at its `importedAt`; demo trusts all.
+- A decision (`decision_recorded`) counts only when valid: sign-in `verified` (or `demo`), counted for the signed-in person (never the label), and `canDecide` (`core/rules.js`) allows it at its rule time, against the people and roles of that time and the import latest at that time. Reasons: `conflict`, `unknown-person`, `unknown-decision`, `unknown-item`, `untrusted-item`, `own-import`, `no-email`, `self`, `already-decided`, `item-closed`, `no-role`. Separation-of-duty switches come from the item's pinned definition (`sod`).
+- **Trusted imports** (ruling R7). Members can write `imports/`, so in stamp mode decisions are judged only against trusted imports. An import is trusted when `stamps["import-<importId>"]` verifies for it like an event stamp: `fileName` equals the import's real file name (`_file`, set by FolderStore, never persisted), not tampered, `created` readable, and no other import uses the same id (else all copies are `conflict`); ids must match `^[a-z0-9]+$`. Its rule time is the stamp's `created`. `State.importTrust[importId] = { status: "verified" | "pending" | "tampered" | "conflict" | "bad-id" | "demo", email, time }`. A decision uses the trusted import of its source latest at the decision's rule time; with none, the reason is `untrusted-item`. **Own import** (ruling R12): when the decider's e-mail signed the import the decision is judged against (stamp `createdBy`; author mode: the list author), the decision or flow response is `invalid/own-import` unless the decider is admin at the rule time. A later import by someone else supersedes it. While some import of that source is still unstamped, a result that import could change (`unknown-item`, `untrusted-item`, `no-role`, `item-closed`, `own-import`) is `pending` instead. The self check takes the union of `requestedFor`/`requestedBy`/`submittedBy` of the item across every trusted import up to the rule time, so an added import never erases the self relation (stamp and author modes; demo mode keeps the latest import only, for golden parity). The display (`deriveAccess`) still uses all imports. Author mode trusts an import at its `importedAt` when it carries the list author's e-mail (`account`, set by ListStore from *Created By*), else it is `pending`; demo trusts all.
 - **Deleted files** (ruling R9). In stamp mode a stamp whose event file is missing is listed in `State.invalid` as `{ eventId, type: "deleted", errors: ["event file missing"] }`, and an import stamp whose import is missing as `{ eventId: <importId>, type: "deleted-import", errors: ["import file missing"] }`. Keys starting with `_` (the bootstrap file) are skipped.
 - A stamp whose `created` is not a readable time is `tampered` (events and imports alike).
 - A flow result (`approval_completed`) counts only when its file was created by an account in `settings.flowAccounts` (else `invalid/not-flow-account`); each response then counts as the responder's own decision, matched by e-mail and checked like a decision.
@@ -5102,6 +5124,7 @@ The trigger watches `imports/` only, so writing into `stamps/` does not start it
 What the tool does with it:
 - An import is **trusted** when its stamp exists for this very file, `modifiedBy` equals `createdBy`, `versionLabel` is `1.0`, `created` is a readable time, and no other import file uses the same id. Its time for the rules is the stamp's `created`.
 - A decision is judged against the trusted import of its source that is latest at the decision's own stamp time. If there is none, the decision is *invalid (untrusted item)*; while an import of that source still waits for its stamp, the decision shows as *awaiting confirmation*.
+- Whoever signed that import may not decide on it (*invalid (own import)*), unless they are admin at the time of the decision. Otherwise a member could import a changed copy of a request (another type, platform or status) and then approve it. An import by someone else later replaces theirs.
 - The self check looks at everyone named as requester (`requestedFor`, `requestedBy`) in every trusted import of the item up to the decision. An added import can never remove that relation.
 
 ## Deleted files become visible

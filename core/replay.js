@@ -20,7 +20,8 @@ function signinValidity(id) {
 // the decider saw, not against later imports). `trusted[srcId]` = [{ i, t }] sorted by rule time t. The item carries
 // `parties`: requestedFor/requestedBy/submittedBy of that key in every trusted import up to `at`, so an added import
 // can never erase the self relation (`union`: stamp and author modes; demo keeps the latest import only, because the
-// golden demo data changes requestedBy between imports). { item } or { reason: 'unknown-item' | 'untrusted-item' }.
+// golden demo data changes requestedBy between imports). `importer` = the e-mail that signed the import judged
+// against (null in demo). { item, importer } or { reason: 'unknown-item' | 'untrusted-item' }.
 function itemAt(c, trusted, key, at, strict, union) {
   const srcId = String(key || '').split(':')[1];
   const src = c.sources[srcId];
@@ -28,16 +29,27 @@ function itemAt(c, trusted, key, at, strict, union) {
   const upTo = (trusted[srcId] || []).filter(x => x.t <= at);
   const latest = upTo[upTo.length - 1];
   if (!latest) return { reason: strict ? 'untrusted-item' : 'unknown-item' };
-  const r = (latest.i.records || []).find(x => itemKey(c, src, x) === key);
+  const r = recordsOf(c, src, latest).get(key);
   if (!r) return { reason: 'unknown-item' };
   const parties = [];
-  if (union) upTo.forEach(x => (x.i.records || []).forEach(y => { if (itemKey(c, src, y) === key) parties.push(y.requestedFor, y.requestedBy, y.submittedBy); }));
+  if (union) upTo.forEach(x => { const y = recordsOf(c, src, x).get(key); if (y) parties.push(y.requestedFor, y.requestedBy, y.submittedBy); });
   const workflowId = src.workflow || 'access-approvals';
-  return { item: { ...r, key, workflowId, defVersion: defVersionAt(c, workflowId, latest.t), parties: parties.filter(Boolean) } };
+  return { importer: latest.email, item: { ...r, key, workflowId, defVersion: defVersionAt(c, workflowId, latest.t), parties: parties.filter(Boolean) } };
+}
+
+// key -> record of one trusted import, built once per import. Item keys depend on the source and the aliases
+// (rotation/access keys), so the map is rebuilt when either changed since (c.aliases is replaced on every alias change).
+function recordsOf(c, src, entry) {
+  const m = entry.map;
+  if (m && m.src === src && m.aliases === c.aliases) return m.byKey;
+  const byKey = new Map();
+  (entry.i.records || []).forEach(x => { const k = itemKey(c, src, x); if (!byKey.has(k)) byKey.set(k, x); });
+  entry.map = { src, aliases: c.aliases, byKey };
+  return byKey;
 }
 
 // A rule result that an import still awaiting its stamp could change (it may turn out to precede the decision)
-const IMPORT_REASONS = ['unknown-item', 'untrusted-item', 'no-role', 'item-closed'];
+const IMPORT_REASONS = ['unknown-item', 'untrusted-item', 'no-role', 'item-closed', 'own-import'];
 const IMPORT_ID = /^[a-z0-9]+$/;
 
 // events -> State. `workflows` = bundled definitions (version 1 each); workflow_upsert and the legacy settings
@@ -133,7 +145,9 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
 
   // Import trust (R7). Members can write imports/, so in stamp mode a decision is judged only against imports whose
   // stamp verifies like an event's (same file, untouched, readable `created`, id used by one import only); their
-  // rule time is the stamp's `created`. Author and demo modes trust every import at its `importedAt`, as before.
+  // rule time is the stamp's `created`. Author mode trusts an import at its `importedAt` when it carries the list
+  // author's e-mail (`account`, set by ListStore), else it is pending; demo trusts every import, as before.
+  // Each trusted entry keeps the importer's e-mail for the own-import rule (R12).
   const strict = mode === 'stamp';
   const impSeen = new Set(), impDup = new Set();
   (imports || []).forEach(i => { const id = String(i.id); if (impSeen.has(id)) impDup.add(id); impSeen.add(id); });
@@ -141,21 +155,26 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
   (imports || []).forEach(i => {
     const id = String(i.id);
     let s;
-    if (!strict) s = { status: enforced ? 'verified' : 'demo', email: null, time: i.importedAt };
+    if (!enforced) s = { status: 'demo', email: null, time: i.importedAt };
+    else if (!strict) { const email = lowerFlowMail(i.account); s = { status: email ? 'verified' : 'pending', email: email || null, time: i.importedAt }; }
     else if (impDup.has(id)) s = { status: 'conflict', email: null, time: i.importedAt };
     else if (!IMPORT_ID.test(id)) s = { status: 'bad-id', email: null, time: i.importedAt };
     else { const r = resolveIdentity({ people: {} }, { at: i.importedAt, _file: i._file }, stamps['import-' + id], 'stamp'); s = { status: r.status, email: r.email, time: r.time }; }
     c.importTrust[id] = s;
     if (s.status === 'pending') unstampedSources.add(i.sourceId);
-    if (s.status === 'verified' || s.status === 'demo') (trusted[i.sourceId] = trusted[i.sourceId] || []).push({ i, t: isoTime(s.time) });
+    if (s.status === 'verified' || s.status === 'demo') (trusted[i.sourceId] = trusted[i.sourceId] || []).push({ i, t: isoTime(s.time), email: s.email });
   });
   Object.values(trusted).forEach(a => a.sort((x, y) => x.t.localeCompare(y.t) || importOrder(x.i, y.i)));
-  // May `personId` decide on `key` at rule time t? Against the trusted import latest at t; a result an unstamped
-  // import of that source could still change is pending (never counted) until that import's stamp arrives.
+  // May `personId` decide on `key` at rule time t? Against the trusted import latest at t. If the decider signed that
+  // import themselves, only an admin may (R12: otherwise a member could route, reopen or invent an item with their
+  // own import and then decide it): invalid/own-import. A result an unstamped import of that source could still
+  // change is pending (never counted) until that import's stamp arrives.
   const judge = (key, stage, personId, t) => {
     const found = itemAt(c, trusted, key, t, strict, enforced);
+    const person = c.people[personId];
     let v;
-    if (found.item) { const r = canDecide(c, found.item.workflowId, stage, found.item, personId, t); v = r.ok ? { status: 'valid' } : { status: 'invalid', reason: r.reason }; }
+    if (found.item && found.importer && person && lowerFlowMail(person.email) === found.importer && !isAdmin(c, personId, t)) v = { status: 'invalid', reason: 'own-import' };
+    else if (found.item) { const r = canDecide(c, found.item.workflowId, stage, found.item, personId, t); v = r.ok ? { status: 'valid' } : { status: 'invalid', reason: r.reason }; }
     else v = { status: 'invalid', reason: found.reason };
     if (v.status === 'invalid' && IMPORT_REASONS.includes(v.reason) && unstampedSources.has(String(key || '').split(':')[1])) v = { status: 'pending' };
     return v;
@@ -181,8 +200,9 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
       case 'person_upsert': case 'person_remove': changePeople(e, p, t); break;
       case 'role_upsert': c.roles[p.id] = migrateRole(p); break;
       case 'role_remove': delete c.roles[p.id]; break;
-      case 'alias_set': c.aliases[norm(p.alias)] = { alias: p.alias, canonical: p.canonical }; break;
-      case 'alias_remove': delete c.aliases[norm(p.alias)]; break;
+      // replaced, not mutated: recordsOf notices the change by identity
+      case 'alias_set': c.aliases = { ...c.aliases, [norm(p.alias)]: { alias: p.alias, canonical: p.canonical } }; break;
+      case 'alias_remove': { const a = { ...c.aliases }; delete a[norm(p.alias)]; c.aliases = a; break; }
       case 'note_added': (c.notes[p.itemKey] = c.notes[p.itemKey] || []).push({ text: p.text, by: e.by, at: e.at }); break;
       case 'item_assigned': c.assign[p.itemKey] = { personId: p.personId, by: e.by, at: e.at }; break;
       case 'decision_recorded': {
