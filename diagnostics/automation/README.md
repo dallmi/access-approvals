@@ -26,6 +26,8 @@ Also found:
 
 ## Flow factory with connections (works, 2026-12-09)
 
+The four flows of the Approval Desk (two identity stamps, approval, reminder) were created with it in the real environment on 2026-12-09; see `power-automate/FLOWS-AUS-DER-FABRIK.md`.
+
 The factory creates flows **with connections** from a definition file, without any manual step in the created flow. Proven with `flows/COPY-3-connection-test-v5.txt` (one action of *Power Automate Management*).
 
 How the factory "ZZ Flow factory" is built (manual trigger with a text input `definitionJson`, then):

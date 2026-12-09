@@ -2839,6 +2839,8 @@ Also found:
 
 ## Flow factory with connections (works, 2026-12-09)
 
+The four flows of the Approval Desk (two identity stamps, approval, reminder) were created with it in the real environment on 2026-12-09; see `power-automate/FLOWS-AUS-DER-FABRIK.md`.
+
 The factory creates flows **with connections** from a definition file, without any manual step in the created flow. Proven with `flows/COPY-3-connection-test-v5.txt` (one action of *Power Automate Management*).
 
 How the factory "ZZ Flow factory" is built (manual trigger with a text input `definitionJson`, then):
@@ -7048,7 +7050,7 @@ FILES['fallback-lists/provision-lists.js'] = '''/*
 
 FILES['power-automate/FLOWS-AUS-DER-FABRIK.md'] = '''# Die vier Flows aus der Flow-Fabrik anlegen
 
-Stand: 09.12.2026. In der echten Umgebung erzeugt: beide Stempel-Flows (noch ausgeschaltet, noch nicht getestet). Der Freigabe-Flow scheiterte zuerst am Aktionstyp (korrigiert: `OpenApiConnectionWebhook`).
+Stand: 09.12.2026. **Alle vier Flows in der echten Umgebung aus der Fabrik erzeugt** (ausgeschaltet; noch nicht getestet). Unterwegs korrigiert: Bibliothek per ID statt Name, Freigabe-Aktion als `OpenApiConnectionWebhook`, Filter der Fabrik (eine Verbindung pro Connector, Vergleich mit schlie\u00dfendem Anf\u00fchrungszeichen).
 
 Statt jeden Flow nach den Anleitungen in diesem Ordner von Hand zu bauen, erzeugt die Flow-Fabrik (\u201eZZ Flow factory\u201c, siehe `diagnostics/automation/README.md`) sie aus fertigen Definitionen. Pro Flow: einmal einf\u00fcgen.
 
