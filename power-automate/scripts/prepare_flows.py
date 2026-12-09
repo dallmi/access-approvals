@@ -122,7 +122,10 @@ def get_settings(local_file):
             break
         print("   Das ist keine Ordner-Adresse. Bitte den Ordner selbst oeffnen (nicht nur 'Dokumente')")
         print("   und die Adresse aus der Adresszeile kopieren.")
-    lib = ask("   Wie heisst die Bibliothek links im Menue der Site? [Enter = Dokumente]") or "Dokumente"
+    print("   Name der Bibliothek, wie SharePoint ihn intern fuehrt. Bei der Standard-Bibliothek")
+    print("   ('Dokumente' / 'Freigegebene Dokumente') ist das fast immer 'Documents', auch wenn")
+    print("   die Seite deutsch angezeigt wird. Meldet die Fabrik 'List not found', den Namen hier aendern.")
+    lib = ask("   Bibliothek [Enter = Documents]:") or "Documents"
     flows = {"site": found["site"], "folder": found["folder"], "library": lib}
     data["flows"] = flows
     local_file.parent.mkdir(exist_ok=True)

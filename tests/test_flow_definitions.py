@@ -113,7 +113,7 @@ with tempfile.TemporaryDirectory() as d:
         code = pf.main([], root=d)
     saved = json.loads(Path(d, "_diagnostics", "automation.local.json").read_text())
     ok(code == 0 and len(clips) == 5, "four flows on the clipboard, one of them twice ('w')")
-    ok(saved["flows"] == {"site": host + "/teams/X", "folder": "/Shared Documents/Desk", "library": "Dokumente"},
+    ok(saved["flows"] == {"site": host + "/teams/X", "folder": "/Shared Documents/Desk", "library": "Documents"},
        "settings kept on the machine")
     ok(all("__" not in c for c in clips) and json.loads(clips[0])["displayName"].endswith("events"), "clipboard holds filled JSON")
     ok(len(list(Path(d, "_diagnostics", "flows").glob("*.json"))) == 4, "filled copies written to _diagnostics/flows")

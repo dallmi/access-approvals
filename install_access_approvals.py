@@ -7074,7 +7074,7 @@ Fachliche Regeln und was der Tool mit den Ergebnissen macht: `identity-stamp-flo
    ```
    python power-automate\\scripts\\prepare_flows.py
    ```
-3. Das Skript fragt **einmal** nach der Adresse des Daten-Ordners: in Edge den Ordner aus Schritt 1 in SharePoint \u00f6ffnen und die **Adresse aus der Adresszeile** einf\u00fcgen. Dann nach dem Namen der Bibliothek (Enter = \u201eDokumente\u201c). Beides bleibt nur auf diesem Rechner (`_diagnostics\\automation.local.json`).
+3. Das Skript fragt **einmal** nach der Adresse des Daten-Ordners: in Edge den Ordner aus Schritt 1 in SharePoint \u00f6ffnen und die **Adresse aus der Adresszeile** einf\u00fcgen. Dann nach dem Namen der Bibliothek: **Enter** (= \u201eDocuments\u201c). Die Standard-Bibliothek hei\u00dft intern fast immer \u201eDocuments\u201c, auch wenn SharePoint sie deutsch als \u201eDokumente\u201c anzeigt. In der echten Umgebung meldete die Fabrik mit \u201eDokumente\u201c: *List not found* (09.12.2026). Beides bleibt nur auf diesem Rechner (`_diagnostics\\automation.local.json`).
 4. F\u00fcr jeden der vier Flows: Er liegt in der Zwischenablage \u2192 in Power Automate **\u201eZZ Flow factory\u201c** \u2192 **Ausf\u00fchren** \u2192 Feld **definitionJson** \u2192 **Strg+V** \u2192 **Flow ausf\u00fchren** \u2192 im Skript **Enter**.
 5. Unter **Meine Flows** stehen danach vier neue Flows, **ausgeschaltet**.
 
@@ -7093,7 +7093,7 @@ Diese Punkte stehen nicht auf Microsofts Connector-Seiten; die Definitionen nehm
 
 - Genehmigungstyp `Basic` (= \u201eGenehmigen/Ablehnen \u2013 Erste Antwort\u201c) und die Felder `WebhookApprovalCreationInput/title`, `/assignedTo`, `/details`.
 - Outlook-Felder `emailMessage/To`, `/Subject`, `/Body`.
-- Die Bibliothek wird mit ihrem **Namen** angegeben (laut Microsoft m\u00f6glich, au\u00dfer bei Namen mit Punkt).
+- Die Bibliothek wird mit ihrem **internen Namen** angegeben (\u201eDocuments\u201c; laut Microsoft m\u00f6glich, au\u00dfer bei Namen mit Punkt). Geht das nicht, die ID der Bibliothek nehmen (Bibliothekseinstellungen, in der Adresse nach `List=`).
 - Ob der Trigger f\u00fcr `imports/` auch Dateien in Unterordnern meldet (`identity-stamp-flow.md`, Test Schritt 6).
 
 Schl\u00e4gt ein Lauf der Fabrik mit einer Meldung fehl: Foto der Meldung; die Definition wird im Generator (`scripts/build_flow_definitions.py`) korrigiert, nicht von Hand.
@@ -8755,7 +8755,10 @@ def get_settings(local_file):
             break
         print("   Das ist keine Ordner-Adresse. Bitte den Ordner selbst oeffnen (nicht nur 'Dokumente')")
         print("   und die Adresse aus der Adresszeile kopieren.")
-    lib = ask("   Wie heisst die Bibliothek links im Menue der Site? [Enter = Dokumente]") or "Dokumente"
+    print("   Name der Bibliothek, wie SharePoint ihn intern fuehrt. Bei der Standard-Bibliothek")
+    print("   ('Dokumente' / 'Freigegebene Dokumente') ist das fast immer 'Documents', auch wenn")
+    print("   die Seite deutsch angezeigt wird. Meldet die Fabrik 'List not found', den Namen hier aendern.")
+    lib = ask("   Bibliothek [Enter = Documents]:") or "Documents"
     flows = {"site": found["site"], "folder": found["folder"], "library": lib}
     data["flows"] = flows
     local_file.parent.mkdir(exist_ok=True)
