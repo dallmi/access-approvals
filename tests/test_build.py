@@ -28,6 +28,20 @@ class BuildTest(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("is stale", r.stdout + r.stderr)
 
+    def test_core_files_are_bundled(self):
+        import build_app
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "core").mkdir()
+            (root / "core" / "a.js").write_text("export function a(){}\n", encoding="utf-8")
+            (root / "core" / "b.js").write_text("import { a } from './a.js';\nexport const b = 1;\n", encoding="utf-8")
+            shutil.copytree(ROOT / "app" / "src", root / "app" / "src")
+            out = build_app.build(root, core_order=["a", "b"])
+        self.assertIn("function a(){}", out)
+        self.assertIn("const b = 1;", out)
+        self.assertNotIn("import ", out.split("<script>")[1].split("(() => {")[0])
+        self.assertNotRegex(out, r"(?m)^(import|export) ")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 TARGET = ROOT / "app" / "access-approvals.html"
 MARKER = "<!--APP-SCRIPT-->\n"
 # Every core module, after the modules it imports.
-CORE_ORDER = []
+CORE_ORDER = ['util', 'replay', 'access', 'digest']
 IMPORT_RE = re.compile(r"^import .* from '\./[a-z-]+\.js';$")
 PLACEHOLDER = "const BUNDLED_WORKFLOWS = [];"
 
@@ -34,7 +34,7 @@ def core_text(text):
     return "".join(out)
 
 
-def build(root=ROOT, src=None):
+def build(root=ROOT, src=None, core_order=None):
     root = Path(root)
     src = Path(src) if src else root / "app" / "src"
     shell = read(src / "shell.html")
@@ -42,8 +42,11 @@ def build(root=ROOT, src=None):
     if not sep:
         raise SystemExit("marker line <!--APP-SCRIPT--> missing in shell.html")
     parts = [head, "<script>\n"]
-    for name in CORE_ORDER:
-        parts.append(core_text(read(root / "core" / name)))
+    order = CORE_ORDER if core_order is None else core_order
+    if order:
+        parts.append("'use strict';\n")  # modules are strict; keep the bundled core strict too
+    for name in order:
+        parts.append(core_text(read(root / "core" / (name + ".js"))))
     workflows = sorted((root / "workflows").glob("*.json")) if (root / "workflows").is_dir() else []
     for js in sorted(src.glob("*.js")):
         text = read(js)

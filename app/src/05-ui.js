@@ -17,10 +17,6 @@ const localPill = l => l.state === 'none' ? ''
   : l.state === 'sent' ? '<span class="pill p-blue">Sent to approvers</span>'
   : `<span class="pill p-bronze">${l.approvals}/${l.need} approvals</span>`;
 const flowMode = () => cfg.settings.approvalMode === 'flow';
-function approverEmailsFor(req) {
-  const exclude = new Set([req.requestedFor, req.requestedBy].filter(Boolean).map(norm));
-  return [...new Set(peopleWithRoles(cfg, req.roles).filter(p => !exclude.has(norm(p.name))).map(p => p.email).filter(Boolean))];
-}
 const tags = arr => arr.map(x => `<span class="tag">${esc(x)}</span>`).join('');
 
 function refresh() {
@@ -366,7 +362,7 @@ function renderDrawer(key) {
           : it.local.list.some(d => d.byId === person.id) ? 'You already recorded your decision.'
           : 'None of your roles may approve this request.';
       }
-      const fl = it.flow || {}, emails = approverEmailsFor(it);
+      const fl = it.flow || {}, emails = approverEmailsFor(cfg, it);
       const flowBlock = fl.completed
         ? `<div class="note"><b>${fl.completed.outcome === 'approved' ? 'Approved' : 'Rejected'} via Power Automate</b> · ${fmtTs(fl.completed.at)}<div class="meta">Responders signed in with Microsoft 365</div></div>`
           + (fl.completed.responses || []).map(r => `<div class="note">${esc(r.name || r.email)} <span class="muted small">${esc(r.email || '')}</span> — <b>${esc(r.response)}</b>${r.comments ? ': ' + esc(r.comments) : ''}<div class="meta">${fmtTs(r.at)}</div></div>`).join('')
@@ -698,7 +694,7 @@ document.addEventListener('click', async e => {
       case 'sendApproval': {
         const it = view.byKey.get(ui.drawer);
         if (!it || it.flow.requested || it.flow.completed) { toast('Already sent'); break; }
-        const emails = approverEmailsFor(it);
+        const emails = approverEmailsFor(cfg, it);
         if (!emails.length) { toast('No approver email found'); break; }
         await emit('approval_requested', {
           itemKey: it.key, requestId: it.requestId || '', account: it.accountName, platform: it.platform || '', requestType: it.requestType || '',
