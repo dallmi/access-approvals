@@ -1,0 +1,170 @@
+// Verified status in the UI (spec 5.5, 5.6; Task 9). Folder mode on OPFS; the test writes the identity stamps the
+// way the flow would (stamps/<eventId>.json) and makes the page read them at once (window.__aa.poll, #golden).
+// Anna is the first admin (stamps/_bootstrap.json), Lea an approver. Assert-based; screenshots go to tests/output.
+const { chromium } = require('playwright');
+const assert = require('assert');
+const { stampAll } = require('./fake-stamps.js');
+const path = require('path'); const ROOT = path.join(__dirname, '..'); require('fs').mkdirSync(path.join(__dirname, 'output'), { recursive: true }); process.chdir(path.join(__dirname, 'output'));
+const http = require('http'); const fs = require('fs');
+const APP = path.join(ROOT, 'app/access-approvals.html');
+const FOLDER = 'idtest', ANNA = 'anna@example.com', LEA = 'lea@example.com';
+
+// requests nobody in the team filed or benefits from; "New access" is in Lea's role (Communications Manager)
+const REQUESTS = { items: [1, 2, 3, 4].map(n => ({ ticket: 'R-' + n, target: '@ceo_office', network: 'LinkedIn', category: 'New access', beneficiary: 'Paul Huber', requester: 'Nina Graf', created: '2026-12-0' + n + 'T10:15:00Z', state: 'Awaiting approval' })) };
+
+// stamps the decision on `ticket` (not stamped yet) as the flow would: createdBy/modifiedBy as given, then polls once
+async function stampDecision(page, ticket, createdBy, modifiedBy) {
+  return page.evaluate(async ({ folder, ticket, createdBy, modifiedBy }) => {
+    const root = await (await navigator.storage.getDirectory()).getDirectoryHandle(folder);
+    const events = await root.getDirectoryHandle('events'), stamps = await root.getDirectoryHandle('stamps', { create: true });
+    const have = new Set(); for await (const [n] of stamps.entries()) have.add(n);
+    let hit = null;
+    for await (const [name, h] of events.entries()) {
+      const e = JSON.parse(await (await h.getFile()).text());
+      if (e.type === 'decision_recorded' && e.payload.itemKey.endsWith(':' + ticket) && !have.has(e.id + '.json')) hit = { name, e };
+    }
+    if (!hit) throw new Error('no unstamped decision on ' + ticket);
+    const w = await (await stamps.getFileHandle(hit.e.id + '.json', { create: true })).createWritable();
+    await w.write(JSON.stringify({ eventId: hit.e.id, fileName: hit.name, createdBy, modifiedBy, created: hit.e.at, modified: hit.e.at, versionLabel: modifiedBy === createdBy ? '1.0' : '2.0', stampedAt: hit.e.at }));
+    await w.close();
+    await window.__aa.poll();
+    return hit.e.id;
+  }, { folder: FOLDER, ticket, createdBy, modifiedBy });
+}
+
+(async () => {
+  const srv = http.createServer((q, r) => { r.writeHead(200, { 'Content-Type': 'text/html' }); r.end(fs.readFileSync(APP)); }).listen(8770);
+  const browser = await chromium.launch(); const errors = [];
+  const watch = (p, n) => { p.on('pageerror', e => errors.push(n + ': ' + e.message)); p.on('console', m => { if (m.type() === 'error') errors.push(n + ': ' + m.text()); }); };
+  const text = (p, sel) => p.$eval(sel, e => e.innerText);
+
+  // ---- demo: no admins exist, so the configuration stays editable (carry item 5)
+  const d = await browser.newPage({ viewport: { width: 1360, height: 900 } }); watch(d, 'demo');
+  await d.goto('file://' + APP); await d.click('[data-action=demo]');
+  await d.click('nav [data-tab=settings]'); await d.click('[data-action=settingsTab][data-sub=workflows]');
+  assert.ok(!(await text(d, '#view')).includes('Only admins can change this.'), 'demo: workflows editable');
+  assert.equal(await d.$eval('#wf-req-decide', e => e.disabled), false);
+  assert.ok(!(await text(d, '#hdr')).includes('sign-in is confirmed'), 'demo: no sign-in line');
+
+  // ---- folder workspace set up by Anna
+  const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  await ctx.addInitScript(f => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle(f, { create: true }); }, FOLDER);
+  const a = await ctx.newPage(); watch(a, 'A');
+  await a.goto('http://localhost:8770/#golden');
+  await a.click('[data-action=connect]'); await a.click('[data-action=modalYes]'); await a.waitForTimeout(400);
+  assert.ok((await text(a, '#hdr')).includes('Decisions count once the sign-in is confirmed (usually 5–8 minutes).'), 'header line in folder mode');
+  assert.ok((await text(a, '#view')).includes('No admin is set up yet. The site owner must create stamps/_bootstrap.json'), 'no-bootstrap banner');
+  await stampAll(a, FOLDER, ANNA);   // writes _bootstrap.json (Anna) and stamps the set-up events as Anna
+  assert.ok(!(await text(a, '#view')).includes('No admin is set up yet'), 'banner gone once the bootstrap file exists');
+
+  // people: a role needs an e-mail address
+  await a.click('[data-action=editPerson]'); await a.fill('#pe-n', 'Nomail Person'); await a.check('.pe-r[value=r-lead]'); await a.click('[data-action=savePerson]');
+  assert.ok(/e-mail address/.test(await text(a, '#toast')), 'role without e-mail refused');
+  assert.ok(await a.$('#modal #pe-n'), 'editor stays open');
+  await a.click('[data-action=modalNo]');
+  for (const [n, e, r] of [['Anna Keller', ANNA, 'r-lead'], ['Lea Brunner', LEA, 'r-comms']]) {
+    await a.click('[data-action=editPerson]'); await a.fill('#pe-n', n); await a.fill('#pe-e', e); await a.check(`.pe-r[value=${r}]`); await a.click('[data-action=savePerson]'); await a.waitForTimeout(200);
+    await stampAll(a, FOLDER, ANNA);
+  }
+  assert.ok(!(await text(a, '#view')).includes('Nomail Person'), 'the refused person was not written');
+  // Anna imports the requests (import stamped as Anna)
+  await a.selectOption('[data-change=me]', { label: 'Anna Keller' });
+  await a.click('nav [data-tab=import]');
+  await a.setInputFiles('#fileIn', { name: 'requests.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(REQUESTS)) }); await a.waitForTimeout(300);
+  await a.selectOption('[data-wiz=kind]', 'request'); await a.waitForTimeout(150); await a.fill('[data-wiz=newName]', 'Request portal');
+  await a.click('[data-action=wizCommit]'); await a.waitForTimeout(300);
+  assert.ok((await text(a, '#view')).includes('Awaiting confirmation'), 'import awaits its stamp');
+  await stampAll(a, FOLDER, ANNA);
+  assert.ok((await text(a, '#view')).includes('Confirmed · ' + ANNA), 'import confirmed');
+
+  const open = async ticket => { await a.click('nav [data-tab=requests]'); await a.click(`tbody tr:has-text("${ticket}")`); await a.waitForTimeout(150); };
+  const approve = async ticket => { await open(ticket); await a.click('[data-action=decide][data-decision=approved]'); await a.waitForTimeout(250); };
+  const drawer = () => text(a, '#drawer');
+
+  // 1. Lea approves while "You are" = Lea: awaiting confirmation, the request is still pending
+  await a.selectOption('[data-change=me]', { label: 'Lea Brunner' });
+  await approve('R-1');
+  assert.ok((await text(a, '#toast')).includes('Approval saved — it counts once your sign-in is confirmed (usually 5–8 minutes); then complete it in the source tool'), 'stamp-mode decide toast');
+  let dr = await drawer();
+  assert.ok(dr.includes('Awaiting confirmation'), 'R-1 awaiting');
+  assert.ok(!dr.includes('Approved here'), 'R-1 not approved yet');
+  assert.ok(!(await a.$('[data-action=decide]')), 'no second decision while the first awaits its check');
+  await a.screenshot({ path: 'id-drawer-awaiting.png' });
+  // 2. the stamp arrives with Lea's sign-in: confirmed within one poll, the request counts as approved
+  await stampDecision(a, 'R-1', LEA, LEA);
+  dr = await drawer();
+  assert.ok(dr.includes('Confirmed · ' + LEA), 'R-1 confirmed');
+  assert.ok(dr.includes('Approved here'), 'R-1 approved');
+  await a.screenshot({ path: 'id-drawer-confirmed.png' });
+  // 3. "You are" = Lea, but the sign-in on the file is Anna's: counted for Anna, marked
+  await approve('R-2');
+  await stampDecision(a, 'R-2', ANNA, ANNA);
+  dr = await drawer();
+  assert.ok(dr.includes('Name ≠ sign-in'), 'R-2 name mismatch');
+  assert.ok(/Approved by Anna Keller/.test(dr), 'R-2 attributed to Anna: ' + dr);
+  assert.ok(dr.includes('Confirmed · ' + ANNA), 'R-2 confirmed as Anna');
+  assert.ok(dr.includes('Approved here'), 'R-2 counts');
+  await a.screenshot({ path: 'id-drawer-mismatch.png' });
+  // 4. the file was changed after creation (modifiedBy ≠ createdBy): not counted
+  await approve('R-3');
+  await stampDecision(a, 'R-3', LEA, ANNA);
+  dr = await drawer();
+  assert.ok(dr.includes('Changed after creation'), 'R-3 tampered');
+  assert.ok(!dr.includes('Approved here'), 'R-3 does not count');
+  // 4b. R13: the flow's stamp carries the content; Anna then edits Lea's R-1 file (the flow records the change but
+  // keeps the original body): shown as changed, the original still counts
+  await a.evaluate(async ({ folder, ticket, editor }) => {
+    const root = await (await navigator.storage.getDirectory()).getDirectoryHandle(folder);
+    const events = await root.getDirectoryHandle('events'), stamps = await root.getDirectoryHandle('stamps');
+    for await (const [name, h] of events.entries()) {
+      const e = JSON.parse(await (await h.getFile()).text());
+      if (e.type !== 'decision_recorded' || !e.payload.itemKey.endsWith(':' + ticket)) continue;
+      const sh = await stamps.getFileHandle(e.id + '.json');
+      const st = JSON.parse(await (await sh.getFile()).text());
+      const forged = { ...e, payload: { ...e.payload, decision: 'rejected' } };
+      let w = await h.createWritable(); await w.write(JSON.stringify(forged)); await w.close();
+      w = await sh.createWritable(); await w.write(JSON.stringify({ ...st, fileName: name, event: e, modifiedBy: editor, versionLabel: '2.0' })); await w.close();
+    }
+    await window.__aa.poll();
+  }, { folder: FOLDER, ticket: 'R-1', editor: ANNA });
+  await open('R-1');
+  dr = await drawer();
+  assert.ok(dr.includes('File changed after creation · original counts'), 'R-1 changed: ' + dr);
+  assert.ok(dr.includes('Approved here'), 'R-1 still counts from the stamp body');
+  await a.click('[data-action=closeDrawer]');
+  // the same badges in Activity
+  await a.click('nav [data-tab=activity]'); await a.waitForTimeout(300);
+  const act = await text(a, '#view');
+  for (const b of ['Confirmed · ' + LEA, 'Name ≠ sign-in', 'Changed after creation', 'File changed after creation · original counts']) assert.ok(act.includes(b), 'activity: ' + b);
+  await a.screenshot({ path: 'id-activity.png', fullPage: true });
+
+  // 5. a non-admin sees the workflow configuration read-only
+  await a.click('nav [data-tab=settings]'); await a.click('[data-action=settingsTab][data-sub=workflows]');
+  assert.ok((await text(a, '#view')).includes('Only admins can change this.'), 'read-only note for Lea');
+  assert.equal(await a.$eval('#wf-req-decide', e => e.disabled), true);
+  assert.equal(await a.$eval('[data-action=saveWorkflow]', e => e.disabled), true);
+  await a.screenshot({ path: 'id-workflows-readonly.png', fullPage: true });
+
+  // 6. the admin raises required approvals to 2: a new version appears in the history once her sign-in is stamped
+  await a.selectOption('[data-change=me]', { label: 'Anna Keller' });
+  assert.ok(!(await text(a, '#view')).includes('Only admins can change this.'), 'editable for Anna');
+  assert.ok((await text(a, '#wf-history')).includes('v1'));
+  assert.equal(await a.$eval('[data-action=saveWorkflow]', e => e.textContent.trim()), 'Save as v2');
+  await a.selectOption('#wf-req-decide', '2'); await a.click('[data-action=saveWorkflow]'); await a.waitForTimeout(250);
+  assert.ok((await text(a, '#wf-history')).includes('Awaiting confirmation'), 'new version awaits its stamp');
+  await stampAll(a, FOLDER, ANNA);
+  const hist = await text(a, '#wf-history');
+  assert.ok(/v2/.test(hist), 'v2 in history: ' + hist);
+  assert.ok(hist.includes('stages.decide.required: 1 → 2'), 'field diff: ' + hist);
+  assert.equal(await a.$eval('#wf-req-decide', e => e.value), '2');
+  // "Who could approve?" for a current request: per stage, the people and whether they may
+  await a.selectOption('#wf-who', { label: 'R-4 · @ceo_office · New access' });
+  const who = await text(a, '#wf-who-out');
+  assert.ok(/Anna Keller/.test(who) && /Lea Brunner/.test(who), 'who could approve: ' + who);
+  await a.screenshot({ path: 'id-workflows-admin.png', fullPage: true });
+
+  assert.deepStrictEqual(errors, []);
+  console.log('identity: ok');
+  console.log('ERRORS:', errors.length ? errors : 'none');
+  await browser.close(); srv.close();
+})().catch(e => { console.error('TEST FAILED', e); process.exit(1); });

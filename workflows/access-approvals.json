@@ -1,0 +1,11 @@
+{
+  "id": "access-approvals",
+  "name": "Access Approvals",
+  "origin": "mirrored",
+  "kinds": ["rotation", "request", "access"],
+  "stages": [
+    { "id": "decide", "name": "Decide", "required": 1 }
+  ],
+  "approvalMode": "tool",
+  "sod": { "noSelfDecision": true, "onePersonOneStage": true, "distinctApprovers": true }
+}
