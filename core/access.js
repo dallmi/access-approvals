@@ -1,5 +1,5 @@
 import { norm, hash, addDays, daysUntil, daysSince } from './util.js';
-import { grantMatches, requiredOf, defVersionAt } from './workflows.js';
+import { grantMatches, requiredOf, stageOf, defVersionAt } from './workflows.js';
 
 export const canonical = (c, account) => { const a = String(account || '').trim(); const al = c.aliases[norm(a)]; return al ? al.canonical : a; };
 export const accountKey = (c, account, platform) => norm(canonical(c, account)).replace(/^@/, '') + '|' + norm(platform);
@@ -16,7 +16,8 @@ export function dueBucket(days, c) {
   if (days <= c.settings.dueSoonDays) return 'month';
   return 'ok';
 }
-export const approverRoles = (c, workflowId, stageId, item) => Object.values(c.roles).filter(r => (r.grants || []).some(g => grantMatches(g, workflowId, stageId, item)));
+// `version` pins the definition: a stage that did not exist in that version grants nothing.
+export const approverRoles = (c, workflowId, stageId, item, version) => (version && !stageOf(c, workflowId, stageId, version) ? [] : Object.values(c.roles).filter(r => (r.grants || []).some(g => grantMatches(g, workflowId, stageId, item))));
 export const peopleWithRoles = (c, roles) => { const ids = new Set(roles.map(r => r.id)); return Object.values(c.people).filter(p => (p.roles || []).some(r => ids.has(r))); };
 
 export function deriveAccess(c, imports, now) {
@@ -45,10 +46,10 @@ export function deriveAccess(c, imports, now) {
         it.daysLeft = daysUntil(it.due, now); it.bucket = dueBucket(it.daysLeft, c);
       } else if (src.kind === 'request') {
         it.age = r.requestedAt ? -daysUntil(r.requestedAt, now) : null;
-        it.roles = approverRoles(c, 'access-approvals', 'decide', r);
+        it.roles = approverRoles(c, 'access-approvals', 'decide', r, it.defVersion);
         const ds = c.decisions[key] || [];
         const appr = new Set(ds.filter(d => d.decision === 'approved').map(d => d.byId)).size;
-        const need = requiredOf(c, 'access-approvals', 'decide');
+        const need = requiredOf(c, 'access-approvals', 'decide', it.defVersion);
         const fl = c.flow[key] || {};
         it.flow = fl;
         it.local = { list: ds, approvals: appr, need, via: fl.completed ? 'flow' : 'tool',
