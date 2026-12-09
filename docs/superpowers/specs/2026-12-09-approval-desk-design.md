@@ -1,6 +1,6 @@
 # Approval Desk — Design
 
-Status: approved 2026-12-09 (incl. verified identity, 5.6). Supersedes nothing; extends `docs/data-model.md`.
+Status: approved 2026-12-09 (incl. verified identity, 5.6, revised after the diagnostic). Supersedes nothing; extends `docs/data-model.md`.
 
 ## 1. Intent
 
@@ -160,18 +160,28 @@ For Access Approvals the same screen shows its one decide stage with the role ma
 - The last admin cannot be removed.
 - Every configuration change is a new definition version with author and time, visible as a history with a diff per workflow.
 
-### 5.6 Verified identity (decided 2026-12-09)
+### 5.6 Verified identity (decided 2026-12-09, revised after the diagnostic)
 
 **Every decision and every configuration change must carry the real sign-in of the person who made it.** "You are" is a label for display, never the basis of an approval or an admin right. This is required for audit and to prevent misuse.
 
-- **SharePoint lists are the operating mode from the start.** SharePoint fills *Created By* (`Author`) on every item. The lists adapter already reads it (`event.account`). The core treats `account` (the e-mail of the SharePoint author) as the actor identity and matches it to a person by e-mail. A `decide` or configuration event counts only if its SharePoint author is a person holding the required role (or admin); `by`/"You are" is ignored for this check.
-- **Decisions through Power Automate** are verified by the Microsoft 365 sign-in of each responder (Approvals connector). The flow writes the result; the decisions counted are the responders', matched by e-mail. Valid in every storage mode.
-- **Synced folder** stays for demo, offline viewing, imports, notes and comments. In folder mode a decision or configuration change made in the page does **not** count; the page offers "Send to approvers" (Power Automate) instead and says why. Configuration in folder mode is read-only.
-- **Demo mode** is unchanged (no identity, nothing saved).
-- **Later server:** its own sign-in, same rule.
+**Diagnostic result (2026-12-09, real environment, see README *Real environment*):** folder mode works in the company browser; OneDrive syncs between two machines in 68 to 147 s (median 113 s), in batches, without conflict copies. The SharePoint preview shows the page only in a sandboxed frame without storage or SharePoint access, so the lists mode cannot run. **Operating mode is therefore the synced folder.** The lists adapter stays in the code, unused, in case SharePoint ever serves the page.
+
+**Where the sign-in comes from.** A SharePoint document library records *Created By* and *Modified By* for every file from the same Entra ID sign-in that Microsoft Lists uses. OneDrive uploads every event file under the account signed in on that machine. The page cannot read these fields (it runs from disk), so a flow reads them:
+
+- **Identity stamp flow** (Power Automate, standard SharePoint connector only). Trigger: *When a file is created or modified (properties only)* on the library, folder `events`. Action: write `stamps/<eventId>.json` with `{ eventId, fileName, createdBy, modifiedBy, created, modified, versionLabel, stampedAt }` (e-mail addresses lower-cased). Runs again on any modification and overwrites the stamp, so later edits become visible.
+- **Protected stamp folder.** `stamps/` has its own permissions: everyone reads, only the account the flow runs under writes. A site owner sets this without IT. Users therefore cannot forge stamps.
+- **Core rule.** A `decide` or configuration event counts only when a stamp exists for it, `createdBy` matches a person's e-mail, that person holds the required role (or admin) under the separation-of-duty rules, and the file was not changed after creation (`modifiedBy` equals `createdBy` and `versionLabel` is `1.0`). Otherwise:
+  - no stamp yet: *awaiting confirmation* (shown, not counted);
+  - label differs from sign-in: counted for the signed-in person, with the note "name ≠ sign-in"; the label never becomes the approver;
+  - not allowed: *invalid* (shown, not counted);
+  - changed after creation: *tampered* (shown, not counted).
+- **Expected delay** until an action counts: sync up (about 2 min) + flow trigger + sync of the stamp down (about 2 min), roughly 5 to 8 minutes. The UI shows the action at once as *awaiting confirmation*.
+- **Decisions through Power Automate approvals** are verified by the responders' Microsoft 365 sign-in, as today; the flow's result file is itself stamped.
+- **Lists adapter** (if ever usable): `event.account` (SharePoint author) replaces the stamp.
+- **Demo mode** has no sign-in; every action counts and the UI says it is a demo.
 - People need an e-mail address to decide or administer; the settings screen enforces it.
 
-**Risk and fallback.** Lists mode only works if SharePoint serves the HTML page as a page (open diagnostic point, Section 2). Delivery step 0 runs the diagnostic first. If SharePoint does not serve the page, the operating path is: folder mode for viewing and submitting, **all decisions through Power Automate** (verified), and configuration changes only valid when the event file's SharePoint author is an admin, checked by a small flow that writes a verification event (`identity_verified`, with the author e-mail from the file's *Created By*). The design of that flow is decided only if the diagnostic requires it.
+**Residual risk.** Whoever owns the flow's account could write stamps. Acceptable and documented for the PoC; for operation the flow runs under a dedicated service account, or the check moves to the later server with its own sign-in.
 
 ### 5.7 Commands (shared by UI and MCP)
 
@@ -193,7 +203,7 @@ For Access Approvals the same screen shows its one decide stage with the role ma
 | `metrics` | anyone | measures from 5.1 |
 | configuration (people, roles, settings, workflows) | **admin person only** | `*_upsert` events, see 5.5 |
 
-Actor: `{ id, name, email, kind: "person" | "agent" | "flow" }`. In lists mode the identity is the SharePoint account (5.6); "You are" only preselects the display name. In the MCP server, a configured agent identity acting for a named person; `decide` is refused for `kind: "agent"`.
+Actor: `{ id, name, email, kind: "person" | "agent" | "flow" }`. The identity that counts is the signed-in account from the stamp (5.6); "You are" is only a display label. In the MCP server, a configured agent identity acting for a named person; `decide` is refused for `kind: "agent"`.
 
 ### 5.8 Events
 
@@ -232,9 +242,9 @@ From the event log, per workflow and period: days from submission to final appro
 
 ## 7. Delivery steps
 
-0. **Diagnostic in the real environment** (the existing `diagnostics/environment-check.html`): does SharePoint serve the page, may the page call the lists REST API, does folder access work. Decides between lists mode and the Power Automate fallback in 5.6.
+0. **Diagnostic in the real environment.** Done 2026-12-09: folder mode works, sync 68 to 147 s, SharePoint preview cannot run the tool. Result: folder mode plus identity stamp flow (5.6).
 1. **Core extraction, parity.** Core + adapters + UI shell, Access Approvals as the first definition. All existing tests pass; existing event/import files replay identically. Add replay-time validation. Only demo and test data exist so far (confirmed), so no migration run on real data is needed.
-2. **Verified identity, configuration and admins.** Actor identity from the SharePoint author (5.6), admin role, configuration UI per workflow, definition versions with history, separation-of-duty switches. Tests against the SharePoint stand-in with several signed-in users, including a non-admin writing a configuration event and a person deciding under another person's "You are" name.
+2. **Verified identity, configuration and admins.** Identity stamp flow and stamp-based identity (5.6), admin role, configuration UI per workflow, definition versions with history, separation-of-duty switches. Tests with stamp files written by the test (standing in for the flow), including a non-admin writing a configuration event, a person deciding under another person's "You are" name, a missing stamp and a tampered file.
 3. **Native workflows.** Submit, versions, stages, re-approval, comments, flags; press-release definition with demo data; per-workflow navigation in the UI.
 4. **Metrics** in the UI and digest.
 5. **MCP server** with demo data; a short scripted demo: an agent submits a release, a person approves stage 1 in the UI, the agent adds a version, approvals restart.
