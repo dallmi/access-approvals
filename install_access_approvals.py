@@ -2092,6 +2092,10 @@ FILES['diagnostics/automation/dataverse-probe.js'] = '''/*
 })();
 '''
 
+FILES['diagnostics/automation/flows/COPY-1-definitionJson.txt'] = '''{"displayName":"ZZ Automation probe - minimal","connectionReferences":{},"definition":{"$schema":"https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#","contentVersion":"1.0.0.0","parameters":{"$connections":{"defaultValue":{},"type":"Object"},"$authentication":{"defaultValue":{},"type":"SecureObject"}},"triggers":{"manual":{"type":"Request","kind":"Button","inputs":{"schema":{"type":"object","properties":{},"required":[]}}}},"actions":{"Compose_probe":{"runAfter":{},"type":"Compose","inputs":"automation probe"}}}}'''
+
+FILES['diagnostics/automation/flows/COPY-2-expression.txt'] = '''json(triggerBody()['text'])?['definition']'''
+
 FILES['diagnostics/automation/flows/probe-minimal.json'] = '''{
   "displayName": "ZZ Automation probe - minimal",
   "connectionReferences": {},
