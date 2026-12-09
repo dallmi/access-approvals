@@ -135,6 +135,12 @@ def main():
     for raw, want in cases:
         checks.append((rac.site_address(raw) == want, "site address from " + raw.split(".com", 1)[-1][:40]))
 
+    for raw, want in [("https://org0.api.crm4.dynamics.com/api/data/v9.2", "https://org0.crm4.dynamics.com"),
+                      ("https://org0.crm4.dynamics.com/main.aspx?appid=1", "https://org0.crm4.dynamics.com"),
+                      ("https://org0.crm.dynamics.com/", "https://org0.crm.dynamics.com"),
+                      ("https://example.org/api", None)]:
+        checks.append((rac.dataverse_address(raw) == want, "dataverse address from " + raw[8:40]))
+
     fails = 0
     for good, msg in checks:
         print(("ok   " if good else "FAIL ") + msg)

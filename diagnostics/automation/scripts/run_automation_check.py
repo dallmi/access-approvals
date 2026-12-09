@@ -52,7 +52,10 @@ def site_address(raw):
 
 
 def dataverse_address(raw):
-    m = DV_URL.match(raw.strip().strip('"').strip())
+    """Instance address from the instance url or the Web API endpoint (https://<org>.api.crm<N>.dynamics.com/api/data/v9.2).
+    The probe must run on the app address without '.api', where the browser holds the sign-in."""
+    url = re.sub(r"^(https://[A-Za-z0-9-]+)\.api\.(crm\d*\.dynamics\.com)", r"\1.\2", raw.strip().strip('"').strip(), flags=re.I)
+    m = DV_URL.match(url)
     return m.group(0) if m else None
 
 
@@ -317,7 +320,8 @@ def step_dataverse(run):
         run.put("dataverse", "no Dataverse")
         return
     url = address(run, "instance_url", dataverse_address,
-                  "   Paste the 'Instance url' from Session details (https://<name>.crm<N>.dynamics.com):")
+                  "   Paste the 'Instance url' (Session details) or the 'Web API endpoint'\n"
+                  "   (make.powerapps.com -> gear -> Developer resources):")
     status, rep = browser_step(run, url + "/api/data/v9.2/", "dataverse-probe.js",
                                DV_SUFFIX % {"write": "true" if run.local.get("write_tests", True) else "false"},
                                "## Dataverse probe", "copy(AAFlowProbe.report())")
