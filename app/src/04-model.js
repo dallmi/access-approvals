@@ -14,6 +14,8 @@ function decideCheck(req, person) {
   if (!person) return { ok: false, reason: 'no-person' };
   return checkDecide(cfg, req, person.id, 'access-approvals', 'decide', new Date().toISOString());
 }
+// metrics for the Overview; the clock is read here, core stays pure
+const metricsNow = () => metrics(cfg, view, new Date());
 const mayDecide = (req, person) => decideCheck(req, person).ok;
 
 function derive() {

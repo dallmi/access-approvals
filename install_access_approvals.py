@@ -1775,6 +1775,8 @@ function decideCheck(req, person) {
   if (!person) return { ok: false, reason: 'no-person' };
   return checkDecide(cfg, req, person.id, 'access-approvals', 'decide', new Date().toISOString());
 }
+// metrics for the Overview; the clock is read here, core stays pure
+const metricsNow = () => metrics(cfg, view, new Date());
 const mayDecide = (req, person) => decideCheck(req, person).ok;
 
 function derive() {
@@ -2030,7 +2032,26 @@ function vOverview() {
     <div class="grid2">
       <div class="card"><h2>Needs attention <small>most urgent first</small></h2>${attn.length ? `<ul class="attn">${attn.map(a => `<li data-action="open" data-key="${esc(a.key)}">${a.html}</li>`).join(\'')}</ul>` : '<div class="empty">Nothing urgent. \U0001f44d</div>'}</div>
       <div class="card"><h2>Data freshness <small>the tool is only as current as the last import</small></h2><div class="fresh">${fresh}</div></div>
-    </div>`;
+    </div>
+    ${vMetricsCard(metricsNow())}`;
+}
+const pctOf = x => x == null ? '\u2014' : Math.round(x * 100) + ' %';
+function vMetricsCard(m) {
+  const d = m.decided, t = m.daysToDecision, o = m.openByAge, open = o['0-2'] + o['3-7'] + o['8-14'] + o['15+'];
+  const kp = (l, v, sub) => `<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`;
+  const kpis = [
+    kp('Decided', d.total, `${d.approved} approved \u00b7 ${d.rejected} rejected`),
+    kp('Median days to decision', t.median == null ? '\u2014' : t.median, t.baseline != null ? `e-mail process: ${esc(t.baseline)} days` : 'set a baseline in Settings'),
+    kp('Decided via Power Automate', d.total ? pctOf(d.viaFlow / d.total) : '\u2014', `${d.viaFlow} of ${d.total}`),
+    kp('Open requests', open, `15+ days: ${o['15+']}`)
+  ].join(\'');
+  const rows = m.months.map(x => `<tr><td>${esc(x.month)}</td><td class="num">${x.decided}</td><td class="num">${x.medianDaysToDecision == null ? '\u2014' : x.medianDaysToDecision}</td></tr>`).join(\'');
+  return `<div class="card"><h2>How approvals perform <small>last ${m.period.days} days</small></h2>
+    <div class="kpis">${kpis}</div>
+    <h3 style="margin-top:1rem">By month</h3>
+    <table><thead><tr><th>Month</th><th class="num">Decided</th><th class="num">Median days</th></tr></thead><tbody>${rows}</tbody></table>
+    <p style="margin-top:.75rem"><b>Open by age</b> <span class="muted">0\u20132 d: ${o['0-2']} \u00b7 3\u20137 d: ${o['3-7']} \u00b7 8\u201314 d: ${o['8-14']} \u00b7 15+ d: ${o['15+']}</span></p>
+    <p><b>Rotations on time</b> <span class="muted">${pctOf(m.rotations.onTimeShare)}</span></p></div>`;
 }
 
 /* ---------- rotations ---------- */
@@ -2251,6 +2272,7 @@ function vGeneral() {
         <label for="s-soon">"Due soon" within (days)</label><input id="s-soon" type="number" min="1" value="${esc(s.dueSoonDays)}" data-setting="dueSoonDays">
         <label for="s-old">Flag requests older than (days)</label><input id="s-old" type="number" min="1" value="${esc(s.oldRequestDays)}" data-setting="oldRequestDays">
         <label for="s-stale">Source is stale after (days)</label><input id="s-stale" type="number" min="1" value="${esc(s.staleAfterDays)}" data-setting="staleAfterDays">
+        <label for="s-base">Days to decision in the e-mail process (baseline)</label><div><input id="s-base" type="number" min="0" value="${s.baselineDaysToDecision == null ? \'' : esc(s.baselineDaysToDecision)}" data-setting="baselineDaysToDecision"><div class="hint">Optional. Shown next to the median in the Overview.</div></div>
         <label for="s-mode">Approvals are decided</label><div><select id="s-mode" data-setting="approvalMode"><option value="tool" ${mode !== 'flow' ? 'selected' : \''}>In this tool</option><option value="flow" ${mode === 'flow' ? 'selected' : \''}>Via Power Automate (Teams/Outlook)</option></select><div class="hint">Needs the approval flow: power-automate/approval-flow.md</div></div>
         <label for="s-req">Approvals needed</label><select id="s-req" data-setting="requiredApprovals">${[...new Set([1, 2, req])].map(n => `<option value="${n}" ${n === req ? 'selected' : \''}>${n === 1 ? '1 person' : n === 2 ? '2 people (four-eyes)' : n + ' people'}</option>`).join(\'')}</select>
       </div>
@@ -2565,6 +2587,7 @@ async function saveSettings() {
     let v = el.value;
     if (k === 'approvalMode') v = el.value;
     else if (k === 'platformRotationDays') { v = {}; el.value.split(',').forEach(pair => { const [a, b] = pair.split('='); if (a && b && +b > 0) v[norm(a)] = +b; }); }
+    else if (k === 'baselineDaysToDecision') { if (String(v).trim() === \'') v = null; else { v = Number(v); if (!(v >= 0)) return; } }
     else { v = Number(v); if (!(v > 0)) return; }
     const cur = k === 'approvalMode' ? approvalModeOf(cfg, AA) : k === 'requiredApprovals' ? requiredOf(cfg, AA, 'decide') : s[k];
     if (JSON.stringify(v) !== JSON.stringify(cur)) changes.push([k, v]);
@@ -2932,7 +2955,7 @@ function buildDemo() {
 }
 
 /* ---------- start ---------- */
-if (location.hash === '#golden') window.__aa = { replay: (events, imports) => replay(events, BUNDLED_WORKFLOWS, {}, 'demo', imports || data.imports), derive, stores: { FolderStore, DemoStore, ListStore }, poll, buildDigest: () => buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown'), data };  // test hook: golden reference
+if (location.hash === '#golden') window.__aa = { replay: (events, imports) => replay(events, BUNDLED_WORKFLOWS, {}, 'demo', imports || data.imports), derive, stores: { FolderStore, DemoStore, ListStore }, poll, metricsCard: v => vMetricsCard(metrics(cfg, v || view, new Date())), buildDigest: () => buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown'), data };  // test hook: golden reference
 derive(); renderView(); checkRemembered();
 })();
 </script>
