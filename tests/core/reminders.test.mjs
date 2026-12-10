@@ -129,3 +129,12 @@ test('send log: execute refuses it', () => {
   const out = execute({ cfg: c, view }, { name: 'Anna Keller', email: MAIL.anna }, { type: 'reminder_sent' }, { now: NOW.toISOString(), newId: () => 'x1' });
   assert.deepEqual(out, { error: 'unknown command: reminder_sent' });
 });
+
+// F2: an unreadable import time never yields 'NaN-NaN-NaN': that source has no freshness date, the block holds
+test('reminders: an unparseable importedAt gives freshUntil null', () => {
+  const v = { sources: [{ src: { name: 'Vault', kind: 'rotation' }, latest: { importedAt: 'not a date' } }], rotations: [] };
+  const r = rotationReminders({ settings: {} }, v, NOW);
+  assert.deepEqual(r.feedingSources, [{ name: 'Vault', kind: 'rotation', lastImport: 'not a date', freshUntil: null }]);
+  assert.equal(r.freshUntil, null);
+  assert.equal(JSON.stringify(r).includes('NaN'), false);
+});

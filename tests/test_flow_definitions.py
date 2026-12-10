@@ -128,6 +128,11 @@ ok(rr_acts["Fresh"]["expression"] == "@and(not(empty(outputs('R')?['freshUntil']
    "freshness is checked against today")
 ok("lessOrEquals(item()?['Days left'], outputs('R')?['leadDays'])" in rr_text and "ticks(outputs('Today'))" in rr_text,
    "days left are recomputed from nextDue and compared to leadDays")
+ok(rr_acts["All"]["inputs"]["select"]["Safe"] == "@coalesce(item()?['safe'], 'No safe')",
+   "accounts without a safe show 'No safe' in the mail")
+ok([c["header"] for c in rr_acts["Table_due"]["inputs"]["columns"]]
+   == ["Safe", "Account", "Platform", "Due", "Days left (negative = overdue)", "Status"],
+   "mail table headers; days left says that negative means overdue")
 
 # the factory's filter (copy file) must compare connector ids with their closing quote:
 # shared_office365 is the start of shared_office365users (real failure, 2026-12-09)

@@ -50,3 +50,20 @@ test('rowfilter: a blank filter column blocks, never lets all rows through', () 
   assert.deepEqual(r.kept, []);
   assert.deepEqual(r.missing, ['']);
 });
+
+// F1: "starts with" or "contains" an empty value matches every row: the condition counts as incomplete and blocks
+test('rowfilter: a prefix or contains condition without a value blocks', () => {
+  for (const op of ['prefix', 'contains']) {
+    for (const value of ['', '  ', undefined]) {
+      const f = [{ column: 'Team', op, value }];
+      assert.deepEqual(rowFilterCheck(f, ['Team']), { ok: false, missing: [], noValue: 1 }, op + ' ' + JSON.stringify(value));
+      const r = applyRowFilter(f, ['Team'], [['Social'], ['Other']]);
+      assert.deepEqual(r.kept, [], op);
+      assert.equal(r.dropped, 2);
+      assert.equal(r.noValue, 1);
+    }
+  }
+  // equals / not with an empty value stay as they are: they select empty or non-empty cells
+  assert.deepEqual(rowFilterCheck([{ column: 'Team', op: 'equals', value: '' }], ['Team']), { ok: true, missing: [] });
+  assert.deepEqual(rowFilterCheck([{ column: 'Team', op: 'prefix', value: 'SM-' }], ['Team']), { ok: true, missing: [] });
+});

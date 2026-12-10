@@ -89,6 +89,8 @@ const log = (...a) => console.log(...a);
     await d.click('[data-action=wizCommit]'); await d.waitForTimeout(400);
     await d.click('nav [data-tab=rotations]'); await d.fill('#q-rotations', 'teamx_');
     must((await d.$$eval('tbody tr', r => r.length)) === 2, 'row filter: the Rotations tab shows 2 rows');
+    { const hs = await d.$$eval('thead th', t => t.map(x => x.innerText.replace(/[▲▼]/g, '').trim())), si = hs.indexOf('Safe');
+      must((await d.$$eval('tbody tr', (r, i) => r.map(x => { const p = x.cells[i].querySelector('.pill'); return p ? p.innerText : ''; }), si)).every(t => t === 'No safe'), 'rotations: an empty Safe shows a No safe pill'); }
     await d.fill('#q-rotations', '');
     await d.click('nav [data-tab=import]');
     await d.setInputFiles('#fileIn', { name: 'global-export.csv', mimeType: 'text/csv', buffer: csv }); await d.waitForTimeout(400);
@@ -126,7 +128,7 @@ const log = (...a) => console.log(...a);
     // settings are saved through settings_set
     await g.click('nav [data-tab=settings]');
     const rc = await g.$eval('#view', v => { const c = [...v.querySelectorAll('.card')].find(x => /Rotation reminders/.test(x.querySelector('h2').innerText)); return c ? c.innerText : null; });
-    must(rc && /Remind from \(days before due\)/.test(rc) && /Hold reminders when an import is older than \(days\)/.test(rc) && /Team mailbox/.test(rc) && /Recipients/.test(rc), 'settings: Rotation reminders card: ' + rc);
+    must(rc && /Remind from \(days before due\)/.test(rc) && /Hold reminders when an import is older than \(days\)/.test(rc) && /Team mailbox/.test(rc) && !/Recipients/.test(rc), 'settings: Rotation reminders card (no static Recipients row): ' + rc);
     must((await g.$eval('[data-setting=reminderLeadDays]', e => e.value)) === '30' && (await g.$eval('[data-setting=reminderMaxImportAgeDays]', e => e.value)) === '14', 'settings: defaults 30 and 14');
     await g.fill('[data-setting=reminderTeamMailbox]', 'team@example.com'); await g.fill('[data-setting=reminderLeadDays]', '21');
     await g.click('[data-action=saveSettings]'); await g.waitForTimeout(300);

@@ -65,7 +65,16 @@ async function runAll(commands, o = {}) {
 // May "You are" change the configuration? The friendly check of execute (replay decides what counts). Demo mode
 // has no admins: everything stays editable there.
 const canConfigure = () => !store || store.identity === 'demo' || mayConfigure(cfg, configActor(), new Date().toISOString(), false);
-let digestTimer = null;
+let digestTimer = null, lastDigest = null;
 function scheduleDigest() { if (store && store.shared) { clearTimeout(digestTimer); digestTimer = setTimeout(writeDigest, 1500); } }
-async function writeDigest() { try { await store.writeDigest(buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown')); } catch (e) { console.warn('digest', e); } }
+// Several clients poll the same store: write only when the content (all but generatedAt/generatedBy) differs from
+// the last digest this client wrote, so an unchanged state causes no OneDrive or SharePoint write.
+const digestContent = ({ generatedAt, generatedBy, ...rest }) => JSON.stringify(rest);
+async function writeDigest() {
+  try {
+    const d = buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown'), key = digestContent(d);
+    if (key === lastDigest) return;
+    await store.writeDigest(d); lastDigest = key;
+  } catch (e) { console.warn('digest', e); }
+}
 

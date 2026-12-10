@@ -321,7 +321,7 @@ def rotation_reminder():
                 {"header": "Account", "value": "@item()?['Account']"},
                 {"header": "Platform", "value": "@item()?['Platform']"},
                 {"header": "Due", "value": "@item()?['Due']"},
-                {"header": "Days left", "value": "@item()?['Days left']"},
+                {"header": "Days left (negative = overdue)", "value": "@item()?['Days left']"},
                 {"header": "Status", "value": "@item()?['Status']"}]}},
         "DueKeys": {"type": "Select", "runAfter": after("Table_due"),
                     "inputs": {"from": "@body('Due')", "select": "@item()?['Key']"}},
@@ -335,7 +335,7 @@ def rotation_reminder():
     team = {
         "All": {"type": "Select", "runAfter": {}, "inputs": {
             "from": "@coalesce(" + R("accounts") + ", json('[]'))",
-            "select": {"Key": "@item()?['key']", "Safe": "@coalesce(item()?['safe'], '')",
+            "select": {"Key": "@item()?['key']", "Safe": "@coalesce(item()?['safe'], 'No safe')",
                        "Account": "@item()?['account']", "Platform": "@item()?['platform']",
                        "Due": "@item()?['nextDue']", "Days left": days_left,
                        "Status": "@item()?['status']"}}},

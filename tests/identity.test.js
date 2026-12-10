@@ -230,8 +230,31 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   await a.selectOption('[data-change=me]', { label: 'Anna Keller' });
   await a.click('nav [data-tab=import]');
   await a.setInputFiles('#fileIn', { name: 'safes.csv', mimeType: 'text/csv', buffer: Buffer.from('Account;Platform;Last rotated;Safe\nvaultacc_one;Portal;2026-11-01;SAFE-ALPHA\nvaultacc_two;Portal;2026-11-02;SAFE-ALPHA\n') }); await a.waitForTimeout(300);
-  await a.fill('[data-wiz=newName]', 'Safe export'); await a.click('[data-action=wizCommit]'); await a.waitForTimeout(300);
-  await stampAll(a, FOLDER, ANNA);
+  // C1: count digest writes; the digest written right after the import still holds the unstamped state
+  await a.evaluate(() => { const P = window.__aa.stores.FolderStore.prototype, w = P.writeDigest; window.__digestWrites = 0; P.writeDigest = function (d) { window.__digestWrites++; return w.call(this, d); }; });
+  await a.fill('[data-wiz=newName]', 'Safe export'); await a.click('[data-action=wizCommit]'); await a.waitForTimeout(1800);
+  const readDigest = () => a.evaluate(async f => {
+    const st = await (await (await navigator.storage.getDirectory()).getDirectoryHandle(f)).getDirectoryHandle('state');
+    return JSON.parse(await (await (await st.getFileHandle('digest.json')).getFile()).text());
+  }, FOLDER);
+  const feedOf = d => ((d.rotationReminders || {}).feedingSources || []).find(x => x.name === 'Safe export');
+  assert.ok(!(feedOf(await readDigest()) || {}).lastImport, 'before the stamp the digest does not count the import yet');
+  await stampAll(a, FOLDER, ANNA);   // the stamp arrives with a poll: the digest is rewritten
+  await a.waitForTimeout(1800);
+  { const f = feedOf(await readDigest());
+    assert.ok(f && f.lastImport && f.freshUntil, 'after the stamp the digest has the import in feedingSources: ' + JSON.stringify(f)); }
+  const writes = await a.evaluate(() => window.__digestWrites);
+  await a.evaluate(() => window.__aa.poll()); await a.waitForTimeout(1800);   // nothing new: no rewrite
+  assert.equal(await a.evaluate(() => window.__digestWrites), writes, 'a poll with nothing new does not rewrite the digest');
+  // a poll that brings a file but leaves the digest content as it is (an unstamped note: it does not count yet)
+  await a.evaluate(async f => {
+    const e = await (await (await navigator.storage.getDirectory()).getDirectoryHandle(f)).getDirectoryHandle('events'), at = new Date().toISOString();
+    const w = await (await e.getFileHandle(at.replace(/[:.]/g, '-') + '_anna-keller_nt000001.json', { create: true })).createWritable();
+    await w.write(JSON.stringify({ id: 'nt000001', type: 'note_added', at, by: 'Anna Keller', payload: { itemKey: 'rotation:none', text: 'check' } })); await w.close();
+    await window.__aa.poll();
+  }, FOLDER);
+  await a.waitForTimeout(1800);
+  assert.equal(await a.evaluate(() => window.__digestWrites), writes, 'an unchanged digest is not written again');
   const rkeys = await a.evaluate(() => window.__aa.buildDigest().rotationReminders.accounts.map(x => x.key));
   assert.ok(rkeys.length === 2, 'two rotation items: ' + rkeys.length);
   await a.evaluate(async ({ folder, keys }) => {

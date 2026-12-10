@@ -240,7 +240,7 @@ function vMetricsCard(m) {
 /* ---------- rotations ---------- */
 const ROT_COLS = [
   { k: 'accountName', l: 'Account', r: i => `<b>${esc(i.accountName)}</b>` },
-  { k: 'platform', l: 'Platform' }, { k: 'safe', l: 'Safe' }, { k: 'spokesperson', l: 'Spokesperson' }, { k: 'owner', l: 'Owner' },
+  { k: 'platform', l: 'Platform' }, { k: 'safe', l: 'Safe', r: i => i.safe ? esc(i.safe) : '<span class="pill">No safe</span>' }, { k: 'spokesperson', l: 'Spokesperson' }, { k: 'owner', l: 'Owner' },
   { k: 'lastRotated', l: 'Last rotated', r: i => fmtDate(i.lastRotated) },
   { k: 'due', l: 'Next due', r: i => fmtDate(i.due) + (i.computedDue ? ' <span class="muted small" title="Computed from last rotation + interval">calc.</span>' : '') },
   { k: 'daysLeft', l: 'Status', r: i => bucketPill(i.bucket, i.daysLeft) },
@@ -483,7 +483,6 @@ function vGeneral() {
         <label for="s-rlead">Remind from (days before due)</label><input id="s-rlead" type="number" min="1" value="${esc(s.reminderLeadDays)}" data-setting="reminderLeadDays">
         <label for="s-rmax">Hold reminders when an import is older than (days)</label><div><input id="s-rmax" type="number" min="1" value="${esc(s.reminderMaxImportAgeDays)}" data-setting="reminderMaxImportAgeDays"><div class="hint">The team gets a warning instead.</div></div>
         <label for="s-rmail">Team mailbox</label><div><input id="s-rmail" type="text" style="width:100%" value="${esc(s.reminderTeamMailbox || '')}" data-setting="reminderTeamMailbox" placeholder="e.g. team@example.com"><div class="hint">The weekly reminder goes here, grouped by safe. Several addresses: separate with commas.</div></div>
-        <label>Recipients</label><div>Team mailbox</div>
       </div>
     </div>
   <div class="actions" style="display:flex;justify-content:flex-end;margin-top:.75rem"><button class="btn primary" data-action="saveSettings">Save settings</button></div>`;
@@ -690,9 +689,9 @@ function wizNormalize() {
   const headers = wizHeaders(), idx = {};
   headers.forEach((h, i) => idx[h] = i);
   const fields = KINDS[wiz.kind].fields;
-  const out = [], warn = { badDate: 0, missing: 0, filtered: 0, filterMissing: [] };
+  const out = [], warn = { badDate: 0, missing: 0, filtered: 0, filterMissing: [], filterNoValue: 0 };
   const flt = applyRowFilter(wiz.rowFilter, headers, wizRows().slice(wiz.headerRow + 1));
-  warn.filtered = flt.dropped; warn.filterMissing = flt.missing;
+  warn.filtered = flt.dropped; warn.filterMissing = flt.missing; warn.filterNoValue = flt.noValue || 0;
   for (const row of flt.kept) {
     const r = {};
     for (const [key, , type] of fields) {
@@ -712,7 +711,7 @@ function wizNormalize() {
 function wizBlocked() {
   const missing = REQUIRED[wiz.kind].some(g => !g.some(f => wiz.mapping[f]));
   const n = wizNormalize();
-  return missing || n.warn.filterMissing.length > 0 || !n.records.length || (!cfg.sources[wiz.sourceId] && !wiz.newName.trim());
+  return missing || n.warn.filterMissing.length > 0 || n.warn.filterNoValue > 0 || !n.records.length || (!cfg.sources[wiz.sourceId] && !wiz.newName.trim());
 }
 function renderWizard() {
   const rows = wizRows(), headers = wizHeaders(), sheets = wiz.parsed.sheets;
@@ -742,11 +741,11 @@ function renderWizard() {
     <div class="step"><div class="t">4 · Keep only rows where…</div><div class="form">
       ${wiz.rowFilter.map((c, i) => `<label>${i ? 'and' : 'Where'}</label><div class="toolbar"><select data-rf="column" data-i="${i}">${(headers.includes(c.column) ? headers : [...headers, c.column]).map(h => `<option ${h === c.column ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select><select data-rf="op" data-i="${i}">${FILTER_OPS.map(o => `<option value="${o}" ${o === c.op ? 'selected' : ''}>${{ equals: 'equals', not: 'is not', prefix: 'starts with', contains: 'contains', 'is-true': 'is yes / true', 'is-false': 'is no / false / empty' }[o]}</option>`).join('')}</select>${c.op === 'is-true' || c.op === 'is-false' ? '' : `<input type="text" data-rf="value" data-i="${i}" value="${esc(c.value || '')}" placeholder="value">`}<button class="btn sm" data-action="rfRemove" data-i="${i}">Remove</button></div>`).join('')}
       <label></label><div><button class="btn sm" data-action="rfAdd">Add condition</button><div class="hint">${wiz.rowFilter.length ? 'All conditions must hold.' : 'No condition: every row is kept. A global export covers all teams; add a condition to keep only yours.'}</div></div>
-    </div>${warn.filterMissing.map(c => `<div class="banner warn">${c ? `Filter column ‹${esc(c)}› is not in this export` : 'A filter condition has no column: pick one or remove it'}</div>`).join('')}</div>
+    </div>${warn.filterMissing.map(c => `<div class="banner warn">${c ? `Filter column ‹${esc(c)}› is not in this export` : 'A filter condition has no column: pick one or remove it'}</div>`).join('')}${warn.filterNoValue ? '<div class="banner warn">A filter condition has no value: enter one or remove it</div>' : ''}</div>
     ${rawStatuses.length ? `<div class="step"><div class="t">5 · What do the status values mean?</div><div class="form">${rawStatuses.map(rs => `<label>“${esc(rs)}”</label><select data-status="${esc(rs)}">${Object.entries(STATUS_LABEL).map(([k, l]) => `<option value="${k}" ${(wiz.statusMap[rs] || defaultStatus(rs)) === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`).join('')}</div></div>` : ''}
     <div class="step"><div class="t">Preview — saved exactly like this</div>
       ${missingReq.length ? `<div class="banner warn">Map the required fields: ${esc(missingReq.map(g => g.map(f => fields.find(x => x[0] === f)[1]).join(' or ')).join(', '))}.</div>` : `
-      <p class="small">${records.length} records will be imported.${wiz.rowFilter.length && !warn.filterMissing.length ? ` ${records.length + warn.missing} rows kept, ${warn.filtered} filtered out.` : ''}${warn.missing ? ` ${warn.missing} rows skipped (required fields empty).` : ''}${warn.badDate ? ` <b>${warn.badDate} dates could not be read</b> — check the date format.` : ''}</p>
+      <p class="small">${records.length} records will be imported.${wiz.rowFilter.length && !warn.filterMissing.length && !warn.filterNoValue ? ` ${records.length + warn.missing} rows kept, ${warn.filtered} filtered out.` : ''}${warn.missing ? ` ${warn.missing} rows skipped (required fields empty).` : ''}${warn.badDate ? ` <b>${warn.badDate} dates could not be read</b> — check the date format.` : ''}</p>
       <div class="scroll"><table><thead><tr>${prevCols.map(f => `<th>${esc(f[1])}</th>`).join('')}</tr></thead><tbody>${records.slice(0, 6).map(r => `<tr>${prevCols.map(f => `<td>${f[2] === 'date' ? fmtDate(r[f[0]]) : f[2] === 'status' ? statusPill(r.status) : esc(r[f[0]] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`}
     </div>
     <div class="actions"><button class="btn" data-action="wizCancel">Cancel</button><button class="btn primary" data-action="wizCommit" ${wizBlocked() ? 'disabled' : ''}>Import ${records.length} records</button></div>`);
@@ -845,11 +844,11 @@ function exportCSV(tab) {
    ========================================================================= */
 let pollTimer = null;
 async function useStore(s) {
-  store = s; data.events = []; data.imports = []; data.stamps = {}; closeDrawer();
+  store = s; data.events = []; data.imports = []; data.stamps = {}; lastDigest = null; closeDrawer();
   const n = await store.loadNew();
   data.events.push(...n.events); data.imports.push(...n.imports); Object.assign(data.stamps, n.stamps);
   ui.tab = 'overview';
-  refresh();
+  refresh(); scheduleDigest();  // a freshly opened tool writes a current digest
   clearInterval(pollTimer);
   if (store.shared) pollTimer = setInterval(poll, 15000);
 }
@@ -862,7 +861,9 @@ async function poll() {
     const ns = Object.keys(n.stamps || {}).length;
     if (n.events.length || n.imports.length || ns) {
       data.events.push(...n.events); data.imports.push(...n.imports); Object.assign(data.stamps, n.stamps);
-      if (!$('#overlay').classList.contains('open')) refresh();
+      if (!$('#overlay').classList.contains('open')) refresh(); else derive();  // an open dialog is not re-rendered
+      // in folder mode an import or decision counts only once its stamp arrives: the digest follows every change
+      scheduleDigest();
       if (n.events.length || n.imports.length) toast(`${n.events.length + n.imports.length} update(s) from the team`);
     }
   } catch (e) {
@@ -1048,7 +1049,7 @@ document.addEventListener('click', e => {
 document.addEventListener('input', e => {
   const f = e.target.dataset.filter;
   if (f) { const [tab, k] = f.split(':'); (ui.f[tab] = ui.f[tab] || {})[k] = e.target.value; renderView(); return; }
-  if (wiz && e.target.dataset.rf === 'value') { wiz.rowFilter[+e.target.dataset.i].value = e.target.value; return; }
+  if (wiz && e.target.dataset.rf === 'value') { wiz.rowFilter[+e.target.dataset.i].value = e.target.value; const b = document.querySelector('[data-action="wizCommit"]'); if (b) b.disabled = wizBlocked(); return; }
   if (wiz && e.target.dataset.wiz === 'newName') { wiz.newName = e.target.value; const b = document.querySelector('[data-action="wizCommit"]'); if (b) b.disabled = wizBlocked(); }
 });
 document.addEventListener('change', async e => {

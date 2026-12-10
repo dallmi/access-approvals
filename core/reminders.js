@@ -15,7 +15,8 @@ export function rotationReminders(c, v, now) {
   // stage 1: every source of kind rotation feeds the reminders
   const feedingSources = v.sources.filter(x => x.src.kind === 'rotation').map(x => {
     const lastImport = x.latest ? x.latest.importedAt : '';
-    return { name: x.src.name, kind: x.src.kind, lastImport, freshUntil: lastImport ? addDays(isoTime(lastImport).slice(0, 10), maxImportAgeDays) : null };
+    // an unreadable import time gives no freshness date (never 'NaN-NaN-NaN'): the block then holds
+    return { name: x.src.name, kind: x.src.kind, lastImport, freshUntil: lastImport && !isNaN(Date.parse(lastImport)) ? addDays(isoTime(lastImport).slice(0, 10), maxImportAgeDays) : null };
   });
   const fresh = feedingSources.map(x => x.freshUntil);
   const freshUntil = feedingSources.length && fresh.every(Boolean) ? fresh.reduce((a, b) => (b < a ? b : a)) : null;

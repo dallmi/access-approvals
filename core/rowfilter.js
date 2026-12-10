@@ -21,17 +21,25 @@ function rfMatch(op, cell, value) {
   }
 }
 
+// "starts with" / "contains" an empty value would keep every row: such a condition is incomplete and blocks too.
+const RF_NEEDS_VALUE = ['prefix', 'contains'];
 export function rowFilterCheck(filter, headers) {
   const have = new Set((headers || []).map(h => String(h == null ? '' : h).trim()));
   const missing = [];
-  for (const c of rfActive(filter)) { const col = String(c.column == null ? '' : c.column).trim(); if (!have.has(col) && !missing.includes(col)) missing.push(col); }
-  return { ok: !missing.length, missing };
+  let noValue = 0;
+  for (const c of rfActive(filter)) {
+    const col = String(c.column == null ? '' : c.column).trim();
+    if (!have.has(col) && !missing.includes(col)) missing.push(col);
+    if (RF_NEEDS_VALUE.includes(c.op) && !String(c.value == null ? '' : c.value).trim()) noValue++;
+  }
+  // noValue (number of conditions without a value) is only present when there are any
+  return noValue ? { ok: false, missing, noValue } : { ok: !missing.length, missing };
 }
 
 export function applyRowFilter(filter, headers, rows) {
   const conds = rfActive(filter);
-  const { missing } = rowFilterCheck(filter, headers);
-  if (missing.length) return { kept: [], dropped: rows.length, missing };
+  const { ok, missing, noValue } = rowFilterCheck(filter, headers);
+  if (!ok) return { kept: [], dropped: rows.length, missing, ...(noValue ? { noValue } : {}) };
   if (!conds.length) return { kept: rows.slice(), dropped: 0, missing: [] };
   const hs = (headers || []).map(h => String(h == null ? '' : h).trim());
   const tests = conds.map(c => ({ i: hs.indexOf(String(c.column == null ? '' : c.column).trim()), op: c.op, value: c.value }));

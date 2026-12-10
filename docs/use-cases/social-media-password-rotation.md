@@ -119,17 +119,20 @@ Stage 1 is built (Plan 5, Tasks 1-5, 2026-12-10). What the tool does with the Cy
 - **Send log**: the flow writes a `reminder_sent` event per mail; it shows in Activity and fills Last reminded. The tool shows a banner on the Overview while reminders are on hold.
 - Reminder cadence and stop rule: first reminder at the lead time, then every Monday, also while overdue, until the next import shows a new due date.
 
-An invented sample with the 26 catalogue columns is in `samples/sample-vault-rotations.csv`. The browser test `stage 1 end to end with the sample` imports it with the filter `Team equals Social Media`, `SAFE starts with SM-`, `Deleted is no / false / empty` and checks the digest.
+An invented sample with the 26 catalogue columns is in `samples/sample-vault-rotations.csv`. The browser test `stage 1 end to end with the sample` imports it with the filter `Team equals Social Media` (an example value; the real one comes from the export), `SAFE starts with SM-`, `Deleted is no / false / empty` and checks the digest.
 
 ### Go-live checklist (stage 1)
 
 Real values never go into the repository. Each value is set in the tool or the flow on the work machine.
 
-1. **Filter values** for `Team`, `SAFE` and `Deleted`: import wizard, step 4 (row filter). Read the real values from the export on the work machine, then check the preview (rows kept / filtered out) before committing. No UNIX, Windows or router rows may be kept.
-2. **Date format** of `LASTMODIFIEDDATE` and `RotationTargetDate`: import wizard, date format. Check that the preview reports no unreadable dates.
-3. **Team mailbox**: Settings > General > Rotation reminders > Team mailbox.
-4. **Flow account**: add the account the reminder flow runs under in Settings > Workflows > Flow accounts, and add the flow to the flow factory list; without it the send log is ignored.
-5. **Who exports weekly, before Monday**: name one person and a weekday; an export older than 14 days holds the reminders.
+1. **Filter values** for `Team`, `SAFE` and `Deleted`: import wizard, step 4 (row filter). Read the real values from the export on the work machine (`Team equals Social Media` in the sample is an example value), then check the preview (rows kept / filtered out) before committing. No UNIX, Windows or router rows may be kept. A `starts with` or `contains` condition without a value blocks the import.
+2. **Date format** of `LASTMODIFIEDDATE` and `RotationTargetDate`: set it explicitly in the import wizard (**Month first** for US-style exports such as `12/31/2026`; do not rely on *Detect automatically*). Before the first import, compare a few preview rows against `DaysUntilRotationDue` in the export: the preview's due date minus today must give the same number of days. Check that the preview reports no unreadable dates.
+3. **Rotation interval**: Settings › General › Rules and thresholds › Rotation interval (days) = **180** (`defaultRotationDays`). It is the fallback when `RotationTargetDate` is empty.
+4. **Team mailbox**: Settings › General › Rotation reminders › Team mailbox.
+5. **Every rotation source feeds the reminders.** Remove other rotation sources (for example old test imports) with *Remove* in the sources table on the Import tab, or keep them fresh: one stale rotation source holds the whole reminder. The hold banner on the Overview names the stale source.
+6. **Flow account and flow**: add the account the reminder flow runs under in Settings › Workflows › Flow accounts; without it the send log is ignored. Create the flow with the flow factory (`power-automate/FLOWS-AUS-DER-FABRIK.md`); to insert only this flow: `python power-automate/scripts/prepare_flows.py rotation-reminder`.
+7. **Everyone on the new build** before the flow is switched on: every team member reloads the tool with the current `access-approvals.html`, so the digest carries the reminder block.
+8. **Who exports weekly, before Monday**: name one person and a weekday; an export older than 14 days holds the reminders.
 
 ## The join that everything depends on: SAFE ↔ community ↔ PWADM
 

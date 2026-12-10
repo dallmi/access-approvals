@@ -37,7 +37,7 @@ No reminder goes out from an import older than `maxImportAgeDays` (14 by default
 
 | # | Action | Settings |
 |---|---|---|
-| 12 | **Select**, rename to `All` | From `coalesce(outputs('R')?['accounts'], json('[]'))` (already in safe order). Map: Key = `item()?['key']`, Safe = `coalesce(item()?['safe'], '')`, Account, Platform, Due = `item()?['nextDue']`, Status = `item()?['status']`, Days left = block A below |
+| 12 | **Select**, rename to `All` | From `coalesce(outputs('R')?['accounts'], json('[]'))` (already in safe order). Map: Key = `item()?['key']`, Safe = `coalesce(item()?['safe'], 'No safe')`, Account, Platform, Due = `item()?['nextDue']`, Status = `item()?['status']`, Days left = block A below |
 | 13 | **Filter array**, rename to `Due` | From `body('All')`. Condition: `@lessOrEquals(item()?['Days left'], outputs('R')?['leadDays'])`. The order stays as in the digest |
 | 14 | **Condition**, rename to `Anything_due` | `@greater(length(body('Due')), 0)` |
 
@@ -71,4 +71,7 @@ If `Anything_due` is yes:
 - **Co-owner.** The flow runs under the account of whoever creates it. Add a colleague as **co-owner** (flow details › Owners), so it keeps running when you are away or leave.
 - **Send log.** `reminder_sent` is written by the flow only; the tool never creates it as a command.
 - **Test before switching it on.** Use *Test* › *Manually* once with a digest that has an account due within 30 days, then with an import older than 14 days (held branch). Check the mails and the new files in `events/`.
+- **Held mail every week.** When no rotation source exists, or the digest is stale (its `freshUntil` has passed because a rotation import is older than the limit), the flow sends the *held* warning to the team every Monday instead of the reminder, until a fresh export is imported.
+- **Empty recipients fail the run.** When the team mailbox setting is empty and the digest has no team e-mails either, the mail has no recipient and the run fails. Set the team mailbox first.
+- **Everyone on the new build first.** Make sure every team member uses the current build of the tool before switching the flow on; an older build writes a digest without the reminder block, and the flow then sends the held mail.
 - The digest holds account handles and safe names, no secrets, and sits in the same folder with the same permissions as everything else.
