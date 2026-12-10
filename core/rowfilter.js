@@ -5,7 +5,8 @@ import { norm } from './util.js';
 export const FILTER_OPS = ['equals', 'not', 'prefix', 'contains', 'is-true', 'is-false'];
 const RF_TRUE = ['true', 'wahr', 'yes', 'ja', '1', 'x'];
 const RF_FALSE = ['false', 'falsch', 'no', 'nein', '0', ''];
-const rfActive = filter => (Array.isArray(filter) ? filter : []).filter(c => c && String(c.column == null ? '' : c.column).trim());
+// A condition with a blank column is kept: it counts as a missing column, so it can never let every row through.
+const rfActive = filter => (Array.isArray(filter) ? filter : []).filter(c => c);
 
 function rfMatch(op, cell, value) {
   const c = norm(cell), v = norm(value);
@@ -23,7 +24,7 @@ function rfMatch(op, cell, value) {
 export function rowFilterCheck(filter, headers) {
   const have = new Set((headers || []).map(h => String(h == null ? '' : h).trim()));
   const missing = [];
-  for (const c of rfActive(filter)) { const col = String(c.column).trim(); if (!have.has(col) && !missing.includes(col)) missing.push(col); }
+  for (const c of rfActive(filter)) { const col = String(c.column == null ? '' : c.column).trim(); if (!have.has(col) && !missing.includes(col)) missing.push(col); }
   return { ok: !missing.length, missing };
 }
 
@@ -33,7 +34,7 @@ export function applyRowFilter(filter, headers, rows) {
   if (missing.length) return { kept: [], dropped: rows.length, missing };
   if (!conds.length) return { kept: rows.slice(), dropped: 0, missing: [] };
   const hs = (headers || []).map(h => String(h == null ? '' : h).trim());
-  const tests = conds.map(c => ({ i: hs.indexOf(String(c.column).trim()), op: c.op, value: c.value }));
+  const tests = conds.map(c => ({ i: hs.indexOf(String(c.column == null ? '' : c.column).trim()), op: c.op, value: c.value }));
   const kept = rows.filter(row => tests.every(t => rfMatch(t.op, row[t.i], t.value)));
   return { kept, dropped: rows.length - kept.length, missing: [] };
 }

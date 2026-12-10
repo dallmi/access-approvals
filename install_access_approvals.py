@@ -372,7 +372,8 @@ function defaultStatus(raw) {
 const FILTER_OPS = ['equals', 'not', 'prefix', 'contains', 'is-true', 'is-false'];
 const RF_TRUE = ['true', 'wahr', 'yes', 'ja', '1', 'x'];
 const RF_FALSE = ['false', 'falsch', 'no', 'nein', '0', \''];
-const rfActive = filter => (Array.isArray(filter) ? filter : []).filter(c => c && String(c.column == null ? \'' : c.column).trim());
+// A condition with a blank column is kept: it counts as a missing column, so it can never let every row through.
+const rfActive = filter => (Array.isArray(filter) ? filter : []).filter(c => c);
 
 function rfMatch(op, cell, value) {
   const c = norm(cell), v = norm(value);
@@ -390,7 +391,7 @@ function rfMatch(op, cell, value) {
 function rowFilterCheck(filter, headers) {
   const have = new Set((headers || []).map(h => String(h == null ? \'' : h).trim()));
   const missing = [];
-  for (const c of rfActive(filter)) { const col = String(c.column).trim(); if (!have.has(col) && !missing.includes(col)) missing.push(col); }
+  for (const c of rfActive(filter)) { const col = String(c.column == null ? \'' : c.column).trim(); if (!have.has(col) && !missing.includes(col)) missing.push(col); }
   return { ok: !missing.length, missing };
 }
 
@@ -400,7 +401,7 @@ function applyRowFilter(filter, headers, rows) {
   if (missing.length) return { kept: [], dropped: rows.length, missing };
   if (!conds.length) return { kept: rows.slice(), dropped: 0, missing: [] };
   const hs = (headers || []).map(h => String(h == null ? \'' : h).trim());
-  const tests = conds.map(c => ({ i: hs.indexOf(String(c.column).trim()), op: c.op, value: c.value }));
+  const tests = conds.map(c => ({ i: hs.indexOf(String(c.column == null ? \'' : c.column).trim()), op: c.op, value: c.value }));
   const kept = rows.filter(row => tests.every(t => rfMatch(t.op, row[t.i], t.value)));
   return { kept, dropped: rows.length - kept.length, missing: [] };
 }
@@ -2633,7 +2634,7 @@ function renderWizard() {
     <div class="step"><div class="t">4 \u00b7 Keep only rows where\u2026</div><div class="form">
       ${wiz.rowFilter.map((c, i) => `<label>${i ? 'and' : 'Where'}</label><div class="toolbar"><select data-rf="column" data-i="${i}">${(headers.includes(c.column) ? headers : [...headers, c.column]).map(h => `<option ${h === c.column ? 'selected' : \''}>${esc(h)}</option>`).join(\'')}</select><select data-rf="op" data-i="${i}">${FILTER_OPS.map(o => `<option value="${o}" ${o === c.op ? 'selected' : \''}>${{ equals: 'equals', not: 'is not', prefix: 'starts with', contains: 'contains', 'is-true': 'is yes / true', 'is-false': 'is no / false / empty' }[o]}</option>`).join(\'')}</select>${c.op === 'is-true' || c.op === 'is-false' ? \'' : `<input type="text" data-rf="value" data-i="${i}" value="${esc(c.value || \'')}" placeholder="value">`}<button class="btn sm" data-action="rfRemove" data-i="${i}">Remove</button></div>`).join(\'')}
       <label></label><div><button class="btn sm" data-action="rfAdd">Add condition</button><div class="hint">${wiz.rowFilter.length ? 'All conditions must hold.' : 'No condition: every row is kept. A global export covers all teams; add a condition to keep only yours.'}</div></div>
-    </div>${warn.filterMissing.map(c => `<div class="banner warn">Filter column \u2039${esc(c)}\u203a is not in this export</div>`).join(\'')}</div>
+    </div>${warn.filterMissing.map(c => `<div class="banner warn">${c ? `Filter column \u2039${esc(c)}\u203a is not in this export` : 'A filter condition has no column: pick one or remove it'}</div>`).join(\'')}</div>
     ${rawStatuses.length ? `<div class="step"><div class="t">5 \u00b7 What do the status values mean?</div><div class="form">${rawStatuses.map(rs => `<label>\u201c${esc(rs)}\u201d</label><select data-status="${esc(rs)}">${Object.entries(STATUS_LABEL).map(([k, l]) => `<option value="${k}" ${(wiz.statusMap[rs] || defaultStatus(rs)) === k ? 'selected' : \''}>${l}</option>`).join(\'')}</select>`).join(\'')}</div></div>` : \''}
     <div class="step"><div class="t">Preview \u2014 saved exactly like this</div>
       ${missingReq.length ? `<div class="banner warn">Map the required fields: ${esc(missingReq.map(g => g.map(f => fields.find(x => x[0] === f)[1]).join(' or ')).join(', '))}.</div>` : `
@@ -2649,7 +2650,7 @@ async function commitImport() {
   const mapping = Object.fromEntries(Object.entries(wiz.mapping).filter(([, v]) => v));
   const statusMap = {};
   document.querySelectorAll('[data-status]').forEach(s => { statusMap[s.dataset.status] = s.value; });
-  const rowFilter = wiz.rowFilter.filter(c => String(c.column || \'').trim()).map(c => (c.op === 'is-true' || c.op === 'is-false') ? { column: c.column, op: c.op } : { column: c.column, op: c.op, value: c.value || \'' });
+  const rowFilter = wiz.rowFilter.map(c => (c.op === 'is-true' || c.op === 'is-false') ? { column: c.column, op: c.op } : { column: c.column, op: c.op, value: c.value || \'' });
   const next = { id: src ? src.id : slug(wiz.newName) + '-' + uid().slice(0, 4), name: src ? src.name : wiz.newName.trim(), kind: wiz.kind, headers, mapping, rowFilter, dateFormat: wiz.dateFormat, statusMap: { ...(src && src.statusMap || {}), ...statusMap }, staleAfterDays: src ? src.staleAfterDays : undefined };
   const changed = !src || JSON.stringify([src.mapping, src.rowFilter || [], src.dateFormat, src.statusMap, src.headers]) !== JSON.stringify([next.mapping, next.rowFilter, next.dateFormat, next.statusMap, next.headers]);
   const r = await run({ type: 'import', source: changed ? next : undefined, snapshot: { sourceId: next.id, sourceName: next.name, kind: next.kind, fileName: wiz.file.name, rowCount: records.length, records } });

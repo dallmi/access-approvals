@@ -42,3 +42,11 @@ test('rowfilter: no filter keeps all', () => {
   assert.equal(applyRowFilter(undefined, ['x'], rows).kept.length, rows.length);
   assert.equal(applyRowFilter([], ['x'], rows).dropped, 0);
 });
+
+test('rowfilter: a blank filter column blocks, never lets all rows through', () => {
+  const f = [{ column: '', op: 'equals', value: 'Social' }];
+  assert.deepEqual(rowFilterCheck(f, ['Team']), { ok: false, missing: [''] });
+  const r = applyRowFilter(f, ['Team'], [['Social'], ['Other']]);
+  assert.deepEqual(r.kept, []);
+  assert.deepEqual(r.missing, ['']);
+});
