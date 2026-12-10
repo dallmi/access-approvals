@@ -1,0 +1,389 @@
+{
+  "displayName": "Approval Desk - weekly rotation reminder",
+  "connectionReferences": [
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+      "source": "Embedded"
+    },
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_office365",
+      "source": "Embedded"
+    }
+  ],
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+      "$connections": {
+        "defaultValue": {},
+        "type": "Object"
+      },
+      "$authentication": {
+        "defaultValue": {},
+        "type": "SecureObject"
+      }
+    },
+    "triggers": {
+      "Mondays_at_8": {
+        "type": "Recurrence",
+        "recurrence": {
+          "frequency": "Week",
+          "interval": 1,
+          "timeZone": "W. Europe Standard Time",
+          "schedule": {
+            "weekDays": [
+              "Monday"
+            ],
+            "hours": [
+              "8"
+            ],
+            "minutes": [
+              0
+            ]
+          }
+        }
+      }
+    },
+    "actions": {
+      "Get_digest": {
+        "type": "OpenApiConnection",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_sharepointonline",
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetFileContentByPath",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": {
+            "dataset": "__SITE_URL__",
+            "path": "__FOLDER__/state/digest.json",
+            "inferContentType": false
+          }
+        },
+        "runAfter": {}
+      },
+      "Digest": {
+        "type": "Compose",
+        "inputs": "@json(base64ToString(body('Get_digest')?['$content']))",
+        "runAfter": {
+          "Get_digest": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Today": {
+        "type": "Compose",
+        "inputs": "@utcNow('yyyy-MM-dd')",
+        "runAfter": {
+          "Digest": [
+            "Succeeded"
+          ]
+        }
+      },
+      "R": {
+        "type": "Compose",
+        "inputs": "@outputs('Digest')?['rotationReminders']",
+        "runAfter": {
+          "Today": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Recipients": {
+        "type": "Compose",
+        "inputs": "@if(empty(outputs('R')?['teamMailbox']), outputs('Digest')?['teamEmails'], outputs('R')?['teamMailbox'])",
+        "runAfter": {
+          "R": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Fresh": {
+        "type": "If",
+        "expression": "@and(not(empty(outputs('R')?['freshUntil'])), lessOrEquals(outputs('Today'), outputs('R')?['freshUntil']))",
+        "actions": {
+          "Team_mode": {
+            "type": "If",
+            "expression": {
+              "and": [
+                {
+                  "equals": [
+                    "@outputs('R')?['mode']",
+                    "team"
+                  ]
+                }
+              ]
+            },
+            "actions": {
+              "All": {
+                "type": "Select",
+                "runAfter": {},
+                "inputs": {
+                  "from": "@coalesce(outputs('R')?['accounts'], json('[]'))",
+                  "select": {
+                    "Key": "@item()?['key']",
+                    "Safe": "@coalesce(item()?['safe'], '')",
+                    "Account": "@item()?['account']",
+                    "Platform": "@item()?['platform']",
+                    "Due": "@item()?['nextDue']",
+                    "Days left": "@if(empty(item()?['nextDue']), 9999, div(sub(ticks(item()?['nextDue']), ticks(outputs('Today'))), 864000000000))",
+                    "Status": "@item()?['status']"
+                  }
+                }
+              },
+              "Due": {
+                "type": "Query",
+                "runAfter": {
+                  "All": [
+                    "Succeeded"
+                  ]
+                },
+                "inputs": {
+                  "from": "@body('All')",
+                  "where": "@lessOrEquals(item()?['Days left'], outputs('R')?['leadDays'])"
+                }
+              },
+              "Anything_due": {
+                "type": "If",
+                "expression": {
+                  "and": [
+                    {
+                      "greater": [
+                        "@length(body('Due'))",
+                        0
+                      ]
+                    }
+                  ]
+                },
+                "actions": {
+                  "Table_due": {
+                    "type": "Table",
+                    "runAfter": {},
+                    "inputs": {
+                      "from": "@body('Due')",
+                      "format": "HTML",
+                      "columns": [
+                        {
+                          "header": "Safe",
+                          "value": "@item()?['Safe']"
+                        },
+                        {
+                          "header": "Account",
+                          "value": "@item()?['Account']"
+                        },
+                        {
+                          "header": "Platform",
+                          "value": "@item()?['Platform']"
+                        },
+                        {
+                          "header": "Due",
+                          "value": "@item()?['Due']"
+                        },
+                        {
+                          "header": "Days left",
+                          "value": "@item()?['Days left']"
+                        },
+                        {
+                          "header": "Status",
+                          "value": "@item()?['Status']"
+                        }
+                      ]
+                    }
+                  },
+                  "DueKeys": {
+                    "type": "Select",
+                    "runAfter": {
+                      "Table_due": [
+                        "Succeeded"
+                      ]
+                    },
+                    "inputs": {
+                      "from": "@body('Due')",
+                      "select": "@item()?['Key']"
+                    }
+                  },
+                  "Send_team_mail": {
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "connectionReferenceName": "shared_office365",
+                        "connectionName": "shared_office365",
+                        "operationId": "SendEmailV2",
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                      },
+                      "parameters": {
+                        "emailMessage/To": "@{join(outputs('Recipients'), ';')}",
+                        "emailMessage/Subject": "Password rotations due: @{length(body('Due'))} account(s)",
+                        "emailMessage/Body": "<p>These social-media passwords are due within @{outputs('R')?['leadDays']} days or overdue. Please make sure they are changed in the vault. This reminder repeats every Monday until each password is rotated.</p>@{body('Table_due')}<p style=\"color:#7A7870\">Data as of @{outputs('Digest')?['generatedAt']}.</p>"
+                      }
+                    },
+                    "runAfter": {
+                      "DueKeys": [
+                        "Succeeded"
+                      ]
+                    }
+                  },
+                  "Team_result": {
+                    "type": "Compose",
+                    "inputs": {
+                      "id": "@{substring(replace(guid(), '-', ''), 0, 8)}",
+                      "type": "reminder_sent",
+                      "at": "@{utcNow()}",
+                      "by": "Power Automate",
+                      "payload": {
+                        "kind": "team",
+                        "group": null,
+                        "to": "@outputs('Recipients')",
+                        "cc": [],
+                        "itemKeys": "@body('DueKeys')"
+                      }
+                    },
+                    "runAfter": {
+                      "Send_team_mail": [
+                        "Succeeded"
+                      ]
+                    }
+                  },
+                  "Create_Team_file": {
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "connectionReferenceName": "shared_sharepointonline",
+                        "connectionName": "shared_sharepointonline",
+                        "operationId": "CreateFile",
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                      },
+                      "parameters": {
+                        "dataset": "__SITE_URL__",
+                        "folderPath": "__FOLDER__/events",
+                        "name": "@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', substring(replace(guid(), '-', ''), 0, 8), '.json')}",
+                        "body": "@string(outputs('Team_result'))"
+                      }
+                    },
+                    "runAfter": {
+                      "Team_result": [
+                        "Succeeded"
+                      ]
+                    }
+                  }
+                },
+                "else": {
+                  "actions": {}
+                },
+                "runAfter": {
+                  "Due": [
+                    "Succeeded"
+                  ]
+                }
+              }
+            },
+            "else": {
+              "actions": {}
+            },
+            "runAfter": {}
+          }
+        },
+        "else": {
+          "actions": {
+            "Table_sources": {
+              "type": "Table",
+              "runAfter": {},
+              "inputs": {
+                "from": "@coalesce(outputs('R')?['feedingSources'], json('[]'))",
+                "format": "HTML",
+                "columns": [
+                  {
+                    "header": "Source",
+                    "value": "@item()?['name']"
+                  },
+                  {
+                    "header": "Kind",
+                    "value": "@item()?['kind']"
+                  },
+                  {
+                    "header": "Last import",
+                    "value": "@item()?['lastImport']"
+                  },
+                  {
+                    "header": "Fresh until",
+                    "value": "@item()?['freshUntil']"
+                  }
+                ]
+              }
+            },
+            "Send_held_mail": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionReferenceName": "shared_office365",
+                  "connectionName": "shared_office365",
+                  "operationId": "SendEmailV2",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                },
+                "parameters": {
+                  "emailMessage/To": "@{join(outputs('Recipients'), ';')}",
+                  "emailMessage/Subject": "Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days",
+                  "emailMessage/Body": "<p>No rotation reminders were sent this week: the newest export of at least one source feeding them is older than @{outputs('R')?['maxImportAgeDays']} days. Please import fresh exports in the tool; the reminders resume on the next Monday after that.</p>@{body('Table_sources')}<p style=\"color:#7A7870\">Data as of @{outputs('Digest')?['generatedAt']}.</p>"
+                }
+              },
+              "runAfter": {
+                "Table_sources": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "Held_result": {
+              "type": "Compose",
+              "inputs": {
+                "id": "@{substring(replace(guid(), '-', ''), 0, 8)}",
+                "type": "reminder_sent",
+                "at": "@{utcNow()}",
+                "by": "Power Automate",
+                "payload": {
+                  "kind": "held",
+                  "group": null,
+                  "to": "@outputs('Recipients')",
+                  "cc": [],
+                  "itemKeys": [],
+                  "reason": "stale-import"
+                }
+              },
+              "runAfter": {
+                "Send_held_mail": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "Create_Held_file": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionReferenceName": "shared_sharepointonline",
+                  "connectionName": "shared_sharepointonline",
+                  "operationId": "CreateFile",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                },
+                "parameters": {
+                  "dataset": "__SITE_URL__",
+                  "folderPath": "__FOLDER__/events",
+                  "name": "@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', substring(replace(guid(), '-', ''), 0, 8), '.json')}",
+                  "body": "@string(outputs('Held_result'))"
+                }
+              },
+              "runAfter": {
+                "Held_result": [
+                  "Succeeded"
+                ]
+              }
+            }
+          }
+        },
+        "runAfter": {
+          "Recipients": [
+            "Succeeded"
+          ]
+        }
+      }
+    }
+  }
+}

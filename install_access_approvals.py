@@ -786,7 +786,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   mode = mode || 'stamp';
   stamps = stamps || {};
   const enforced = mode !== 'demo';
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, touch: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, reminders: [], lastReminded: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, touch: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
   const addVersion = (def, e, at) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
   (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { by: 'bundled', id: null }, \''); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
   function badDefinition(e, errors) { mark(e, { status: 'invalid', reason: 'bad-definition' }, errors); }
@@ -1079,6 +1079,17 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
           return { email, personId: who ? who.id : null, ...res };
         });
         (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).completed = { at: e.at, outcome: p.outcome, responses: p.responses || [], eventId: e.id, checked };
+        break;
+      }
+      // the send log (plan 5): the flow reports each reminder mail it sent; like a flow result it counts only from a flow account
+      case 'reminder_sent': {
+        let v = signinValidity(id);
+        if (!v && id.status !== 'demo' && !list(c.settings.flowAccounts).map(lowerFlowMail).includes(id.email)) v = { status: 'invalid', reason: 'not-flow-account' };
+        mark(e, v || { status: 'valid' });
+        if (v) break;
+        const keys = list(p.itemKeys).map(String);
+        c.reminders.push({ at: t, kind: p.kind, group: p.group == null ? null : p.group, to: list(p.to), cc: list(p.cc), itemKeys: keys, eventId: e.id });
+        keys.forEach(k => { c.lastReminded[k] = t; });
         break;
       }
     }
@@ -7590,9 +7601,9 @@ FILES['fallback-lists/provision-lists.js'] = '''/*
 })();
 '''
 
-FILES['power-automate/FLOWS-AUS-DER-FABRIK.md'] = '''# Die vier Flows aus der Flow-Fabrik anlegen
+FILES['power-automate/FLOWS-AUS-DER-FABRIK.md'] = '''# Die f\u00fcnf Flows aus der Flow-Fabrik anlegen
 
-Stand: 09.12.2026. **Alle vier Flows in der echten Umgebung aus der Fabrik erzeugt** (ausgeschaltet; noch nicht getestet). Unterwegs korrigiert: Bibliothek per ID statt Name, Freigabe-Aktion als `OpenApiConnectionWebhook`, Filter der Fabrik (eine Verbindung pro Connector, Vergleich mit schlie\u00dfendem Anf\u00fchrungszeichen).
+Stand: 09.12.2026. **Die ersten vier Flows in der echten Umgebung aus der Fabrik erzeugt** (ausgeschaltet; noch nicht getestet). Der f\u00fcnfte (Passwort-Rotation) ist neu und noch nicht erzeugt. Unterwegs korrigiert: Bibliothek per ID statt Name, Freigabe-Aktion als `OpenApiConnectionWebhook`, Filter der Fabrik (eine Verbindung pro Connector, Vergleich mit schlie\u00dfendem Anf\u00fchrungszeichen).
 
 Statt jeden Flow nach den Anleitungen in diesem Ordner von Hand zu bauen, erzeugt die Flow-Fabrik (\u201eZZ Flow factory\u201c, siehe `diagnostics/automation/README.md`) sie aus fertigen Definitionen. Pro Flow: einmal einf\u00fcgen.
 
@@ -7602,8 +7613,9 @@ Statt jeden Flow nach den Anleitungen in diesem Ordner von Hand zu bauen, erzeug
 | Approval Desk - identity stamp imports | dasselbe f\u00fcr `imports/` | SharePoint |
 | Approval Desk - approval in Teams and Outlook | startet f\u00fcr `approval_requested` eine Genehmigung und schreibt das Ergebnis zur\u00fcck | SharePoint, Genehmigungen |
 | Approval Desk - weekday reminder | werktags 8 Uhr eine E-Mail aus `state/digest.json` | SharePoint, Office 365 Outlook |
+| Approval Desk - weekly rotation reminder | montags 8 Uhr eine E-Mail an das Team-Postfach mit den f\u00e4lligen Passwort-Rotationen (oder eine Warnung, wenn die Exporte zu alt sind); schreibt je Versand ein `reminder_sent`-Ereignis nach `events/` | SharePoint, Office 365 Outlook |
 
-Fachliche Regeln und was der Tool mit den Ergebnissen macht: `identity-stamp-flow.md`, `approval-flow.md`, `reminder-flow.md`. Die Definitionen in `definitions/` entsprechen deren Bautabellen.
+Fachliche Regeln und was der Tool mit den Ergebnissen macht: `identity-stamp-flow.md`, `approval-flow.md`, `reminder-flow.md`, `rotation-reminder-flow.md`. Die Definitionen in `definitions/` entsprechen deren Bautabellen.
 
 ## Einmal vorher (etwa 15 Minuten)
 
@@ -7620,17 +7632,18 @@ Fachliche Regeln und was der Tool mit den Ergebnissen macht: `identity-stamp-flo
    python power-automate\\scripts\\prepare_flows.py
    ```
 3. Das Skript fragt **einmal** nach der Adresse des Daten-Ordners: in Edge den Ordner aus Schritt 1 in SharePoint \u00f6ffnen und die **Adresse aus der Adresszeile** einf\u00fcgen. Dann nach der **ID der Bibliothek**: Bibliothek \u00f6ffnen \u2192 Zahnrad \u2192 **Bibliothekseinstellungen** \u2192 Adresse aus der Adresszeile einf\u00fcgen (sie enth\u00e4lt `List=\u2026`); das Skript liest die ID selbst heraus. Mit dem Namen \u201eDokumente\u201c meldete die Fabrik *List not found* (09.12.2026); die ID ist eindeutig.
-4. F\u00fcr jeden der vier Flows: Er liegt in der Zwischenablage \u2192 in Power Automate **\u201eZZ Flow factory\u201c** \u2192 **Ausf\u00fchren** \u2192 Feld **definitionJson** \u2192 **Strg+V** \u2192 **Flow ausf\u00fchren** \u2192 im Skript **Enter**.
-5. Unter **Meine Flows** stehen danach vier neue Flows, **ausgeschaltet**.
+4. F\u00fcr jeden der f\u00fcnf Flows: Er liegt in der Zwischenablage \u2192 in Power Automate **\u201eZZ Flow factory\u201c** \u2192 **Ausf\u00fchren** \u2192 Feld **definitionJson** \u2192 **Strg+V** \u2192 **Flow ausf\u00fchren** \u2192 im Skript **Enter**.
+5. Unter **Meine Flows** stehen danach f\u00fcnf neue Flows, **ausgeschaltet**.
 
-Kommt im Lauf der Fabrik \u201eF\u00fcr den Flow fehlt eine Verbindung f\u00fcr die API \u2026\u201c: Verbindung f\u00fcr diesen Connector anlegen (oben, Schritt 2) und den Flow noch einmal einf\u00fcgen. Nur diesen: `python power-automate\\scripts\\prepare_flows.py approval` (oder `reminder`, `identity-stamp-events`, `identity-stamp-imports`).
+Kommt im Lauf der Fabrik \u201eF\u00fcr den Flow fehlt eine Verbindung f\u00fcr die API \u2026\u201c: Verbindung f\u00fcr diesen Connector anlegen (oben, Schritt 2) und den Flow noch einmal einf\u00fcgen. Nur diesen: `python power-automate\\scripts\\prepare_flows.py approval` (oder `reminder`, `rotation-reminder`, `identity-stamp-events`, `identity-stamp-imports`).
 
 ## Danach (wie in `identity-stamp-flow.md`, *Setup order*)
 
 1. Ordner `stamps` sch\u00fctzen (Mitglieder nur Lesen, das Konto der Flows Mitwirken).
 2. `stamps/_bootstrap.json` mit den ersten Admins anlegen.
 3. Die zwei Stempel-Flows **einschalten**, dann den Ordner im Tool verbinden.
-4. Test nach `identity-stamp-flow.md` (*Test*). Erst danach Freigabe- und Erinnerungs-Flow einschalten und testen (`approval-flow.md`, `reminder-flow.md`).
+4. Test nach `identity-stamp-flow.md` (*Test*). Erst danach Freigabe- und Erinnerungs-Flows einschalten und testen (`approval-flow.md`, `reminder-flow.md`, `rotation-reminder-flow.md`).
+5. **Rotations-Flow:** das Konto, unter dem er l\u00e4uft, unter **Einstellungen \u203a Workflows \u203a Flow-Konten** (Flow accounts) im Tool eintragen. Sonst wird sein Versandprotokoll (`reminder_sent`) ignoriert. Das Team-Postfach steht in den Einstellungen; ist es leer, geht die Mail an die Team-Adressen.
 
 ## Was im ersten echten Lauf zu pr\u00fcfen ist
 
@@ -8901,6 +8914,397 @@ FILES['power-automate/definitions/reminder.json'] = '''{
 }
 '''
 
+FILES['power-automate/definitions/rotation-reminder.json'] = '''{
+  "displayName": "Approval Desk - weekly rotation reminder",
+  "connectionReferences": [
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+      "source": "Embedded"
+    },
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_office365",
+      "source": "Embedded"
+    }
+  ],
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+      "$connections": {
+        "defaultValue": {},
+        "type": "Object"
+      },
+      "$authentication": {
+        "defaultValue": {},
+        "type": "SecureObject"
+      }
+    },
+    "triggers": {
+      "Mondays_at_8": {
+        "type": "Recurrence",
+        "recurrence": {
+          "frequency": "Week",
+          "interval": 1,
+          "timeZone": "W. Europe Standard Time",
+          "schedule": {
+            "weekDays": [
+              "Monday"
+            ],
+            "hours": [
+              "8"
+            ],
+            "minutes": [
+              0
+            ]
+          }
+        }
+      }
+    },
+    "actions": {
+      "Get_digest": {
+        "type": "OpenApiConnection",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_sharepointonline",
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetFileContentByPath",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": {
+            "dataset": "__SITE_URL__",
+            "path": "__FOLDER__/state/digest.json",
+            "inferContentType": false
+          }
+        },
+        "runAfter": {}
+      },
+      "Digest": {
+        "type": "Compose",
+        "inputs": "@json(base64ToString(body('Get_digest')?['$content']))",
+        "runAfter": {
+          "Get_digest": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Today": {
+        "type": "Compose",
+        "inputs": "@utcNow('yyyy-MM-dd')",
+        "runAfter": {
+          "Digest": [
+            "Succeeded"
+          ]
+        }
+      },
+      "R": {
+        "type": "Compose",
+        "inputs": "@outputs('Digest')?['rotationReminders']",
+        "runAfter": {
+          "Today": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Recipients": {
+        "type": "Compose",
+        "inputs": "@if(empty(outputs('R')?['teamMailbox']), outputs('Digest')?['teamEmails'], outputs('R')?['teamMailbox'])",
+        "runAfter": {
+          "R": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Fresh": {
+        "type": "If",
+        "expression": "@and(not(empty(outputs('R')?['freshUntil'])), lessOrEquals(outputs('Today'), outputs('R')?['freshUntil']))",
+        "actions": {
+          "Team_mode": {
+            "type": "If",
+            "expression": {
+              "and": [
+                {
+                  "equals": [
+                    "@outputs('R')?['mode']",
+                    "team"
+                  ]
+                }
+              ]
+            },
+            "actions": {
+              "All": {
+                "type": "Select",
+                "runAfter": {},
+                "inputs": {
+                  "from": "@coalesce(outputs('R')?['accounts'], json('[]'))",
+                  "select": {
+                    "Key": "@item()?['key']",
+                    "Safe": "@coalesce(item()?['safe'], \'')",
+                    "Account": "@item()?['account']",
+                    "Platform": "@item()?['platform']",
+                    "Due": "@item()?['nextDue']",
+                    "Days left": "@if(empty(item()?['nextDue']), 9999, div(sub(ticks(item()?['nextDue']), ticks(outputs('Today'))), 864000000000))",
+                    "Status": "@item()?['status']"
+                  }
+                }
+              },
+              "Due": {
+                "type": "Query",
+                "runAfter": {
+                  "All": [
+                    "Succeeded"
+                  ]
+                },
+                "inputs": {
+                  "from": "@body('All')",
+                  "where": "@lessOrEquals(item()?['Days left'], outputs('R')?['leadDays'])"
+                }
+              },
+              "Anything_due": {
+                "type": "If",
+                "expression": {
+                  "and": [
+                    {
+                      "greater": [
+                        "@length(body('Due'))",
+                        0
+                      ]
+                    }
+                  ]
+                },
+                "actions": {
+                  "Table_due": {
+                    "type": "Table",
+                    "runAfter": {},
+                    "inputs": {
+                      "from": "@body('Due')",
+                      "format": "HTML",
+                      "columns": [
+                        {
+                          "header": "Safe",
+                          "value": "@item()?['Safe']"
+                        },
+                        {
+                          "header": "Account",
+                          "value": "@item()?['Account']"
+                        },
+                        {
+                          "header": "Platform",
+                          "value": "@item()?['Platform']"
+                        },
+                        {
+                          "header": "Due",
+                          "value": "@item()?['Due']"
+                        },
+                        {
+                          "header": "Days left",
+                          "value": "@item()?['Days left']"
+                        },
+                        {
+                          "header": "Status",
+                          "value": "@item()?['Status']"
+                        }
+                      ]
+                    }
+                  },
+                  "DueKeys": {
+                    "type": "Select",
+                    "runAfter": {
+                      "Table_due": [
+                        "Succeeded"
+                      ]
+                    },
+                    "inputs": {
+                      "from": "@body('Due')",
+                      "select": "@item()?['Key']"
+                    }
+                  },
+                  "Send_team_mail": {
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "connectionReferenceName": "shared_office365",
+                        "connectionName": "shared_office365",
+                        "operationId": "SendEmailV2",
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                      },
+                      "parameters": {
+                        "emailMessage/To": "@{join(outputs('Recipients'), ';')}",
+                        "emailMessage/Subject": "Password rotations due: @{length(body('Due'))} account(s)",
+                        "emailMessage/Body": "<p>These social-media passwords are due within @{outputs('R')?['leadDays']} days or overdue. Please make sure they are changed in the vault. This reminder repeats every Monday until each password is rotated.</p>@{body('Table_due')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>"
+                      }
+                    },
+                    "runAfter": {
+                      "DueKeys": [
+                        "Succeeded"
+                      ]
+                    }
+                  },
+                  "Team_result": {
+                    "type": "Compose",
+                    "inputs": {
+                      "id": "@{substring(replace(guid(), '-', \''), 0, 8)}",
+                      "type": "reminder_sent",
+                      "at": "@{utcNow()}",
+                      "by": "Power Automate",
+                      "payload": {
+                        "kind": "team",
+                        "group": null,
+                        "to": "@outputs('Recipients')",
+                        "cc": [],
+                        "itemKeys": "@body('DueKeys')"
+                      }
+                    },
+                    "runAfter": {
+                      "Send_team_mail": [
+                        "Succeeded"
+                      ]
+                    }
+                  },
+                  "Create_Team_file": {
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "connectionReferenceName": "shared_sharepointonline",
+                        "connectionName": "shared_sharepointonline",
+                        "operationId": "CreateFile",
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                      },
+                      "parameters": {
+                        "dataset": "__SITE_URL__",
+                        "folderPath": "__FOLDER__/events",
+                        "name": "@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', substring(replace(guid(), '-', \''), 0, 8), '.json')}",
+                        "body": "@string(outputs('Team_result'))"
+                      }
+                    },
+                    "runAfter": {
+                      "Team_result": [
+                        "Succeeded"
+                      ]
+                    }
+                  }
+                },
+                "else": {
+                  "actions": {}
+                },
+                "runAfter": {
+                  "Due": [
+                    "Succeeded"
+                  ]
+                }
+              }
+            },
+            "else": {
+              "actions": {}
+            },
+            "runAfter": {}
+          }
+        },
+        "else": {
+          "actions": {
+            "Table_sources": {
+              "type": "Table",
+              "runAfter": {},
+              "inputs": {
+                "from": "@coalesce(outputs('R')?['feedingSources'], json('[]'))",
+                "format": "HTML",
+                "columns": [
+                  {
+                    "header": "Source",
+                    "value": "@item()?['name']"
+                  },
+                  {
+                    "header": "Kind",
+                    "value": "@item()?['kind']"
+                  },
+                  {
+                    "header": "Last import",
+                    "value": "@item()?['lastImport']"
+                  },
+                  {
+                    "header": "Fresh until",
+                    "value": "@item()?['freshUntil']"
+                  }
+                ]
+              }
+            },
+            "Send_held_mail": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionReferenceName": "shared_office365",
+                  "connectionName": "shared_office365",
+                  "operationId": "SendEmailV2",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                },
+                "parameters": {
+                  "emailMessage/To": "@{join(outputs('Recipients'), ';')}",
+                  "emailMessage/Subject": "Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days",
+                  "emailMessage/Body": "<p>No rotation reminders were sent this week: the newest export of at least one source feeding them is older than @{outputs('R')?['maxImportAgeDays']} days. Please import fresh exports in the tool; the reminders resume on the next Monday after that.</p>@{body('Table_sources')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>"
+                }
+              },
+              "runAfter": {
+                "Table_sources": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "Held_result": {
+              "type": "Compose",
+              "inputs": {
+                "id": "@{substring(replace(guid(), '-', \''), 0, 8)}",
+                "type": "reminder_sent",
+                "at": "@{utcNow()}",
+                "by": "Power Automate",
+                "payload": {
+                  "kind": "held",
+                  "group": null,
+                  "to": "@outputs('Recipients')",
+                  "cc": [],
+                  "itemKeys": [],
+                  "reason": "stale-import"
+                }
+              },
+              "runAfter": {
+                "Send_held_mail": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "Create_Held_file": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionReferenceName": "shared_sharepointonline",
+                  "connectionName": "shared_sharepointonline",
+                  "operationId": "CreateFile",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                },
+                "parameters": {
+                  "dataset": "__SITE_URL__",
+                  "folderPath": "__FOLDER__/events",
+                  "name": "@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', substring(replace(guid(), '-', \''), 0, 8), '.json')}",
+                  "body": "@string(outputs('Held_result'))"
+                }
+              },
+              "runAfter": {
+                "Held_result": [
+                  "Succeeded"
+                ]
+              }
+            }
+          }
+        },
+        "runAfter": {
+          "Recipients": [
+            "Succeeded"
+          ]
+        }
+      }
+    }
+  }
+}
+'''
+
 FILES['power-automate/identity-stamp-flow.md'] = '''# Identity stamp flow (Power Automate)
 
 Status: draft, 2026-12-09 (revised the same day: the stamp carries the content, ruling R13) \u2014 not yet tested in the real tenant. Specified in the design, section 5.6.
@@ -9177,6 +9581,82 @@ Then check every action against the manual steps below. Copilot often gets the e
 - **Test before switching it on.** Use *Test* \u2192 *Manually* once. Check that step 3 returns JSON and that the tables in the email are filled.
 '''
 
+FILES['power-automate/rotation-reminder-flow.md'] = '''# Weekly rotation-reminder flow (Power Automate)
+
+Status: draft, 2026-12-10 \u2014 not yet tested in the real tenant. Stage 1: one mail per week to the team's shared mailbox.
+
+Every Monday the flow reads `state/digest.json` (block `rotationReminders`, written by the tool), mails the team the password rotations that are due within the lead time (30 days by default) or overdue, and writes a `reminder_sent` event into `events/` as a send log. It repeats every Monday until the password is rotated and the next import shows the new due date.
+
+The definition `definitions/rotation-reminder.json` is generated by `scripts/build_flow_definitions.py` and created through the flow factory (`FLOWS-AUS-DER-FABRIK.md`). The table below is for building it by hand.
+
+## Build table
+
+| # | Action | Settings |
+|---|---|---|
+| 1 | **Recurrence** | Interval 1, Frequency Week, On these days Monday, At these hours 8, At these minutes 0, Time zone W. Europe Standard Time |
+| 2 | **SharePoint \u2014 Get file content using path** | File Path: `/<Library>/<Folder>/state/digest.json` |
+| 3 | **Compose**, rename to `Digest` | `json(base64ToString(body('Get_file_content_using_path')?['$content']))` |
+| 4 | **Compose**, rename to `Today` | `utcNow('yyyy-MM-dd')` |
+| 5 | **Compose**, rename to `R` | `outputs('Digest')?['rotationReminders']` |
+| 6 | **Compose**, rename to `Recipients` | `if(empty(outputs('R')?['teamMailbox']), outputs('Digest')?['teamEmails'], outputs('R')?['teamMailbox'])` |
+| 7 | **Condition**, rename to `Fresh` | `@and(not(empty(outputs('R')?['freshUntil'])), lessOrEquals(outputs('Today'), outputs('R')?['freshUntil']))` |
+
+**Recipients.** The shared mailbox is a tool setting (`reminderTeamMailbox`). When it is empty, the flow uses the digest's `teamEmails` instead, in both branches.
+
+### If no (the held branch: the data is too old)
+
+No reminder goes out from an import older than `maxImportAgeDays` (14 by default). The team gets a warning instead.
+
+| # | Action | Settings |
+|---|---|---|
+| 8 | **Create HTML table**, rename to `Table_sources` | From `coalesce(outputs('R')?['feedingSources'], json('[]'))`. Columns: Source = `item()?['name']`, Kind = `item()?['kind']`, Last import = `item()?['lastImport']`, Fresh until = `item()?['freshUntil']` |
+| 9 | **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days`. Body: a sentence asking for fresh exports, `@{body('Table_sources')}`, "Data as of @{outputs('Digest')?['generatedAt']}." |
+| 10 | **Compose**, rename to `Held_result` | `{ id: first 8 characters of guid(), type: "reminder_sent", at: utcNow(), by: "Power Automate", payload: { kind: "held", reason: "stale-import", group: null, to: outputs('Recipients'), cc: [], itemKeys: [] } }` |
+| 11 | **SharePoint \u2014 Create file** | Folder `/<Library>/<Folder>/events`. File name: `@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', substring(replace(guid(), '-', \''), 0, 8), '.json')}`. Content: `string(outputs('Held_result'))` |
+
+### If yes (data is fresh): condition `Team_mode`
+
+`@equals(outputs('R')?['mode'], 'team')`. Stage 1 knows only this mode; the other branch is empty.
+
+| # | Action | Settings |
+|---|---|---|
+| 12 | **Select**, rename to `All` | From `coalesce(outputs('R')?['accounts'], json('[]'))` (already in safe order). Map: Key = `item()?['key']`, Safe = `coalesce(item()?['safe'], \'')`, Account, Platform, Due = `item()?['nextDue']`, Status = `item()?['status']`, Days left = block A below |
+| 13 | **Filter array**, rename to `Due` | From `body('All')`. Condition: `@lessOrEquals(item()?['Days left'], outputs('R')?['leadDays'])`. The order stays as in the digest |
+| 14 | **Condition**, rename to `Anything_due` | `@greater(length(body('Due')), 0)` |
+
+If `Anything_due` is yes:
+
+| # | Action | Settings |
+|---|---|---|
+| 15 | **Create HTML table**, rename to `Table_due` | From `body('Due')`. Columns: Safe, Account, Platform, Due, Days left (negative = overdue), Status |
+| 16 | **Select**, rename to `DueKeys` | From `body('Due')`. Map (text mode): `item()?['Key']` |
+| 17 | **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `Password rotations due: @{length(body('Due'))} account(s)`. Body: see block B |
+| 18 | **Compose**, rename to `Team_result` | as `Held_result`, with `kind: "team"` and `itemKeys: body('DueKeys')` |
+| 19 | **SharePoint \u2014 Create file** | as step 11, content `string(outputs('Team_result'))` |
+
+**Block A \u2014 days left, recomputed every Monday.** The digest stores `daysLeft` as of the moment it was written, so the flow recalculates from the due date:
+
+```
+@if(empty(item()?['nextDue']), 9999, div(sub(ticks(item()?['nextDue']), ticks(outputs('Today'))), 864000000000))
+```
+
+**Block B \u2014 email body:**
+
+```html
+<p>These social-media passwords are due within @{outputs('R')?['leadDays']} days or overdue. Please make sure they are changed in the vault. This reminder repeats every Monday until each password is rotated.</p>
+@{body('Table_due')}
+<p style="color:#7A7870">Data as of @{outputs('Digest')?['generatedAt']}.</p>
+```
+
+## Things to know
+
+- **Flow account.** Add the account the flow runs under in the tool under **Settings \u203a Workflows \u203a Flow accounts**. Without that entry, the `reminder_sent` events are ignored (reason `not-flow-account`) and the send log stays empty. The mails still go out.
+- **Co-owner.** The flow runs under the account of whoever creates it. Add a colleague as **co-owner** (flow details \u203a Owners), so it keeps running when you are away or leave.
+- **Send log.** `reminder_sent` is written by the flow only; the tool never creates it as a command.
+- **Test before switching it on.** Use *Test* \u203a *Manually* once with a digest that has an account due within 30 days, then with an import older than 14 days (held branch). Check the mails and the new files in `events/`.
+- The digest holds account handles and safe names, no secrets, and sits in the same folder with the same permissions as everything else.
+'''
+
 FILES['power-automate/scripts/prepare_flows.py'] = '''"""Prepare the Power Automate flows for the flow factory (Python standard library only, 3.8+).
 
 The flow definitions in power-automate/definitions/ hold placeholders instead of the
@@ -9210,6 +9690,7 @@ FLOWS = [
     ("identity-stamp-imports", "Identitaets-Stempel fuer imports/"),
     ("approval", "Freigabe in Teams/Outlook"),
     ("reminder", "Erinnerung per E-Mail (werktags 8 Uhr)"),
+    ("rotation-reminder", "Passwort-Rotation: Erinnerung woechentlich (Montag 8 Uhr)"),
 ]
 
 SITE_HOST = re.compile(r"^https://([A-Za-z0-9-]+\\.sharepoint\\.com)(/.*)?$", re.I)

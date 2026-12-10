@@ -1,6 +1,6 @@
-# Die vier Flows aus der Flow-Fabrik anlegen
+# Die fünf Flows aus der Flow-Fabrik anlegen
 
-Stand: 09.12.2026. **Alle vier Flows in der echten Umgebung aus der Fabrik erzeugt** (ausgeschaltet; noch nicht getestet). Unterwegs korrigiert: Bibliothek per ID statt Name, Freigabe-Aktion als `OpenApiConnectionWebhook`, Filter der Fabrik (eine Verbindung pro Connector, Vergleich mit schließendem Anführungszeichen).
+Stand: 09.12.2026. **Die ersten vier Flows in der echten Umgebung aus der Fabrik erzeugt** (ausgeschaltet; noch nicht getestet). Der fünfte (Passwort-Rotation) ist neu und noch nicht erzeugt. Unterwegs korrigiert: Bibliothek per ID statt Name, Freigabe-Aktion als `OpenApiConnectionWebhook`, Filter der Fabrik (eine Verbindung pro Connector, Vergleich mit schließendem Anführungszeichen).
 
 Statt jeden Flow nach den Anleitungen in diesem Ordner von Hand zu bauen, erzeugt die Flow-Fabrik („ZZ Flow factory“, siehe `diagnostics/automation/README.md`) sie aus fertigen Definitionen. Pro Flow: einmal einfügen.
 
@@ -10,8 +10,9 @@ Statt jeden Flow nach den Anleitungen in diesem Ordner von Hand zu bauen, erzeug
 | Approval Desk - identity stamp imports | dasselbe für `imports/` | SharePoint |
 | Approval Desk - approval in Teams and Outlook | startet für `approval_requested` eine Genehmigung und schreibt das Ergebnis zurück | SharePoint, Genehmigungen |
 | Approval Desk - weekday reminder | werktags 8 Uhr eine E-Mail aus `state/digest.json` | SharePoint, Office 365 Outlook |
+| Approval Desk - weekly rotation reminder | montags 8 Uhr eine E-Mail an das Team-Postfach mit den fälligen Passwort-Rotationen (oder eine Warnung, wenn die Exporte zu alt sind); schreibt je Versand ein `reminder_sent`-Ereignis nach `events/` | SharePoint, Office 365 Outlook |
 
-Fachliche Regeln und was der Tool mit den Ergebnissen macht: `identity-stamp-flow.md`, `approval-flow.md`, `reminder-flow.md`. Die Definitionen in `definitions/` entsprechen deren Bautabellen.
+Fachliche Regeln und was der Tool mit den Ergebnissen macht: `identity-stamp-flow.md`, `approval-flow.md`, `reminder-flow.md`, `rotation-reminder-flow.md`. Die Definitionen in `definitions/` entsprechen deren Bautabellen.
 
 ## Einmal vorher (etwa 15 Minuten)
 
@@ -28,17 +29,18 @@ Fachliche Regeln und was der Tool mit den Ergebnissen macht: `identity-stamp-flo
    python power-automate\scripts\prepare_flows.py
    ```
 3. Das Skript fragt **einmal** nach der Adresse des Daten-Ordners: in Edge den Ordner aus Schritt 1 in SharePoint öffnen und die **Adresse aus der Adresszeile** einfügen. Dann nach der **ID der Bibliothek**: Bibliothek öffnen → Zahnrad → **Bibliothekseinstellungen** → Adresse aus der Adresszeile einfügen (sie enthält `List=…`); das Skript liest die ID selbst heraus. Mit dem Namen „Dokumente“ meldete die Fabrik *List not found* (09.12.2026); die ID ist eindeutig.
-4. Für jeden der vier Flows: Er liegt in der Zwischenablage → in Power Automate **„ZZ Flow factory“** → **Ausführen** → Feld **definitionJson** → **Strg+V** → **Flow ausführen** → im Skript **Enter**.
-5. Unter **Meine Flows** stehen danach vier neue Flows, **ausgeschaltet**.
+4. Für jeden der fünf Flows: Er liegt in der Zwischenablage → in Power Automate **„ZZ Flow factory“** → **Ausführen** → Feld **definitionJson** → **Strg+V** → **Flow ausführen** → im Skript **Enter**.
+5. Unter **Meine Flows** stehen danach fünf neue Flows, **ausgeschaltet**.
 
-Kommt im Lauf der Fabrik „Für den Flow fehlt eine Verbindung für die API …“: Verbindung für diesen Connector anlegen (oben, Schritt 2) und den Flow noch einmal einfügen. Nur diesen: `python power-automate\scripts\prepare_flows.py approval` (oder `reminder`, `identity-stamp-events`, `identity-stamp-imports`).
+Kommt im Lauf der Fabrik „Für den Flow fehlt eine Verbindung für die API …“: Verbindung für diesen Connector anlegen (oben, Schritt 2) und den Flow noch einmal einfügen. Nur diesen: `python power-automate\scripts\prepare_flows.py approval` (oder `reminder`, `rotation-reminder`, `identity-stamp-events`, `identity-stamp-imports`).
 
 ## Danach (wie in `identity-stamp-flow.md`, *Setup order*)
 
 1. Ordner `stamps` schützen (Mitglieder nur Lesen, das Konto der Flows Mitwirken).
 2. `stamps/_bootstrap.json` mit den ersten Admins anlegen.
 3. Die zwei Stempel-Flows **einschalten**, dann den Ordner im Tool verbinden.
-4. Test nach `identity-stamp-flow.md` (*Test*). Erst danach Freigabe- und Erinnerungs-Flow einschalten und testen (`approval-flow.md`, `reminder-flow.md`).
+4. Test nach `identity-stamp-flow.md` (*Test*). Erst danach Freigabe- und Erinnerungs-Flows einschalten und testen (`approval-flow.md`, `reminder-flow.md`, `rotation-reminder-flow.md`).
+5. **Rotations-Flow:** das Konto, unter dem er läuft, unter **Einstellungen › Workflows › Flow-Konten** (Flow accounts) im Tool eintragen. Sonst wird sein Versandprotokoll (`reminder_sent`) ignoriert. Das Team-Postfach steht in den Einstellungen; ist es leer, geht die Mail an die Team-Adressen.
 
 ## Was im ersten echten Lauf zu prüfen ist
 

@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { replay } from '../../core/replay.js';
 import { deriveAccess } from '../../core/access.js';
 import { buildDigest } from '../../core/digest.js';
+import { execute } from '../../core/execute.js';
 import { rotationReminders } from '../../core/reminders.js';
 
 const bundled = [JSON.parse(readFileSync(new URL('../../workflows/access-approvals.json', import.meta.url), 'utf8'))];
@@ -21,11 +22,11 @@ const base = () => [
 ];
 const stampOf = (x, email, created) => ({ eventId: x.id, fileName: x._file, createdBy: email, modifiedBy: email, created, modified: created, versionLabel: '1.0', stampedAt: created });
 
-function world(records, { importedAt = '2026-12-13T09:00:00.000Z', events = [] } = {}) {
+function world(records, { importedAt = '2026-12-13T09:00:00.000Z', events = [], signers = {} } = {}) {
   const all = [...base(), ...events];
   const imports = records ? [{ id: 'i1', sourceId: 'vault', kind: 'rotation', importedAt, records, _file: 'i1.json' }] : [];
   const stamps = { _bootstrap: { admins: [MAIL.anna] } };
-  all.forEach(e => { stamps[e.id] = stampOf(e, MAIL.anna, e.at); });
+  all.forEach(e => { stamps[e.id] = stampOf(e, signers[e.id] || MAIL.anna, e.at); });
   imports.forEach(i => { stamps['import-' + i.id] = stampOf(i, MAIL.anna, i.importedAt); });
   const c = replay(all.map(({ _who, ...e }) => e), bundled, stamps, 'stamp', imports);
   return { c, view: deriveAccess(c, c.imports, NOW) };
@@ -98,4 +99,33 @@ test('digest keeps its fields', () => {
   const d = buildDigest(c, view, NOW, 'Anna Keller');
   assert.deepEqual(Object.keys(d), ['generatedAt', 'generatedBy', 'settings', 'rotations', 'pendingRequests', 'expiringAccess', 'staleSources', 'teamEmails', 'metrics', 'rotationReminders']);
   assert.equal(JSON.stringify(d).includes('NaN'), false);
+});
+
+// the send log: the flow writes reminder_sent, valid only from a flow account (like approval_completed)
+const FLOW = 'flow@example.com';
+const LEA = 'lea.frei@example.com';
+const sent = (id, time, payload = {}) => ev(id, time, 'reminder_sent', { kind: 'team', group: null, to: ['team@example.com'], cc: [], itemKeys: ['k1', 'k2'], ...payload }, 'anna');
+const flowSetting = () => ev('fa', '2026-01-01T08:30:00.000Z', 'settings_set', { key: 'flowAccounts', value: [FLOW] });
+
+test('send log: a reminder from the flow account counts', () => {
+  const r = sent('rs1', '2026-12-14T06:00:00.000Z');
+  const { c } = world([], { events: [flowSetting(), r], signers: { rs1: FLOW } });
+  assert.equal(c.reminders.length, 1);
+  assert.deepEqual(c.reminders[0], { at: '2026-12-14T06:00:00.000Z', kind: 'team', group: null, to: ['team@example.com'], cc: [], itemKeys: ['k1', 'k2'], eventId: 'rs1' });
+  assert.equal(c.lastReminded.k1, '2026-12-14T06:00:00.000Z');
+  assert.equal(c.lastReminded.k2, '2026-12-14T06:00:00.000Z');
+});
+
+test('send log: a reminder signed by a person is invalid', () => {
+  const r = sent('rs1', '2026-12-14T06:00:00.000Z');
+  const { c } = world([], { events: [flowSetting(), r], signers: { rs1: LEA } });
+  assert.deepEqual(c.validity.rs1, { status: 'invalid', reason: 'not-flow-account' });
+  assert.deepEqual(c.reminders, []);
+  assert.deepEqual(c.lastReminded, {});
+});
+
+test('send log: execute refuses it', () => {
+  const { c, view } = world([]);
+  const out = execute({ cfg: c, view }, { name: 'Anna Keller', email: MAIL.anna }, { type: 'reminder_sent' }, { now: NOW.toISOString(), newId: () => 'x1' });
+  assert.deepEqual(out, { error: 'unknown command: reminder_sent' });
 });

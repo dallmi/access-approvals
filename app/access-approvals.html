@@ -612,7 +612,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   mode = mode || 'stamp';
   stamps = stamps || {};
   const enforced = mode !== 'demo';
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, touch: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, reminders: [], lastReminded: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, touch: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
   const addVersion = (def, e, at) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
   (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { by: 'bundled', id: null }, ''); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
   function badDefinition(e, errors) { mark(e, { status: 'invalid', reason: 'bad-definition' }, errors); }
@@ -905,6 +905,17 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
           return { email, personId: who ? who.id : null, ...res };
         });
         (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).completed = { at: e.at, outcome: p.outcome, responses: p.responses || [], eventId: e.id, checked };
+        break;
+      }
+      // the send log (plan 5): the flow reports each reminder mail it sent; like a flow result it counts only from a flow account
+      case 'reminder_sent': {
+        let v = signinValidity(id);
+        if (!v && id.status !== 'demo' && !list(c.settings.flowAccounts).map(lowerFlowMail).includes(id.email)) v = { status: 'invalid', reason: 'not-flow-account' };
+        mark(e, v || { status: 'valid' });
+        if (v) break;
+        const keys = list(p.itemKeys).map(String);
+        c.reminders.push({ at: t, kind: p.kind, group: p.group == null ? null : p.group, to: list(p.to), cc: list(p.cc), itemKeys: keys, eventId: e.id });
+        keys.forEach(k => { c.lastReminded[k] = t; });
         break;
       }
     }

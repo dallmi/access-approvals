@@ -83,6 +83,52 @@ ap = json.loads((DEFS / "approval.json").read_text())
 ap_acts = walk_actions(ap["definition"]["actions"], {})
 ok(ap_acts["Start_and_wait_for_an_approval"]["type"] == "OpenApiConnectionWebhook", "approval waits as a webhook action")
 
+# weekly rotation reminder (power-automate/rotation-reminder-flow.md)
+rr = json.loads((DEFS / "rotation-reminder.json").read_text())
+rr_text = json.dumps(rr)
+rr_acts = walk_actions(rr["definition"]["actions"], {})
+rec = list(rr["definition"]["triggers"].values())[0]["recurrence"]
+ok(rec["frequency"] == "Week" and rec["schedule"]["weekDays"] == ["Monday"] and rec["schedule"]["hours"] == ["8"]
+   and rec["timeZone"] == "W. Europe Standard Time", "rotation reminder runs weekly, Monday 08:00 W. Europe")
+
+
+def sent_files(actions_scope):
+    """reminder_sent files written into events/ by CreateFile actions of one branch."""
+    found = []
+    for a in walk_actions(actions_scope, {}).values():
+        p = a.get("inputs", {}).get("parameters", {})
+        if a.get("type") == "OpenApiConnection" and a["inputs"]["host"]["operationId"] == "CreateFile" and p.get("folderPath") == "__FOLDER__/events":
+            found.append(a)
+    return found
+
+
+def result_of(file_action, acts):
+    m = re.search(r"outputs\('([^']+)'\)", file_action["inputs"]["parameters"]["body"])
+    return acts[m.group(1)]["inputs"] if m else None
+
+
+fresh = rr_acts["Fresh"]
+held_files = sent_files(fresh["else"]["actions"])
+team_files = sent_files(rr_acts["Team_mode"]["actions"])
+ok(len(held_files) == 1 and len(team_files) >= 1, "rotation reminder: held and team branch each write an event file")
+held_ev = result_of(held_files[0], rr_acts) if held_files else None
+team_ev = result_of(team_files[0], rr_acts) if team_files else None
+ok(held_ev and held_ev["type"] == "reminder_sent" and held_ev["payload"]["kind"] == "held" and held_ev["payload"]["reason"] == "stale-import"
+   and held_ev["payload"]["group"] is None and held_ev["by"] == "Power Automate", "held branch writes reminder_sent kind held, reason stale-import")
+ok(team_ev and team_ev["type"] == "reminder_sent" and team_ev["payload"]["kind"] == "team" and team_ev["by"] == "Power Automate",
+   "team branch writes reminder_sent kind team")
+ok(all(a["inputs"]["parameters"]["name"] == ap_acts["Create_result_file"]["inputs"]["parameters"]["name"] for a in held_files + team_files),
+   "event files are named like the approval result file")
+rec_expr = "@if(empty(outputs('R')?['teamMailbox']), outputs('Digest')?['teamEmails'], outputs('R')?['teamMailbox'])"
+ok(rr_acts["Recipients"]["inputs"] == rec_expr, "recipients fall back to teamEmails when teamMailbox is empty")
+mails = [a for a in rr_acts.values() if a.get("type") == "OpenApiConnection" and a["inputs"]["host"]["operationId"] == "SendEmailV2"]
+ok(len(mails) == 2 and all("join(outputs('Recipients'), ';')" in m["inputs"]["parameters"]["emailMessage/To"] for m in mails),
+   "held and team mail both go to the recipients (with the fallback)")
+ok(rr_acts["Fresh"]["expression"] == "@and(not(empty(outputs('R')?['freshUntil'])), lessOrEquals(outputs('Today'), outputs('R')?['freshUntil']))",
+   "freshness is checked against today")
+ok("lessOrEquals(item()?['Days left'], outputs('R')?['leadDays'])" in rr_text and "ticks(outputs('Today'))" in rr_text,
+   "days left are recomputed from nextDue and compared to leadDays")
+
 # the factory's filter (copy file) must compare connector ids with their closing quote:
 # shared_office365 is the start of shared_office365users (real failure, 2026-12-09)
 flt = (ROOT / "diagnostics/automation/flows/COPY-7-filter-one-per-connector-v2.txt").read_text()
@@ -132,18 +178,18 @@ with tempfile.TemporaryDirectory() as d:
 with tempfile.TemporaryDirectory() as d:
     answers = iter([host + "/:f:/r/teams/X/Shared%20Documents/Desk?e=1",
                     "Dokumente",  # a name is refused: the id is needed
-                    host + "/teams/X/_layouts/15/listedit.aspx?List=%7B1A2B3C4D-0000-4000-8000-1234567890AB%7D", "", "w", "", "", ""])
+                    host + "/teams/X/_layouts/15/listedit.aspx?List=%7B1A2B3C4D-0000-4000-8000-1234567890AB%7D", "", "w", "", "", "", ""])
     clips = []
     pf.ask = lambda prompt: next(answers)
     pf.clipboard_set = lambda text: clips.append(text) or True
     with redirect_stdout(io.StringIO()):
         code = pf.main([], root=d)
     saved = json.loads(Path(d, "_diagnostics", "automation.local.json").read_text())
-    ok(code == 0 and len(clips) == 5, "four flows on the clipboard, one of them twice ('w')")
+    ok(code == 0 and len(clips) == 6, "five flows on the clipboard, one of them twice ('w')")
     ok(saved["flows"] == {"site": host + "/teams/X", "folder": "/Shared Documents/Desk", "library": "1a2b3c4d-0000-4000-8000-1234567890ab"},
        "settings kept on the machine")
     ok(all("__" not in c for c in clips) and json.loads(clips[0])["displayName"].endswith("events"), "clipboard holds filled JSON")
-    ok(len(list(Path(d, "_diagnostics", "flows").glob("*.json"))) == 4, "filled copies written to _diagnostics/flows")
+    ok(len(list(Path(d, "_diagnostics", "flows").glob("*.json"))) == 5, "filled copies written to _diagnostics/flows")
     answers2 = iter(["", ""])  # second run: keep saved settings, one flow
     pf.ask = lambda prompt: next(answers2)
     clips.clear()

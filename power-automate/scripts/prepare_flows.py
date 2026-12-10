@@ -31,6 +31,7 @@ FLOWS = [
     ("identity-stamp-imports", "Identitaets-Stempel fuer imports/"),
     ("approval", "Freigabe in Teams/Outlook"),
     ("reminder", "Erinnerung per E-Mail (werktags 8 Uhr)"),
+    ("rotation-reminder", "Passwort-Rotation: Erinnerung woechentlich (Montag 8 Uhr)"),
 ]
 
 SITE_HOST = re.compile(r"^https://([A-Za-z0-9-]+\.sharepoint\.com)(/.*)?$", re.I)

@@ -1,7 +1,7 @@
 """Write the flow definitions in power-automate/definitions/ for the flow factory.
 
 The definitions follow the build tables in power-automate/identity-stamp-flow.md,
-approval-flow.md and reminder-flow.md. They hold the placeholders __SITE_URL__,
+approval-flow.md, reminder-flow.md and rotation-reminder-flow.md. They hold the placeholders __SITE_URL__,
 __LIBRARY__ and __FOLDER__; power-automate/scripts/prepare_flows.py fills them on the
 work machine, so no address of the tenant is in the repository.
 
@@ -270,12 +270,110 @@ def reminder():
     return flow("Approval Desk - weekday reminder", ["shared_sharepointonline", "shared_office365"], trigger, actions)
 
 
+# ------------------------------------------------------------------ weekly rotation reminder (team mode)
+def rotation_reminder():
+    R = "outputs('R')?['{0}']".format
+    days_left = ("@if(empty(item()?['nextDue']), 9999, div(sub(ticks(item()?['nextDue']), "
+                 "ticks(outputs('Today'))), 864000000000))")
+    recipients = "join(outputs('Recipients'), ';')"
+    result_name = ("@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', "
+                   "substring(replace(guid(), '-', ''), 0, 8), '.json')}")
+
+    def sent_event(name, kind, to, keys, run_after, extra=None):
+        """Compose the reminder_sent event and write it into events/ (same naming as approval_completed)."""
+        payload = {"kind": kind, "group": None, "to": to, "cc": [], "itemKeys": keys}
+        payload.update(extra or {})
+        return {
+            name + "_result": compose({"id": "@{substring(replace(guid(), '-', ''), 0, 8)}", "type": "reminder_sent",
+                                       "at": "@{utcNow()}", "by": "Power Automate", "payload": payload}, run_after),
+            "Create_" + name + "_file": conn("shared_sharepointonline", "CreateFile", {
+                "dataset": "__SITE_URL__", "folderPath": "__FOLDER__/events", "name": result_name,
+                "body": f"@string(outputs('{name}_result'))"}, after(name + "_result")),
+        }
+
+    held_body = ("<p>No rotation reminders were sent this week: the newest export of at least one source feeding them "
+                 "is older than @{" + R("maxImportAgeDays") + "} days. Please import fresh exports in the tool; "
+                 "the reminders resume on the next Monday after that.</p>@{body('Table_sources')}"
+                 "<p style=\"color:#7A7870\">Data as of @{outputs('Digest')?['generatedAt']}.</p>")
+    held = {
+        "Table_sources": {"type": "Table", "runAfter": {}, "inputs": {
+            "from": "@coalesce(" + R("feedingSources") + ", json('[]'))", "format": "HTML", "columns": [
+                {"header": "Source", "value": "@item()?['name']"},
+                {"header": "Kind", "value": "@item()?['kind']"},
+                {"header": "Last import", "value": "@item()?['lastImport']"},
+                {"header": "Fresh until", "value": "@item()?['freshUntil']"}]}},
+        "Send_held_mail": conn("shared_office365", "SendEmailV2", {
+            "emailMessage/To": "@{" + recipients + "}",
+            "emailMessage/Subject": "Rotation reminders held: exports older than @{" + R("maxImportAgeDays") + "} days",
+            "emailMessage/Body": held_body}, after("Table_sources")),
+    }
+    held.update(sent_event("Held", "held", "@outputs('Recipients')", [], after("Send_held_mail"),
+                           {"reason": "stale-import"}))
+
+    team_body = ("<p>These social-media passwords are due within @{" + R("leadDays") + "} days or overdue. "
+                 "Please make sure they are changed in the vault. This reminder repeats every Monday "
+                 "until each password is rotated.</p>@{body('Table_due')}"
+                 "<p style=\"color:#7A7870\">Data as of @{outputs('Digest')?['generatedAt']}.</p>")
+    send_due = {
+        "Table_due": {"type": "Table", "runAfter": {}, "inputs": {
+            "from": "@body('Due')", "format": "HTML", "columns": [
+                {"header": "Safe", "value": "@item()?['Safe']"},
+                {"header": "Account", "value": "@item()?['Account']"},
+                {"header": "Platform", "value": "@item()?['Platform']"},
+                {"header": "Due", "value": "@item()?['Due']"},
+                {"header": "Days left", "value": "@item()?['Days left']"},
+                {"header": "Status", "value": "@item()?['Status']"}]}},
+        "DueKeys": {"type": "Select", "runAfter": after("Table_due"),
+                    "inputs": {"from": "@body('Due')", "select": "@item()?['Key']"}},
+        "Send_team_mail": conn("shared_office365", "SendEmailV2", {
+            "emailMessage/To": "@{" + recipients + "}",
+            "emailMessage/Subject": "Password rotations due: @{length(body('Due'))} account(s)",
+            "emailMessage/Body": team_body}, after("DueKeys")),
+    }
+    send_due.update(sent_event("Team", "team", "@outputs('Recipients')", "@body('DueKeys')", after("Send_team_mail")))
+
+    team = {
+        "All": {"type": "Select", "runAfter": {}, "inputs": {
+            "from": "@coalesce(" + R("accounts") + ", json('[]'))",
+            "select": {"Key": "@item()?['key']", "Safe": "@coalesce(item()?['safe'], '')",
+                       "Account": "@item()?['account']", "Platform": "@item()?['platform']",
+                       "Due": "@item()?['nextDue']", "Days left": days_left,
+                       "Status": "@item()?['status']"}}},
+        "Due": {"type": "Query", "runAfter": after("All"),
+                "inputs": {"from": "@body('All')",
+                           "where": "@lessOrEquals(item()?['Days left'], " + R("leadDays") + ")"}},
+        "Anything_due": condition({"and": [{"greater": ["@length(body('Due'))", 0]}]}, send_due, {}, after("Due")),
+    }
+    fresh = {
+        "Team_mode": condition({"and": [{"equals": ["@" + R("mode"), "team"]}]}, team, {}, {}),
+    }
+    actions = {
+        "Get_digest": conn("shared_sharepointonline", "GetFileContentByPath",
+                           {"dataset": "__SITE_URL__", "path": "__FOLDER__/state/digest.json", "inferContentType": False}),
+        "Digest": compose(parsed("Get_digest"), after("Get_digest")),
+        "Today": compose("@utcNow('yyyy-MM-dd')", after("Digest")),
+        "R": compose("@outputs('Digest')?['rotationReminders']", after("Today")),
+        # the shared mailbox is a setting; when it is empty the team's own addresses receive the mail
+        "Recipients": compose("@if(empty(" + R("teamMailbox") + "), outputs('Digest')?['teamEmails'], "
+                              + R("teamMailbox") + ")", after("R")),
+        "Fresh": {"type": "If",
+                  "expression": "@and(not(empty(" + R("freshUntil") + ")), lessOrEquals(outputs('Today'), "
+                                + R("freshUntil") + "))",
+                  "actions": fresh, "else": {"actions": held}, "runAfter": after("Recipients")},
+    }
+    trigger = {"Mondays_at_8": {"type": "Recurrence", "recurrence": {
+        "frequency": "Week", "interval": 1, "timeZone": "W. Europe Standard Time",
+        "schedule": {"weekDays": ["Monday"], "hours": ["8"], "minutes": [0]}}}}
+    return flow("Approval Desk - weekly rotation reminder", ["shared_sharepointonline", "shared_office365"], trigger, actions)
+
+
 def render():
     return {
         "identity-stamp-events": identity_stamp("events"),
         "identity-stamp-imports": identity_stamp("imports"),
         "approval": approval(),
         "reminder": reminder(),
+        "rotation-reminder": rotation_reminder(),
     }
 
 
