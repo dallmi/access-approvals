@@ -101,6 +101,50 @@ const log = (...a) => console.log(...a);
     must(/Filter column .Team. is not in this export/.test(mt) && await d.isDisabled('[data-action=wizCommit]'), 'row filter: missing filter column blocks the import');
     await d.click('[data-action=wizCancel]');
   }
+  // ---- rotation reminders in the tool (plan 5, stage 1): Safe column and filter, settings, hold banner ----
+  {
+    const g = await browser.newPage({ viewport: { width: 1360, height: 900 } }); watch(g, 'demo-reminders');
+    await g.goto('file://' + APP + '#golden'); await g.click('[data-action=demo]'); await g.waitForTimeout(300);
+    const csv = Buffer.from('Account;Platform;Last rotated;Safe\nsafeacc_one;Portal;2026-11-01;SAFE-ALPHA\nsafeacc_two;Portal;2026-11-02;SAFE-ALPHA\nsafeacc_three;Portal;2026-11-03;SAFE-BETA\n');
+    await g.click('nav [data-tab=import]');
+    await g.setInputFiles('#fileIn', { name: 'safes.csv', mimeType: 'text/csv', buffer: csv }); await g.waitForTimeout(400);
+    await g.fill('[data-wiz=newName]', 'Safe export');
+    await g.click('[data-action=wizCommit]'); await g.waitForTimeout(400);
+    await g.click('nav [data-tab=rotations]'); await g.fill('#q-rotations', 'safeacc_');
+    const heads = await g.$$eval('thead th', t => t.map(x => x.innerText.replace(/[▲▼]/g, '').trim()));
+    must(heads.includes('Safe') && heads.includes('Last reminded'), 'rotations: Safe and Last reminded columns: ' + heads.join('|'));
+    must((await g.$$eval('tbody tr', r => r.length)) === 3, 'rotations: three safe rows');
+    const si = heads.indexOf('Safe'), li = heads.indexOf('Last reminded');
+    must((await g.$$eval('tbody tr', (r, i) => r.map(x => x.cells[i].innerText), si)).includes('SAFE-ALPHA'), 'rotations: Safe shows its value');
+    must((await g.$$eval('tbody tr', (r, i) => r.map(x => x.cells[i].innerText), li)).every(t => t === '—'), 'rotations: Last reminded is a dash before any reminder');
+    await g.selectOption('#f-rotations-safe', 'SAFE-ALPHA');
+    must((await g.$$eval('tbody tr', r => r.length)) === 2, 'rotations: the Safe filter narrows the table');
+    must(!/NaN|undefined|null/.test(await g.$eval('main', m => m.innerText)), 'rotations: no NaN/undefined/null');
+    const [dl] = await Promise.all([g.waitForEvent('download'), g.click('[data-action=csv][data-tab=rotations]')]);
+    const csvOut = fs.readFileSync(await dl.path(), 'utf8');
+    must(/Safe/.test(csvOut.split('\n')[0]) && /Last reminded/.test(csvOut.split('\n')[0]) && /SAFE-BETA/.test(csvOut), 'rotations: the CSV export has Safe and Last reminded');
+    // settings are saved through settings_set
+    await g.click('nav [data-tab=settings]');
+    const rc = await g.$eval('#view', v => { const c = [...v.querySelectorAll('.card')].find(x => /Rotation reminders/.test(x.querySelector('h2').innerText)); return c ? c.innerText : null; });
+    must(rc && /Remind from \(days before due\)/.test(rc) && /Hold reminders when an import is older than \(days\)/.test(rc) && /Team mailbox/.test(rc) && /Recipients/.test(rc), 'settings: Rotation reminders card: ' + rc);
+    must((await g.$eval('[data-setting=reminderLeadDays]', e => e.value)) === '30' && (await g.$eval('[data-setting=reminderMaxImportAgeDays]', e => e.value)) === '14', 'settings: defaults 30 and 14');
+    await g.fill('[data-setting=reminderTeamMailbox]', 'team@example.com'); await g.fill('[data-setting=reminderLeadDays]', '21');
+    await g.click('[data-action=saveSettings]'); await g.waitForTimeout(300);
+    const dg = await g.evaluate(() => window.__aa.buildDigest().rotationReminders);
+    must(JSON.stringify(dg.teamMailbox) === '["team@example.com"]' && dg.leadDays === 21, 'settings: the digest carries the saved values: ' + JSON.stringify(dg.teamMailbox) + ' ' + dg.leadDays);
+    await g.fill('[data-setting=reminderTeamMailbox]', ''); await g.click('[data-action=saveSettings]'); await g.waitForTimeout(300);
+    must((await g.evaluate(() => window.__aa.buildDigest().rotationReminders.teamMailbox)).length === 0, 'settings: an empty mailbox clears the setting');
+    // hold banner: not on a fresh import, shown once the export is older than the limit
+    await g.click('nav [data-tab=overview]');
+    must(!/Rotation reminders are on hold/.test(await g.$eval('main', m => m.innerText)), 'banner: not shown with a fresh import');
+    await g.evaluate(() => { window.__aa.data.imports.forEach(i => { if (i.kind === 'rotation') i.importedAt = new Date(Date.now() - 20 * 864e5).toISOString(); }); window.__aa.derive(); });
+    await g.click('nav [data-tab=overview]');
+    const bn = await g.$eval('main', m => m.innerText);
+    must(/Rotation reminders are on hold: import a fresh export \(.*Credential vault export.*\)/.test(bn), 'banner: shown with a 20-day-old import: ' + bn.slice(0, 300));
+    must(await g.$('main .banner.warn'), 'banner: it is a .banner.warn');
+    must(!/NaN|undefined|null/.test(bn), 'banner: no NaN/undefined/null');
+    await g.close();
+  }
   // ---------- FOLDER MODE (OPFS stands in for the synced folder) ----------
   const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
   await ctx.addInitScript(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('shared', { create: true }); });

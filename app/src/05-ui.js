@@ -178,6 +178,14 @@ const assignedCell = i => i.assigned ? esc(i.assigned.name) : '<span class="mute
 const notesCell = i => i.notes.length ? `<span class="tag">${i.notes.length} note${i.notes.length > 1 ? 's' : ''}</span>` : '';
 
 /* ---------- overview ---------- */
+// Reminders hold when the rotation exports are too old (core/reminders.js freshUntil); say so and name the sources
+function holdBanner() {
+  if (!view.rotations.length) return '';
+  const rr = rotationReminders(cfg, view, new Date()), today = isoDate(new Date());
+  if (rr.freshUntil && rr.freshUntil >= today) return '';
+  const names = rr.feedingSources.filter(x => !x.freshUntil || x.freshUntil < today).map(x => x.name).filter(Boolean);
+  return `<div class="banner warn">Rotation reminders are on hold: import a fresh export${names.length ? ` (${esc(names.join(', '))})` : ''}</div>`;
+}
 function vOverview() {
   const v = view, s = cfg.settings, person = me();
   if (!v.sources.length) return `<div class="card"><h2>Welcome</h2><p>No data yet. Start in <button class="btn link" data-action="tab" data-tab="import">Import</button>: drop the export of a source tool. Then add your team and roles in <button class="btn link" data-action="tab" data-tab="settings">Settings</button>.</p></div>`;
@@ -203,7 +211,7 @@ function vOverview() {
       ${x.latest ? `Imported ${ago(x.latest.importedAt)} by ${esc(x.latest.importedBy)} · ${x.latest.rowCount} rows` : 'Never imported'}
       ${x.stale && x.latest ? '<br><span class="pill p-amber">Stale — import a fresh export</span>' : ''}
       ${v.diffs[x.src.id] ? `<br><span class="muted">vs. previous: +${v.diffs[x.src.id].added} new, −${v.diffs[x.src.id].removed} gone${x.src.kind === 'request' ? `, ${v.diffs[x.src.id].resolved} resolved` : ''}</span>` : ''}</div>`).join('');
-  return `<div class="kpis">${kpis}</div>
+  return `${holdBanner()}<div class="kpis">${kpis}</div>
     <div class="grid2">
       <div class="card"><h2>Needs attention <small>most urgent first</small></h2>${attn.length ? `<ul class="attn">${attn.map(a => `<li data-action="open" data-key="${esc(a.key)}">${a.html}</li>`).join('')}</ul>` : '<div class="empty">Nothing urgent. 👍</div>'}</div>
       <div class="card"><h2>Data freshness <small>the tool is only as current as the last import</small></h2><div class="fresh">${fresh}</div></div>
@@ -232,21 +240,25 @@ function vMetricsCard(m) {
 /* ---------- rotations ---------- */
 const ROT_COLS = [
   { k: 'accountName', l: 'Account', r: i => `<b>${esc(i.accountName)}</b>` },
-  { k: 'platform', l: 'Platform' }, { k: 'spokesperson', l: 'Spokesperson' }, { k: 'owner', l: 'Owner' },
+  { k: 'platform', l: 'Platform' }, { k: 'safe', l: 'Safe' }, { k: 'spokesperson', l: 'Spokesperson' }, { k: 'owner', l: 'Owner' },
   { k: 'lastRotated', l: 'Last rotated', r: i => fmtDate(i.lastRotated) },
   { k: 'due', l: 'Next due', r: i => fmtDate(i.due) + (i.computedDue ? ' <span class="muted small" title="Computed from last rotation + interval">calc.</span>' : '') },
   { k: 'daysLeft', l: 'Status', r: i => bucketPill(i.bucket, i.daysLeft) },
+  { k: 'lastReminded', l: 'Last reminded', r: i => fmtDate(lastRemindedOf(i)), sv: i => lastRemindedOf(i) },
   { k: 'assigned', l: 'Assigned', r: assignedCell, sv: i => i.assigned && i.assigned.name },
   { k: 'notes', l: '', r: notesCell, nosort: true }
 ];
+const lastRemindedOf = i => (cfg.lastReminded || {})[i.key] || '';
+const safesOf = items => [...new Set(items.map(i => i.safe).filter(Boolean))].sort().map(x => [x, x]);
 function vRotations() {
-  const t = 'rotations', q = fval(t, 'q'), b = fval(t, 'b'), pl = fval(t, 'platform');
+  const t = 'rotations', q = fval(t, 'q'), b = fval(t, 'b'), pl = fval(t, 'platform'), sf = fval(t, 'safe');
   if (!ui.sort[t]) ui.sort[t] = { k: 'daysLeft', d: 1 };
-  const items = sortItems(t, view.rotations.filter(i => textMatch(q, i.accountName, i.spokesperson, i.owner, i.platform) && (!b || i.bucket === b) && (!pl || i.platform === pl)), ROT_COLS);
+  const items = sortItems(t, view.rotations.filter(i => textMatch(q, i.accountName, i.spokesperson, i.owner, i.platform, i.safe) && (!b || i.bucket === b) && (!pl || i.platform === pl) && (!sf || i.safe === sf)), ROT_COLS);
   return `<div class="card"><h2>Credential rotations <small>${items.length} of ${view.rotations.length}</small></h2>
     <div class="toolbar">${searchBox(t, 'Account, spokesperson, owner…')}
       ${selectFilter(t, 'b', 'Status', [['overdue', 'Overdue'], ['week', '≤ ' + cfg.settings.warnDays + ' days'], ['month', '≤ ' + cfg.settings.dueSoonDays + ' days'], ['ok', 'OK'], ['unknown', 'No date']])}
       ${selectFilter(t, 'platform', 'Platform', platforms(view.rotations))}
+      ${selectFilter(t, 'safe', 'Safe', safesOf(view.rotations))}
       <span class="spacer"></span><button class="btn sm" data-action="csv" data-tab="${t}">Export CSV</button></div>
     ${tableHTML(t, ROT_COLS, items, view.rotations.length ? 'No rotation matches the filter.' : 'No rotation data imported yet.')}</div>`;
 }
@@ -362,6 +374,7 @@ function describeEvent(e) {
     case 'workspace_initialized': return `set up the workspace`;
     case 'approval_requested': return `sent ${what} to approvers (${(p.approverEmails || []).join(', ')})`;
     case 'approval_completed': return `${p.outcome === 'approved' ? 'approved' : 'rejected'} ${what} via Power Automate — ${(p.responses || []).map(r => (r.name || r.email) + ': ' + r.response).join('; ')}`;
+    case 'reminder_sent': return p.kind === 'team' ? `Reminder sent to the team mailbox (${list(p.itemKeys).length} accounts)` : p.kind === 'held' ? 'Reminders held: exports too old' : `Reminder event (${p.kind == null ? 'unknown' : p.kind})`;
     case 'settings_set': return `changed setting ${p.key} to ${typeof p.value === 'object' ? JSON.stringify(p.value) : p.value}`;
     case 'source_upsert': return `saved source ${p.name} (${p.kind})`;
     case 'source_remove': return `removed a source`;
@@ -464,7 +477,15 @@ function vGeneral() {
       <h2 style="margin-top:1rem">Configuration backup</h2>
       <p class="small">Export roles, people, rules, sources and aliases as one JSON file, or load such a file into another folder.</p>
       <div class="toolbar" style="margin-top:.5rem"><button class="btn sm" data-action="exportConfig">Export configuration</button><label class="btn sm">Import configuration<input type="file" id="cfgIn" accept=".json" hidden></label></div></div>
-  </div>`;
+  </div>
+  <div class="card"><h2>Rotation reminders</h2>
+      <div class="form">
+        <label for="s-rlead">Remind from (days before due)</label><input id="s-rlead" type="number" min="1" value="${esc(s.reminderLeadDays)}" data-setting="reminderLeadDays">
+        <label for="s-rmax">Hold reminders when an import is older than (days)</label><div><input id="s-rmax" type="number" min="1" value="${esc(s.reminderMaxImportAgeDays)}" data-setting="reminderMaxImportAgeDays"><div class="hint">The team gets a warning instead.</div></div>
+        <label for="s-rmail">Team mailbox</label><div><input id="s-rmail" type="text" style="width:100%" value="${esc(s.reminderTeamMailbox || '')}" data-setting="reminderTeamMailbox" placeholder="e.g. team@example.com"><div class="hint">The weekly reminder goes here, grouped by safe. Several addresses: separate with commas.</div></div>
+        <label>Recipients</label><div>Team mailbox</div>
+      </div>
+      <div class="actions" style="display:flex;justify-content:flex-end;margin-top:.75rem"><button class="btn primary" data-action="saveSettings">Save reminder settings</button></div></div>`;
 }
 
 /* ---------- settings › workflows (spec 5.5) ---------- */
@@ -776,6 +797,7 @@ async function saveSettings() {
     let v = el.value;
     if (k === 'approvalMode') v = el.value;
     else if (k === 'platformRotationDays') { v = {}; el.value.split(',').forEach(pair => { const [a, b] = pair.split('='); if (a && b && +b > 0) v[norm(a)] = +b; }); }
+    else if (k === 'reminderTeamMailbox') v = String(v).trim();
     else if (k === 'baselineDaysToDecision') { if (String(v).trim() === '') v = null; else { v = Number(v); if (!(v >= 0)) return; } }
     else { v = Number(v); if (!(v > 0)) return; }
     const cur = k === 'approvalMode' ? approvalModeOf(cfg, AA) : k === 'requiredApprovals' ? requiredOf(cfg, AA, 'decide') : s[k];
@@ -810,7 +832,7 @@ async function importConfig(file) {
 }
 function exportCSV(tab) {
   let rows;
-  if (tab === 'rotations') rows = [['Account', 'Platform', 'Spokesperson', 'Owner', 'Last rotated', 'Next due', 'Days left', 'Status', 'Assigned', 'Source'], ...view.rotations.map(i => [i.accountName, i.platform, i.spokesperson, i.owner, i.lastRotated, i.due, i.daysLeft, BUCKET[i.bucket][0], i.assigned ? i.assigned.name : '', i.sourceName])];
+  if (tab === 'rotations') rows = [['Account', 'Platform', 'Safe', 'Spokesperson', 'Owner', 'Last rotated', 'Next due', 'Days left', 'Status', 'Last reminded', 'Assigned', 'Source'], ...view.rotations.map(i => [i.accountName, i.platform, i.safe, i.spokesperson, i.owner, i.lastRotated, i.due, i.daysLeft, BUCKET[i.bucket][0], lastRemindedOf(i).slice(0, 10), i.assigned ? i.assigned.name : '', i.sourceName])];
   else if (tab === 'requests') rows = [['Request', 'Account', 'Platform', 'Type', 'Requested for', 'Requested by', 'Requested on', 'Age (days)', 'Source status', 'Approver roles', 'Recorded here', 'Assigned', 'Source'], ...view.requests.map(i => [i.requestId, i.accountName, i.platform, i.requestType, i.requestedFor, i.requestedBy, i.requestedAt, i.age, STATUS_LABEL[i.status], i.roles.map(r => r.name).join('; '), i.local.state, i.assigned ? i.assigned.name : '', i.sourceName])];
   else if (tab === 'access') rows = [['Person', 'Account', 'Platform', 'Access role', 'Granted', 'Expires', 'Days left', 'Source'], ...view.access.map(i => [i.person, i.accountName, i.platform, i.accessRole, i.grantedAt, i.expiresAt, i.daysLeft, i.sourceName])];
   else rows = [['When', 'Who', 'What', 'Sign-in'], ...activityRows().map(r => [r.at, r.by, r.text, badgeText(r.badges)])];

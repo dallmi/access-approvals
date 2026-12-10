@@ -226,6 +226,42 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   assert.ok(await a.$('#view tr:has-text("Social Media Lead") [data-action=editRole]'), 'a custom role stays editable');
   await a.screenshot({ path: 'id-import-closed.png', fullPage: true });
 
+  // ---- the send log (plan 5): a reminder_sent from the flow account shows in Activity and as Last reminded on the item
+  await a.selectOption('[data-change=me]', { label: 'Anna Keller' });
+  await a.click('nav [data-tab=import]');
+  await a.setInputFiles('#fileIn', { name: 'safes.csv', mimeType: 'text/csv', buffer: Buffer.from('Account;Platform;Last rotated;Safe\nvaultacc_one;Portal;2026-11-01;SAFE-ALPHA\nvaultacc_two;Portal;2026-11-02;SAFE-ALPHA\n') }); await a.waitForTimeout(300);
+  await a.fill('[data-wiz=newName]', 'Safe export'); await a.click('[data-action=wizCommit]'); await a.waitForTimeout(300);
+  await stampAll(a, FOLDER, ANNA);
+  const rkeys = await a.evaluate(() => window.__aa.buildDigest().rotationReminders.accounts.map(x => x.key));
+  assert.ok(rkeys.length === 2, 'two rotation items: ' + rkeys.length);
+  await a.evaluate(async ({ folder, keys }) => {
+    const r = await (await navigator.storage.getDirectory()).getDirectoryHandle(folder), e = await r.getDirectoryHandle('events');
+    const put = async (dir, n, obj) => { const w = await (await dir.getFileHandle(n, { create: true })).createWritable(); await w.write(JSON.stringify(obj)); await w.close(); };
+    const t0 = Date.now() - 5000, setAt = new Date(t0).toISOString();
+    await put(e, setAt.replace(/[:.]/g, '-') + '_anna-keller_fa000001.json', { id: 'fa000001', type: 'settings_set', at: setAt, by: 'Anna Keller', payload: { key: 'flowAccounts', value: ['flow@example.com'] } });
+    const stamps = await r.getDirectoryHandle('stamps', { create: true });
+    const sent = async (id, at, payload) => {
+      const name = at.replace(/[:.]/g, '-') + '_power-automate_' + id + '.json';
+      await put(e, name, { id, type: 'reminder_sent', at, by: 'Power Automate', payload });
+      await put(stamps, id + '.json', { eventId: id, fileName: name, createdBy: 'flow@example.com', modifiedBy: 'flow@example.com', created: at, modified: at, versionLabel: '1.0', stampedAt: at });
+    };
+    await sent('rs000001', new Date(t0 + 1000).toISOString(), { kind: 'team', group: 'SAFE-ALPHA', to: ['team@example.com'], cc: [], itemKeys: keys });
+    await sent('rs000002', new Date(t0 + 2000).toISOString(), { kind: 'held', reason: 'stale-import', group: null, to: [], cc: [], itemKeys: [] });
+    await sent('rs000003', new Date(t0 + 3000).toISOString(), { kind: 'other', group: null, to: [], cc: [], itemKeys: [] });
+  }, { folder: FOLDER, keys: rkeys });
+  await stampAll(a, FOLDER, ANNA);   // the setting counts from the admin; the flow's files already carry its stamp
+  await a.waitForTimeout(300);
+  await a.click('nav [data-tab=activity]'); await a.waitForTimeout(200);
+  const actText = await text(a, '#view');
+  assert.ok(actText.includes('Reminder sent to the team mailbox (2 accounts)'), 'Activity: team reminder text');
+  assert.ok(actText.includes('Reminders held: exports too old'), 'Activity: held text');
+  assert.ok(actText.includes('Reminder event (other)'), 'Activity: neutral text for an unknown kind');
+  await a.click('nav [data-tab=rotations]'); await a.fill('#q-rotations', 'vaultacc_'); await a.waitForTimeout(150);
+  { const heads = await a.$$eval('thead th', t => t.map(x => x.innerText.replace(/[▲▼]/g, '').trim())), li = heads.indexOf('Last reminded');
+    const cells = await a.$$eval('tbody tr', (r, i) => r.map(x => x.cells[i].innerText), li);
+    assert.ok(li >= 0 && cells.length === 2 && cells.every(t => t !== '—' && !/NaN|undefined|null/.test(t)), 'Last reminded is set on both items: ' + cells.join('|')); }
+  await a.fill('#q-rotations', '');
+
   assert.deepStrictEqual(errors, []);
   console.log('identity: ok');
   console.log('ERRORS:', errors.length ? errors : 'none');
