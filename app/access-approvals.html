@@ -2162,7 +2162,7 @@ function describeEvent(e) {
     case 'workspace_initialized': return `set up the workspace`;
     case 'approval_requested': return `sent ${what} to approvers (${(p.approverEmails || []).join(', ')})`;
     case 'approval_completed': return `${p.outcome === 'approved' ? 'approved' : 'rejected'} ${what} via Power Automate — ${(p.responses || []).map(r => (r.name || r.email) + ': ' + r.response).join('; ')}`;
-    case 'reminder_sent': return p.kind === 'team' ? `Reminder sent to the team mailbox (${list(p.itemKeys).length} accounts)` : p.kind === 'held' ? 'Reminders held: exports too old' : `Reminder event (${p.kind == null ? 'unknown' : p.kind})`;
+    case 'reminder_sent': return p.kind === 'team' ? `Reminder sent to the team mailbox (${list(p.itemKeys).length} account${list(p.itemKeys).length === 1 ? '' : 's'})` : p.kind === 'held' ? 'Reminders held: exports too old' : `Reminder event (${p.kind == null ? 'unknown' : p.kind})`;
     case 'settings_set': return `changed setting ${p.key} to ${typeof p.value === 'object' ? JSON.stringify(p.value) : p.value}`;
     case 'source_upsert': return `saved source ${p.name} (${p.kind})`;
     case 'source_remove': return `removed a source`;
@@ -2258,7 +2258,7 @@ function vGeneral() {
         <label for="s-req">Approvals needed</label><select id="s-req" data-setting="requiredApprovals">${[...new Set([1, 2, req])].map(n => `<option value="${n}" ${n === req ? 'selected' : ''}>${n === 1 ? '1 person' : n === 2 ? '2 people (four-eyes)' : n + ' people'}</option>`).join('')}</select>
       </div>
       <p class="hint" style="margin-top:.5rem">The last two are the Access Approvals workflow's; a change is a new version (Settings › Workflows) and applies to requests imported after it.</p>
-      <div class="actions" style="display:flex;justify-content:flex-end;margin-top:.75rem"><button class="btn primary" data-action="saveSettings">Save rules</button></div></div>
+    </div>
     <div class="card"><h2>Account aliases <small>join the same account across tools</small></h2>
       <div class="toolbar"><input type="text" id="al-a" placeholder="Name in an export, e.g. CEO LinkedIn"><span>→</span><input type="text" id="al-c" placeholder="Canonical name, e.g. @ceo_office"><button class="btn sm" data-action="addAlias">Add</button></div>
       ${Object.values(c.aliases).length ? `<table><tbody>${Object.values(c.aliases).map(a => `<tr><td>${esc(a.alias)}</td><td>→ <b>${esc(a.canonical)}</b></td><td><button class="btn sm" data-action="removeAlias" data-alias="${esc(a.alias)}">Remove</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">No aliases.</div>'}
@@ -2273,7 +2273,8 @@ function vGeneral() {
         <label for="s-rmail">Team mailbox</label><div><input id="s-rmail" type="text" style="width:100%" value="${esc(s.reminderTeamMailbox || '')}" data-setting="reminderTeamMailbox" placeholder="e.g. team@example.com"><div class="hint">The weekly reminder goes here, grouped by safe. Several addresses: separate with commas.</div></div>
         <label>Recipients</label><div>Team mailbox</div>
       </div>
-      <div class="actions" style="display:flex;justify-content:flex-end;margin-top:.75rem"><button class="btn primary" data-action="saveSettings">Save reminder settings</button></div></div>`;
+    </div>
+  <div class="actions" style="display:flex;justify-content:flex-end;margin-top:.75rem"><button class="btn primary" data-action="saveSettings">Save settings</button></div>`;
 }
 
 /* ---------- settings › workflows (spec 5.5) ---------- */
