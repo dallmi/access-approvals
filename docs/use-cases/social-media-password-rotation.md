@@ -105,6 +105,8 @@ Adds R2, R4 and R6 (mail to the community's Access Admins, following changes), *
 - Found, but only by community name → a small mapping table SAFE → community in the tool.
 - Not found → B cannot tell who administers which account. Stage 2 then needs the onboarding sheet or an extract from CyberArk's team.
 
+Prompt for the agent on the work machine that answers these checks on the real files (counts and patterns only, no personal data): [`work-agent-prompt-excel-checks.md`](work-agent-prompt-excel-checks.md).
+
 ## The join that everything depends on: SAFE ↔ community ↔ PWADM
 
 Three ways, in order of preference:
