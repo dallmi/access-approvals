@@ -1,6 +1,6 @@
 // Pure helpers: no DOM, no clock. Time comes in as `now: Date`.
 export const DAY = 864e5;
-export const DEFAULT_SETTINGS = { defaultRotationDays: 90, platformRotationDays: {}, dueSoonDays: 30, warnDays: 7, staleAfterDays: 7, requiredApprovals: 1, oldRequestDays: 7, approvalMode: 'tool', baselineDaysToDecision: null };
+export const DEFAULT_SETTINGS = { defaultRotationDays: 90, platformRotationDays: {}, dueSoonDays: 30, warnDays: 7, staleAfterDays: 7, requiredApprovals: 1, oldRequestDays: 7, approvalMode: 'tool', baselineDaysToDecision: null, reminderLeadDays: 30, reminderMaxImportAgeDays: 14, reminderTeamMailbox: '', reminderRecipients: 'team' };
 // Checked in this order: "awaiting approval" must count as pending, not approved.
 export const STATUS_RULES = [
   ['pending', /\b(pending|awaiting|waiting|wartet|in (progress|review|bearbeitung|prüfung)|open|offen|requested|submitted|new|neu|draft|on hold)\b/],

@@ -37,6 +37,8 @@ function reduceView(view) {
 
 // The whole digest is compared. `metrics` (spec 5.11, plan 2 task 3) came after the capture: it is the only key the
 // golden digest gained, added to demo.json from core/metrics.js on the golden events; every earlier field is unchanged.
+// `rotationReminders` (plan 5, task 2) is the second: added to demo.json from core/reminders.js on the golden events
+// (the demo has no safe column, so one group with safe null); every earlier field, `metrics` included, is unchanged.
 function reduceDigest(digest) { return JSON.parse(JSON.stringify(digest)); }
 
 module.exports = { reduceView, reduceDigest, reduceItem };

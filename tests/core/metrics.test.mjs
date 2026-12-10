@@ -166,7 +166,7 @@ test('digest keeps its fields', () => {
   const { c, view } = world([decide('d1', at('2026-03-03'), 'REQ-1', 'marc')], [rec('REQ-1', '2026-03-01')]);
   const d = buildDigest(c, view, NOW, 'Anna Keller');
   const before = ['generatedAt', 'generatedBy', 'settings', 'rotations', 'pendingRequests', 'expiringAccess', 'staleSources', 'teamEmails'];
-  assert.deepEqual(Object.keys(d), [...before, 'metrics']);
+  assert.deepEqual(Object.keys(d), [...before, 'metrics', 'rotationReminders']);
   assert.deepEqual(d.metrics, metrics(c, view, NOW));
 });
 

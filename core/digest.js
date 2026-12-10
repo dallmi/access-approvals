@@ -1,6 +1,7 @@
 import { norm } from './util.js';
 import { peopleWithRoles } from './access.js';
 import { metrics } from './metrics.js';
+import { rotationReminders } from './reminders.js';
 
 export function approverEmailsFor(c, req) {
   const exclude = new Set([req.requestedFor, req.requestedBy].filter(Boolean).map(norm));
@@ -22,6 +23,7 @@ export function buildDigest(c, v, now, by) {
     staleSources: v.sources.filter(x => x.stale).map(x => ({ name: x.src.name, lastImport: x.latest ? x.latest.importedAt : '', ageDays: x.ageDays })),
     teamEmails: Object.values(c.people).map(p => p.email).filter(Boolean),
     // spec 5.11: new data goes into a new key, every field above stays as it was
-    metrics: metrics(c, v, now)
+    metrics: metrics(c, v, now),
+    rotationReminders: rotationReminders(c, v, now)
   };
 }

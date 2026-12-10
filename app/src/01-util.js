@@ -19,7 +19,8 @@ const KINDS = {
     ['lastRotated', 'Last rotated', 'date', ['lastrotated', 'lastrotation', 'passwordlastchanged', 'passwordlastset', 'lastchanged', 'lastreset', 'letzterotation', 'changed']],
     ['nextDue', 'Next due', 'date', ['nextdue', 'nextrotation', 'rotationdue', 'duedate', 'due', 'nachsterotation', 'naechsterotation', 'faellig', 'falligkeit', 'expires', 'expiry']],
     ['status', 'Status', 'text', ['status', 'state', 'zustand']],
-    ['sourceRef', 'Source ID', 'text', ['objectid', 'id', 'ref', 'reference', 'key']]
+    ['sourceRef', 'Source ID', 'text', ['objectid', 'id', 'ref', 'reference', 'key']],
+    ['safe', 'Safe', 'text', ['safe', 'vault', 'folder', 'container']]
   ]},
   request: { label: 'Requests', single: 'Request', fields: [
     ['requestId', 'Request ID', 'text', ['requestid', 'request', 'requestno', 'ticket', 'ticketid', 'number', 'id', 'antrag']],
