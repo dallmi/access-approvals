@@ -42,7 +42,8 @@ This prototype becomes the first workflow of the **Approval Desk**, one approval
 | `fallback-lists/` | Fallback: Microsoft Lists + Power Automate, if the diagnostic shows that folder access is blocked |
 | `docs/data-model.md` | Shared data model (fields, statuses, roles, files in the folder) |
 | `docs/use-cases/social-media-password-rotation.md` | **Use case 1:** password-rotation reminders for the social-media accounts in CyberArk, with Access Admins from AGNES. Requirements, the two real exports (columns only) and what the tool can do with them |
-| `samples/` | Invented sample exports (CSV with a title row and German dates, JSON, XLSX) for trying the import |
+| `power-automate/rotation-reminder-flow.md` | Power Automate flow: weekly rotation reminders to the team's shared mailbox, grouped by safe, with a send log (stage 1 of use case 1) |
+| `samples/` | Invented sample exports (CSV with a title row and German dates, JSON, XLSX, a 26-column vault export) for trying the import |
 | `install_access_approvals.py` | **Copy-paste installer** for the work machine (generated, do not edit) |
 | `scripts/build_installer.py` | Builds the installer from the project files; `--check` reports if it is outdated |
 | `tests/` | Browser tests (Playwright) incl. a local stand-in for the SharePoint REST API — see `tests/README.md` |
@@ -100,6 +101,10 @@ The lists mode has two advantages: changes arrive within 15 seconds without OneD
 ### Workflows (Settings › Workflows)
 
 Per workflow: the stages with the roles that may decide (request type × platform), required approvals, separation-of-duty switches, approval mode, **Save as vN** (a new version; requests imported before keep theirs), the version history with a field-by-field diff, and **Who could approve?** for a current request. Read-only for non-admins. Only definition changes are versioned; role grants live on the roles, apply at once (also to requests in flight) and are audited in Activity.
+
+### Rotation reminders (stage 1, Plan 5)
+
+Password-rotation reminders for a team that works from a global vault export: the import wizard keeps only the team's rows (**row filter** per source), rotations carry a **Safe**, and a weekly flow mails the team's shared mailbox the accounts due within the lead time or overdue, grouped by safe, and logs each mail (Last reminded, Activity). Reminders hold when the export is older than 14 days. Settings are under Settings › General › Rotation reminders. See [`docs/use-cases/social-media-password-rotation.md`](docs/use-cases/social-media-password-rotation.md) (with the go-live checklist), [`power-automate/rotation-reminder-flow.md`](power-automate/rotation-reminder-flow.md) and the invented sample `samples/sample-vault-rotations.csv`.
 
 ## Tested (2026-12-08, Chromium, automated)
 

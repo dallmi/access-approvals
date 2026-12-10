@@ -69,7 +69,8 @@ This prototype becomes the first workflow of the **Approval Desk**, one approval
 | `fallback-lists/` | Fallback: Microsoft Lists + Power Automate, if the diagnostic shows that folder access is blocked |
 | `docs/data-model.md` | Shared data model (fields, statuses, roles, files in the folder) |
 | `docs/use-cases/social-media-password-rotation.md` | **Use case 1:** password-rotation reminders for the social-media accounts in CyberArk, with Access Admins from AGNES. Requirements, the two real exports (columns only) and what the tool can do with them |
-| `samples/` | Invented sample exports (CSV with a title row and German dates, JSON, XLSX) for trying the import |
+| `power-automate/rotation-reminder-flow.md` | Power Automate flow: weekly rotation reminders to the team's shared mailbox, grouped by safe, with a send log (stage 1 of use case 1) |
+| `samples/` | Invented sample exports (CSV with a title row and German dates, JSON, XLSX, a 26-column vault export) for trying the import |
 | `install_access_approvals.py` | **Copy-paste installer** for the work machine (generated, do not edit) |
 | `scripts/build_installer.py` | Builds the installer from the project files; `--check` reports if it is outdated |
 | `tests/` | Browser tests (Playwright) incl. a local stand-in for the SharePoint REST API \u2014 see `tests/README.md` |
@@ -127,6 +128,10 @@ The lists mode has two advantages: changes arrive within 15 seconds without OneD
 ### Workflows (Settings \u203a Workflows)
 
 Per workflow: the stages with the roles that may decide (request type \u00d7 platform), required approvals, separation-of-duty switches, approval mode, **Save as vN** (a new version; requests imported before keep theirs), the version history with a field-by-field diff, and **Who could approve?** for a current request. Read-only for non-admins. Only definition changes are versioned; role grants live on the roles, apply at once (also to requests in flight) and are audited in Activity.
+
+### Rotation reminders (stage 1, Plan 5)
+
+Password-rotation reminders for a team that works from a global vault export: the import wizard keeps only the team's rows (**row filter** per source), rotations carry a **Safe**, and a weekly flow mails the team's shared mailbox the accounts due within the lead time or overdue, grouped by safe, and logs each mail (Last reminded, Activity). Reminders hold when the export is older than 14 days. Settings are under Settings \u203a General \u203a Rotation reminders. See [`docs/use-cases/social-media-password-rotation.md`](docs/use-cases/social-media-password-rotation.md) (with the go-live checklist), [`power-automate/rotation-reminder-flow.md`](power-automate/rotation-reminder-flow.md) and the invented sample `samples/sample-vault-rotations.csv`.
 
 ## Tested (2026-12-08, Chromium, automated)
 
@@ -5574,6 +5579,7 @@ The tool **never stores passwords or secrets**. It tracks metadata only: who has
 | `nextDue` | date | one of the two | If missing: `lastRotated` + rotation interval |
 | `status` | text | no | Raw status from the source |
 | `sourceRef` | text | no | ID in the source tool |
+| `safe` | text | no | Vault safe of the account (reminders are grouped by it) |
 
 ### Request \u2014 "which access requests wait for approval?"
 
@@ -5618,10 +5624,10 @@ The tool **never stores passwords or secrets**. It tracks metadata only: who has
 |---|---|
 | **Person** | `id`, `name`, `email`, `roles[]` (role ids; `admin` = may change the configuration). Anyone holding a role needs an e-mail: the sign-in is matched by it (`execute` refuses a `person_upsert` with roles and no e-mail) |
 | **Role** | `id`, `name`, `description`, `grants[]` \u2014 each grant `{ workflow, stage?, match: { <item field>: "*" \\| [values] }, missing? }` lets holders decide items of that workflow stage whose fields match (`missing: "match"`: an item without the field matches too). Older roles carry `requestTypes[]`/`platforms[]` (`*` = all) instead; replay turns them into one Access Approvals grant (`decide` stage, request type \u00d7 platform). The tool keeps both: grants decide, the two lists mirror the Access Approvals grant |
-| **Settings** | `defaultRotationDays` (90), `platformRotationDays` (map), `dueSoonDays` (30), `warnDays` (7), `staleAfterDays` (7), `requiredApprovals` (1 or 2), `flowAccounts` (e-mails of the account(s) the Power Automate flows run under; only result files created by them count), `baselineDaysToDecision` (`null`; days a decision took in the e-mail process before the tool, entered by hand and shown next to the measured median in the metrics) |
+| **Settings** | `defaultRotationDays` (90), `platformRotationDays` (map), `dueSoonDays` (30), `warnDays` (7), `staleAfterDays` (7), `requiredApprovals` (1 or 2), `flowAccounts` (e-mails of the account(s) the Power Automate flows run under; only result files created by them count), `reminderLeadDays` (30), `reminderMaxImportAgeDays` (14), `reminderTeamMailbox` (e-mail address(es) of the team's shared mailbox; empty by default), `baselineDaysToDecision` (`null`; days a decision took in the e-mail process before the tool, entered by hand and shown next to the measured median in the metrics) |
 | **Workflow** | definition `{ id, name, origin, kinds[], stages: [{ id, name, required }], approvalMode: "tool" \\| "flow" (optional; any other value is a definition error), sod: { noSelfDecision, onePersonOneStage, distinctApprovers } }`. Version 1 is bundled from `workflows/*.json`; every applied `workflow_upsert` (and the older settings `requiredApprovals`/`approvalMode`, which change the Access Approvals definition) adds a version with author and time. An item pins the version current at its import's rule time ("items in flight keep their version"). Role grants live on the roles, not in the definition: a grant change applies immediately, also to items in flight, and is audited in Activity, not in the version history |
 | **Alias** | `alias` \u2192 `canonical` account name (joins the same account across tools) |
-| **Source** | `id`, `name`, `kind` (rotation/request/access), `headers[]`, `mapping` (field \u2192 column), `dateFormat`, `statusMap` (raw \u2192 normalized), `staleAfterDays` |
+| **Source** | `id`, `name`, `kind` (rotation/request/access), `headers[]`, `mapping` (field \u2192 column), `rowFilter` (optional list of conditions `{ column, op, value }`, op one of `equals`, `not`, `prefix`, `contains`, `is-true`, `is-false`; all must hold; a column missing from the export blocks the import), `dateFormat`, `statusMap` (raw \u2192 normalized), `staleAfterDays` |
 
 Built-in role **Admin** (`admin`): always present, cannot be removed or redefined, grants no decisions, only the right to write configuration events.
 
@@ -5649,7 +5655,7 @@ Default roles (editable): **Social Media Lead** (all types, all platforms), **Se
   stamps/_bootstrap.json              first admins { "admins": [{ email, from?, until? }] }, written by the site owner
 ```
 
-Event: `{ id, type, at, by, payload, actor? }`. `actor` is written only by agents (the MCP server in `mcp/`): `{ kind: "agent", name, for }`, `for` being the id of the person the agent acts for. `by` then reads `<agent name> (for <person name>)`. The field is informational; who counts is decided by the stamp's sign-in, as for every event. Types: `workspace_initialized` (payload `{}`, written as the first event into a folder without event files; in stamp mode a marker only, it grants nothing), `settings_set`, `workflow_upsert` (payload = a workflow definition; a new version), `source_upsert`, `source_remove`, `person_upsert`, `person_remove`, `role_upsert`, `role_remove`, `alias_set`, `alias_remove`, `note_added`, `item_assigned`, `decision_recorded`, `approval_requested` (sent to the Power Automate approval flow), `approval_completed` (written by that flow).
+Event: `{ id, type, at, by, payload, actor? }`. `actor` is written only by agents (the MCP server in `mcp/`): `{ kind: "agent", name, for }`, `for` being the id of the person the agent acts for. `by` then reads `<agent name> (for <person name>)`. The field is informational; who counts is decided by the stamp's sign-in, as for every event. Types: `workspace_initialized` (payload `{}`, written as the first event into a folder without event files; in stamp mode a marker only, it grants nothing), `settings_set`, `workflow_upsert` (payload = a workflow definition; a new version), `source_upsert`, `source_remove`, `person_upsert`, `person_remove`, `role_upsert`, `role_remove`, `alias_set`, `alias_remove`, `note_added`, `item_assigned`, `decision_recorded`, `approval_requested` (sent to the Power Automate approval flow), `approval_completed` (written by that flow), `reminder_sent` (the send log of the rotation-reminder flow, payload `{ kind: "team" | "held", group, to[], cc[], itemKeys[] }`; valid only from a flow account or in demo mode, never a command: `execute` refuses it; it sets Last reminded on its items).
 
 Import snapshot: `{ id, sourceId, sourceName, kind, importedAt, importedBy, fileName, rowCount, records[] }`.
 
@@ -5747,6 +5753,8 @@ Only possible when SharePoint itself serves the tool page (diagnostic Section 2)
   "expiringAccess": [ { "person": "", "account": "", "platform": "", "accessRole": "", "expiresAt": "", "daysLeft": 12, "bucket": "month" } ],
   "staleSources": [ { "name": "", "lastImport": "", "ageDays": 10 } ],
   "teamEmails": [""],
+  "rotationReminders": { "mode": "team", "leadDays": 30, "maxImportAgeDays": 14, "teamMailbox": [""], "freshUntil": "2026-12-22", "feedingSources": [ { "name": "", "kind": "rotation", "lastImport": "", "freshUntil": "" } ],
+    "groups": [ { "safe": "", "community": null, "to": [], "noAdmins": false, "accounts": [ { "key": "", "account": "", "platform": "", "safe": "", "nextDue": "2026-12-14", "daysLeft": 0, "status": "", "statusRaw": "" } ] } ], "accounts": [] },
   "metrics": { "workflow": "access-approvals", "period": { "from": "2026-09-09", "to": "2026-12-08", "days": 90 },
     "decided": { "total": 12, "approved": 10, "rejected": 2, "viaFlow": 7, "viaTool": 5 },
     "daysToDecision": { "median": 2, "p90": 6, "baseline": 5 },
@@ -5757,14 +5765,14 @@ Only possible when SharePoint itself serves the tool page (diagnostic Section 2)
 }
 ```
 
-`metrics` (spec 5.11, `core/metrics.js`) is a new key; every field above it stays as it was. Only items of the workflow `access-approvals` count (an item's workflow comes from its source). A request is decided by the counted entry that made its tally (of the definition version it pinned) reach the required approvals, or by the first counted rejection; that entry's `at` is the close time and its `via` (`tool` or `flow`) feeds `viaTool`/`viaFlow`. `daysToDecision` is in whole days from `requestedAt` to the close date (none without `requestedAt`). `openByAge` counts pending requests not decided here by age in days; a request without a readable `requestedAt` is in no bucket. `peopleInvolved` = distinct people in `State.touch` of the decided requests.
+`rotationReminders` (Plan 5, `core/reminders.js`) is a new key for the weekly rotation-reminder flow: `freshUntil` is the latest import date plus `maxImportAgeDays`, taken as the oldest over all sources of kind rotation (none: `null`; the flow then holds the reminders); `groups` are by safe in code order (accounts without a safe last), accounts by due date; `accounts` is the flat list. `metrics` (spec 5.11, `core/metrics.js`) is a new key; every field above it stays as it was. Only items of the workflow `access-approvals` count (an item's workflow comes from its source). A request is decided by the counted entry that made its tally (of the definition version it pinned) reach the required approvals, or by the first counted rejection; that entry's `at` is the close time and its `via` (`tool` or `flow`) feeds `viaTool`/`viaFlow`. `daysToDecision` is in whole days from `requestedAt` to the close date (none without `requestedAt`). `openByAge` counts pending requests not decided here by age in days; a request without a readable `requestedAt` is in no bucket. `peopleInvolved` = distinct people in `State.touch` of the decided requests.
 
 State fields the metrics read: `State.counted[itemKey] = [{ byId, decision, stage, via, eventId, at }]`, the counted decisions and flow responses in pass order, `at` being the rule time (stamp `created` when verified, else the event's `at`); `State.touch[itemKey] = [{ personId, at }]`, everyone who took part in the item: notes and assignments with a verified (or demo) sign-in, valid `approval_requested`, counted decisions and flow responses; the person is the verified signer's person id (its e-mail when no person carries it), in demo mode the named person or else the label.
 '''
 
 FILES['docs/use-cases/social-media-password-rotation.md'] = '''# Use case 1: Password-rotation reminders for social-media accounts
 
-Status: 2026-12-10, analysis. No code yet. Sources: requirements from the e-mail thread with the governance team, and the column catalogue of two real exports, read on the work machine. No values from those exports are stored here.
+Status: 2026-12-10. Stage 1 (CyberArk download alone, team mailbox) is implemented in Plan 5 on branch `approval-desk-plan-5`; stage 2 (plus AGNES, per community) is not built and waits for the AGNES join check. Sources: requirements from the e-mail thread with the governance team, and the column catalogue of two real exports, read on the work machine. No values from those exports are stored here.
 
 ## In one paragraph
 
@@ -5870,6 +5878,30 @@ Adds R2, R4 and R6 (mail to the community's Access Admins, following changes), *
 - Not found \u2192 B cannot tell who administers which account. Stage 2 then needs the onboarding sheet or an extract from CyberArk's team.
 
 Prompt for the agent on the work machine that answers these checks on the real files (counts and patterns only, no personal data): [`work-agent-prompt-excel-checks.md`](work-agent-prompt-excel-checks.md).
+
+## Stage 1 implemented in Plan 5
+
+Stage 1 is built (Plan 5, Tasks 1-5, 2026-12-10). What the tool does with the CyberArk download alone:
+
+- **Row filter per source** (import wizard, step 4). Conditions `equals`, `is not`, `starts with`, `contains`, `is yes / true`, `is no / false / empty`; all must hold. A filter column that is missing or blank in the export blocks the import (nothing slips through unfiltered). The filter is saved with the source and pre-filled on the next import.
+- **Safe field** on rotations (mapping `Safe` <- `SAFE`); the Rotations tab has a Safe column, a Safe filter and a Last reminded column.
+- **Settings > General > Rotation reminders**: `reminderLeadDays` (remind from this many days before due, default 30), `reminderMaxImportAgeDays` (hold reminders when an import is older, default 14), `reminderTeamMailbox` (the team's shared mailbox; empty by default, never preset). One *Save settings* button covers both cards.
+- **Digest key `rotationReminders`**: mode `team`, `teamMailbox`, `leadDays`, `freshUntil` (latest import date + 14 days, the oldest of all feeding sources), `feedingSources`, `groups` by safe in safe order, and the flat `accounts`.
+- **Weekly flow** `power-automate/rotation-reminder-flow.md` (definition `power-automate/definitions/rotation-reminder.json`): every Monday one mail to the team mailbox, grouped by safe, with safe, account, due date and days left or overdue, CyberArk's own `RotationComplianceStatus` shown as is. Without a team mailbox it falls back to the digest's `teamEmails`. From a stale import it sends a warning to the team instead of reminders.
+- **Send log**: the flow writes a `reminder_sent` event per mail; it shows in Activity and fills Last reminded. The tool shows a banner on the Overview while reminders are on hold.
+- Reminder cadence and stop rule: first reminder at the lead time, then every Monday, also while overdue, until the next import shows a new due date.
+
+An invented sample with the 26 catalogue columns is in `samples/sample-vault-rotations.csv`. The browser test `stage 1 end to end with the sample` imports it with the filter `Team equals Social Media`, `SAFE starts with SM-`, `Deleted is no / false / empty` and checks the digest.
+
+### Go-live checklist (stage 1)
+
+Real values never go into the repository. Each value is set in the tool or the flow on the work machine.
+
+1. **Filter values** for `Team`, `SAFE` and `Deleted`: import wizard, step 4 (row filter). Read the real values from the export on the work machine, then check the preview (rows kept / filtered out) before committing. No UNIX, Windows or router rows may be kept.
+2. **Date format** of `LASTMODIFIEDDATE` and `RotationTargetDate`: import wizard, date format. Check that the preview reports no unreadable dates.
+3. **Team mailbox**: Settings > General > Rotation reminders > Team mailbox.
+4. **Flow account**: add the account the reminder flow runs under in Settings > Workflows > Flow accounts, and add the flow to the flow factory list; without it the send log is ignored.
+5. **Who exports weekly, before Monday**: name one person and a weekday; an export older than 14 days holds the reminders.
 
 ## The join that everything depends on: SAFE \u2194 community \u2194 PWADM
 
@@ -10003,6 +10035,23 @@ FILES['samples/sample-requests.json'] = '''{
   }
  ]
 }'''
+
+FILES['samples/sample-vault-rotations.csv'] = '''VAULTID,SAFE,FOLDER,NAME (Click to open in CyberArk),DEVICETYPE,POLICYID,ADDRESS,USERNAME,USER,APPROVER,Team,Subteam,RotationComplianceStatus,CPMApplicable,CPMHealthStatus,CPMSTATUS,Deleted,DaysBeforeDeletion,INKA,NEWTON_ID,COMMENT,LASTMODIFIEDBY,LASTMODIFIEDDATE,RotationTargetDays,RotationTargetDate,DaysUntilRotationDue
+V1001,SM-101-a,Root,PasswordWallet-linkedin.com-1001,WinDomain,POL-180,linkedin.com,demo.brand.global,VAULT_SM-101-a_USERS,VAULT_SM-101-a_APPROVERS,Social Media,Brand Channels,Rotation Expired,FALSE,,,FALSE,,,,,svc-onboard,2026-06-07,180,2026-12-04,-10
+V1002,SM-101-a,Root,PasswordWallet-instagram.com-1002,WinDomain,POL-180,instagram.com,demo.brand.visuals,VAULT_SM-101-a_USERS,VAULT_SM-101-a_APPROVERS,Social Media,Brand Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,jdoe,2026-06-20,180,2026-12-17,3
+V1003,SM-101-a,Root,PasswordWallet-x.com-1003,WinDomain,POL-180,x.com,demo.brand.news,VAULT_SM-101-a_USERS,VAULT_SM-101-a_APPROVERS,Social Media,Brand Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,jdoe,2026-07-12,180,2027-01-08,25
+V1004,SM-101-b,Root,PasswordWallet-tiktok.com-1004,WinDomain,POL-180,tiktok.com,demo.brand.clips,VAULT_SM-101-b_USERS,VAULT_SM-101-b_APPROVERS,Social Media,Brand Channels,Non-Compliant - Not rotated by a Human nor CyberArk,FALSE,,,FALSE,,,,,svc-onboard,2026-06-15,180,2026-12-12,-2
+V1005,SM-101-b,Root,PasswordWallet-linkedin.com-1005,WinDomain,POL-180,linkedin.com,demo.brand.careers,VAULT_SM-101-b_USERS,VAULT_SM-101-b_APPROVERS,Social Media,Brand Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,asample,2026-08-16,180,2027-02-12,60
+V1006,SM-102-a,Root,PasswordWallet-wechat.com-1006,WinDomain,POL-180,wechat.com,demo.region.east,VAULT_SM-102-a_USERS,VAULT_SM-102-a_APPROVERS,Social Media,Regional Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,asample,2026-07-01,180,2026-12-28,14
+V1007,SM-102-a,Root,PasswordWallet-instagram.com-1007,WinDomain,POL-180,instagram.com,demo.region.west,VAULT_SM-102-a_USERS,VAULT_SM-102-a_APPROVERS,Social Media,Regional Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,jdoe,2026-07-25,180,2027-01-21,38
+V1008,SM-102-a,Root,PasswordWallet-x.com-1008,WinDomain,POL-180,x.com,demo.region.old,VAULT_SM-102-a_USERS,VAULT_SM-102-a_APPROVERS,Social Media,Regional Channels,Rotation Expired,FALSE,,,TRUE,30,,,,svc-onboard,2026-06-11,180,2026-12-08,-6
+V1009,SM-103-a,Root,PasswordWallet-linkedin.com-1009,WinDomain,POL-180,linkedin.com,demo.exec.one,VAULT_SM-103-a_USERS,VAULT_SM-103-a_APPROVERS,Social Media,Executive Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,asample,2026-06-24,180,2026-12-21,7
+V1010,SM-103-a,Root,PasswordWallet-x.com-1010,WinDomain,POL-90,x.com,demo.exec.two,VAULT_SM-103-a_USERS,VAULT_SM-103-a_APPROVERS,Social Media,Executive Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,svc-onboard,2026-10-30,90,2027-01-28,45
+V1011,WIN-300-a,Root,PasswordWallet-intranet.example.com-1011,WinDomain,POL-180,intranet.example.com,demo.tools.admin,VAULT_WIN-300-a_USERS,VAULT_WIN-300-a_APPROVERS,Social Media,Shared Tools,Not Expiring Yet,FALSE,,,FALSE,,,,,jdoe,2026-06-22,180,2026-12-19,5
+V1012,SM-101-a,Root,PasswordWallet-linkedin.com-1012,WinDomain,POL-180,linkedin.com,demo.web.shared,VAULT_SM-101-a_USERS,VAULT_SM-101-a_APPROVERS,Brand Digital,Web,Not Expiring Yet,FALSE,,,FALSE,,,,,asample,2026-06-26,180,2026-12-23,9
+V1013,UX-200-a,Root,PasswordWallet-host-01.example.com-1013,UnixSSH,POL-90,host-01.example.com,demo.srv.root,VAULT_UX-200-a_USERS,VAULT_UX-200-a_APPROVERS,Infrastructure,Servers,Rotation Expired,FALSE,,,FALSE,,,,,svc-cpm,2026-09-07,90,2026-12-06,-8
+V1014,UX-200-a,Root,PasswordWallet-host-02.example.com-1014,UnixSSH,POL-90,host-02.example.com,demo.srv.backup,VAULT_UX-200-a_USERS,VAULT_UX-200-a_APPROVERS,Infrastructure,Servers,Not Expiring Yet,FALSE,,,FALSE,,,,,svc-cpm,2026-10-15,90,2027-01-13,30
+'''
 
 BINARY['fallback-lists/excel-template/AA_Access.xlsx'] = (
     "UEsDBBQAAAAIACqViF1Gx01IlQAAAM0AAAAQAAAAZG9jUHJvcHMvYXBwLnhtbE3PTQvCMAwG4L9S"

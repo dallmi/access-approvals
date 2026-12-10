@@ -145,6 +145,48 @@ const log = (...a) => console.log(...a);
     must(!/NaN|undefined|null/.test(bn), 'banner: no NaN/undefined/null');
     await g.close();
   }
+  // ---- stage 1 end to end with the sample: filter, import, team mailbox, digest (plan 5) ----
+  {
+    const e = await browser.newPage({ viewport: { width: 1360, height: 900 } }); watch(e, 'demo-stage1');
+    await e.goto('file://' + APP + '#golden'); await e.click('[data-action=demo]'); await e.waitForTimeout(300);
+    await e.click('nav [data-tab=import]');
+    await e.setInputFiles('#fileIn', S + 'sample-vault-rotations.csv'); await e.waitForTimeout(500);
+    await e.fill('[data-wiz=newName]', 'Vault export');
+    const map = { account: 'USERNAME', platform: 'ADDRESS', safe: 'SAFE', lastRotated: 'LASTMODIFIEDDATE', nextDue: 'RotationTargetDate', status: 'RotationComplianceStatus', sourceRef: 'NAME (Click to open in CyberArk)' };
+    for (const [k, h] of Object.entries(map)) { await e.selectOption('[data-map=' + k + ']', h); }
+    for (const [col, op, val] of [['Team', 'equals', 'Social Media'], ['SAFE', 'prefix', 'SM-'], ['Deleted', 'is-false', '']]) {
+      await e.click('[data-action=rfAdd]'); await e.waitForTimeout(100);
+      const i = (await e.$$('[data-rf=column]')).length - 1;
+      await e.selectOption('[data-rf=column][data-i="' + i + '"]', col); await e.waitForTimeout(100);
+      await e.selectOption('[data-rf=op][data-i="' + i + '"]', op); await e.waitForTimeout(100);
+      if (val) { await e.fill('[data-rf=value][data-i="' + i + '"]', val); await e.press('[data-rf=value][data-i="' + i + '"]', 'Tab'); await e.waitForTimeout(100); }
+    }
+    const mt = await e.$eval('#modal', m => m.innerText);
+    must(/9 rows kept, 5 filtered out/.test(mt), 'stage 1: the filter preview: ' + mt.slice(-500));
+    await e.click('[data-action=wizCommit]'); await e.waitForTimeout(500);
+    await e.click('nav [data-tab=settings]');
+    await e.fill('[data-setting=reminderTeamMailbox]', 'social-team@example.com');
+    await e.click('[data-action=saveSettings]'); await e.waitForTimeout(300);
+    const rr = await e.evaluate(() => window.__aa.buildDigest().rotationReminders);
+    const smGroups = rr.groups.filter(g => g.safe && /^SM-/.test(g.safe));
+    must(JSON.stringify(smGroups.map(g => g.safe)) === '["SM-101-a","SM-101-b","SM-102-a","SM-103-a"]', 'stage 1: groups in safe order: ' + JSON.stringify(smGroups.map(g => g.safe)));
+    must(!rr.groups.some(g => g.safe && !/^SM-/.test(g.safe)), 'stage 1: no non-SM safe in the digest: ' + JSON.stringify(rr.groups.map(g => g.safe)));
+    const sample = rr.accounts.filter(a => a.safe);
+    must(sample.length === 9, 'stage 1: nine SM accounts: ' + sample.length);
+    must(!sample.some(a => a.account === 'demo.region.old'), 'stage 1: the deleted row is absent');
+    must(!sample.some(a => /demo\.(web|srv|tools)\./.test(a.account)), 'stage 1: other teams and non-social safes are absent');
+    must(sample.every(a => a.nextDue && typeof a.daysLeft === 'number' && a.status), 'stage 1: every account has due date, days left and status');
+    must(sample.find(a => a.account === 'demo.brand.global').status === 'Rotation Expired' && sample.find(a => a.account === 'demo.brand.visuals').status === 'Not Expiring Yet', 'stage 1: CyberArk status passes through as is');
+    must(JSON.stringify(rr.teamMailbox) === '["social-team@example.com"]', 'stage 1: teamMailbox is set: ' + JSON.stringify(rr.teamMailbox));
+    must(rr.mode === 'team', 'stage 1: mode is team');
+    const imp = await e.evaluate(() => window.__aa.data.imports.filter(i => i.sourceName === 'Vault export').map(i => i.importedAt));
+    must(imp.length === 1, 'stage 1: one import of the sample');
+    const exp = new Date(new Date(imp[0]).getTime() + 14 * 864e5).toISOString().slice(0, 10);
+    const feed = rr.feedingSources.find(x => x.name === 'Vault export');
+    must(feed && feed.freshUntil === exp, 'stage 1: the source freshUntil is the import date + 14 days: ' + (feed && feed.freshUntil) + ' vs ' + exp);
+    must(rr.freshUntil && rr.freshUntil <= exp, 'stage 1: digest freshUntil is the oldest source freshUntil (at most ' + exp + '): ' + rr.freshUntil);
+    await e.close();
+  }
   // ---------- FOLDER MODE (OPFS stands in for the synced folder) ----------
   const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
   await ctx.addInitScript(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('shared', { create: true }); });

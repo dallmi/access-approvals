@@ -1,6 +1,6 @@
 # Use case 1: Password-rotation reminders for social-media accounts
 
-Status: 2026-12-10, analysis. No code yet. Sources: requirements from the e-mail thread with the governance team, and the column catalogue of two real exports, read on the work machine. No values from those exports are stored here.
+Status: 2026-12-10. Stage 1 (CyberArk download alone, team mailbox) is implemented in Plan 5 on branch `approval-desk-plan-5`; stage 2 (plus AGNES, per community) is not built and waits for the AGNES join check. Sources: requirements from the e-mail thread with the governance team, and the column catalogue of two real exports, read on the work machine. No values from those exports are stored here.
 
 ## In one paragraph
 
@@ -106,6 +106,30 @@ Adds R2, R4 and R6 (mail to the community's Access Admins, following changes), *
 - Not found → B cannot tell who administers which account. Stage 2 then needs the onboarding sheet or an extract from CyberArk's team.
 
 Prompt for the agent on the work machine that answers these checks on the real files (counts and patterns only, no personal data): [`work-agent-prompt-excel-checks.md`](work-agent-prompt-excel-checks.md).
+
+## Stage 1 implemented in Plan 5
+
+Stage 1 is built (Plan 5, Tasks 1-5, 2026-12-10). What the tool does with the CyberArk download alone:
+
+- **Row filter per source** (import wizard, step 4). Conditions `equals`, `is not`, `starts with`, `contains`, `is yes / true`, `is no / false / empty`; all must hold. A filter column that is missing or blank in the export blocks the import (nothing slips through unfiltered). The filter is saved with the source and pre-filled on the next import.
+- **Safe field** on rotations (mapping `Safe` <- `SAFE`); the Rotations tab has a Safe column, a Safe filter and a Last reminded column.
+- **Settings > General > Rotation reminders**: `reminderLeadDays` (remind from this many days before due, default 30), `reminderMaxImportAgeDays` (hold reminders when an import is older, default 14), `reminderTeamMailbox` (the team's shared mailbox; empty by default, never preset). One *Save settings* button covers both cards.
+- **Digest key `rotationReminders`**: mode `team`, `teamMailbox`, `leadDays`, `freshUntil` (latest import date + 14 days, the oldest of all feeding sources), `feedingSources`, `groups` by safe in safe order, and the flat `accounts`.
+- **Weekly flow** `power-automate/rotation-reminder-flow.md` (definition `power-automate/definitions/rotation-reminder.json`): every Monday one mail to the team mailbox, grouped by safe, with safe, account, due date and days left or overdue, CyberArk's own `RotationComplianceStatus` shown as is. Without a team mailbox it falls back to the digest's `teamEmails`. From a stale import it sends a warning to the team instead of reminders.
+- **Send log**: the flow writes a `reminder_sent` event per mail; it shows in Activity and fills Last reminded. The tool shows a banner on the Overview while reminders are on hold.
+- Reminder cadence and stop rule: first reminder at the lead time, then every Monday, also while overdue, until the next import shows a new due date.
+
+An invented sample with the 26 catalogue columns is in `samples/sample-vault-rotations.csv`. The browser test `stage 1 end to end with the sample` imports it with the filter `Team equals Social Media`, `SAFE starts with SM-`, `Deleted is no / false / empty` and checks the digest.
+
+### Go-live checklist (stage 1)
+
+Real values never go into the repository. Each value is set in the tool or the flow on the work machine.
+
+1. **Filter values** for `Team`, `SAFE` and `Deleted`: import wizard, step 4 (row filter). Read the real values from the export on the work machine, then check the preview (rows kept / filtered out) before committing. No UNIX, Windows or router rows may be kept.
+2. **Date format** of `LASTMODIFIEDDATE` and `RotationTargetDate`: import wizard, date format. Check that the preview reports no unreadable dates.
+3. **Team mailbox**: Settings > General > Rotation reminders > Team mailbox.
+4. **Flow account**: add the account the reminder flow runs under in Settings > Workflows > Flow accounts, and add the flow to the flow factory list; without it the send log is ignored.
+5. **Who exports weekly, before Monday**: name one person and a weekday; an export older than 14 days holds the reminders.
 
 ## The join that everything depends on: SAFE ↔ community ↔ PWADM
 
