@@ -5647,7 +5647,7 @@ Status: 2026-12-10, analysis. No code yet. Sources: requirements from the e-mail
 
 ## In one paragraph
 
-The social-media governance team keeps the shared logins of its corporate social-media accounts (LinkedIn, Instagram, X, TikTok, WeChat and so on) in the privileged-access vault **CyberArk**. Policy: every password is changed every **180 days**. CyberArk's product team delivers storage and a global Power BI report. It has declared reminders and a team-specific view "best effort", with no owner and no date. **This tool fills that gap.** Most accounts were onboarded in one batch in July 2026, so their first 180-day deadline falls in mid-January 2027. The first 30-day reminders fall due in **mid-December 2026**.
+The social-media governance team keeps the shared logins of its corporate social-media accounts (LinkedIn, Instagram, X, TikTok, WeChat and so on) in the privileged-access vault **CyberArk**. Policy: every password is changed every **180 days**. CyberArk's product team delivers storage and a global Power BI report. It has declared reminders and a team-specific view "best effort", with no owner and no date. **This tool fills that gap.** Most accounts were onboarded in one batch in July 2026, so their first 180-day deadline falls in mid-January 2027. Most passwords were changed by people in late summer 2026; the earliest due date is in January 2027, so the first 30-day reminders fall due in **late December 2026**.
 
 ## Requirements (as agreed with the governance team)
 
@@ -5749,6 +5749,31 @@ Adds R2, R4 and R6 (mail to the community's Access Admins, following changes), *
 - Not found \u2192 B cannot tell who administers which account. Stage 2 then needs the onboarding sheet or an extract from CyberArk's team.
 
 Prompt for the agent on the work machine that answers these checks on the real files (counts and patterns only, no personal data): [`work-agent-prompt-excel-checks.md`](work-agent-prompt-excel-checks.md).
+
+## Findings from the real files (2026-12-10)
+
+The agent on the work machine ran the checks in [`work-agent-prompt-excel-checks.md`](work-agent-prompt-excel-checks.md) on both downloads. Counts stay off the repo; the findings:
+
+**Both downloads**
+- **Both are capped**: each holds exactly the row limit of the export and warns that rows were omitted. An unfiltered download is therefore incomplete. Downloads must be **scoped before export** (CyberArk: team social media; AGNES: the social-media entitlements).
+- Dates are real Excel dates; `Deleted` is a real boolean. Identifiers have leading zeros, so read them as text.
+
+**CyberArk**
+- Scope: `Team` = *Social Media* and `SAFE` starting with `SM-` select **exactly the same rows**. Either filter works. `Subteam` is empty for social media.
+- Not every social-media safe has a number: some use a text label instead of `SM-<id>-<suffix>`.
+- `USER` and `APPROVER` are **empty** for every social-media row, so they cannot link to AGNES.
+- Every non-deleted social-media account has `RotationTargetDays` = 180.
+- `DaysUntilRotationDue` = `RotationTargetDate` \u2212 the download day, so it is stale the next day. The tool recomputes it from the due date.
+- R7: `LASTMODIFIEDBY` is either a personal ID or the onboarding technical user (`PACLI\u2026`); no automatic `CPM-` changes. Personal ID \u2194 *Not Expiring Yet* and onboarding user \u2194 *Non-Compliant \u2013 Not rotated by a Human nor CyberArk* match one to one. **CyberArk's own status already separates real changes from onboarding**, so the tool can use it. CyberArk's team should still confirm which audit event proves a successful change.
+
+**AGNES**
+- 35 columns, not 36: `AccessReferenceKey` is missing. The file analysed was called *Entitlements Log*; check whether it is the current entitlements or a **change log**.
+- **No link to CyberArk**: neither the full `SAFE`, the safe number, `Social` nor a social-media `PWADM` entitlement appears in `AccessRightName`, `AssetName`, `ResourceID` or `DESCRIPTION`. The only `PWADM` hit belongs to something else.
+- The latest `UpdateDate` is weeks old. Together with the row cap, this download most likely does not contain the social-media entitlements at all.
+
+**Consequence**
+- **Stage 1 is ready to build**: CyberArk download, filter on team, weekly mail to the shared mailbox, CyberArk's status for R7.
+- **Stage 2 is blocked** until we have (1) an AGNES download scoped to the social-media `PWADM` entitlements and (2) the canonical key from safe to `PWADM` entitlement (from AGNES or CyberArk's team). Until then, option 3 below, a mapping table kept by the team, is the only route to individual admins.
 
 ## The join that everything depends on: SAFE \u2194 community \u2194 PWADM
 
