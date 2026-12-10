@@ -92,12 +92,25 @@ Entitlements for all assets, not just social media. `VALIDTO` is the end of an *
 | R7 | **Open, proposed rule** | Primary: trust CyberArk's own `RotationComplianceStatus` (it already has *Not rotated by a Human nor CyberArk*). Secondary check in the tool: a rotation counts only if `LASTMODIFIEDDATE` is after the onboarding date **and** `LASTMODIFIEDBY` is not the onboarding technical user (a list in the settings). CyberArk's team must confirm the rule |
 | R8 | **Yes** | The tool itself is the team's view: accounts by community, due bucket, admins, notes, assignments. Filtering by safe and status, which the Power BI report does poorly, comes free |
 
+## With only the two downloads: two stages
+
+We have exactly two files: the CyberArk Power BI download (A) and the AGNES entitlements download (B). `SAFE` is a **column in A**, not a third dataset. No onboarding sheet, no API.
+
+**Stage 1: CyberArk download alone. Possible now.**
+Covers R1 (expiry), R3 (30 days, weekly, overdue, stop after rotation), R5 without the community, R8 (team view) and R7 as far as CyberArk's own `RotationComplianceStatus` goes. Recipient: the governance team's shared mailbox instead of the individual Access Admins, i.e. the team chases. One weekly mail with all accounts due within 30 days or overdue, grouped by `SAFE`. This needs only the row filter and the weekly run, and can be ready before the first due date in mid-December 2026.
+
+**Stage 2: plus the AGNES download.**
+Adds R2, R4 and R6 (mail to the community's Access Admins, following changes), **if the link between the files is in the data**. First check on the real files, a few minutes in Excel: filter `AccessRightName` in B for the safe id (`SM-<id>`), for the CyberArk group names from `USER`/`APPROVER` in A (`CYBERARK_SM-<id>_…`) and for `PWADM`.
+- Found, with one PWADM entitlement per safe → the join is deterministic, and stage 2 needs no manual upkeep.
+- Found, but only by community name → a small mapping table SAFE → community in the tool.
+- Not found → B cannot tell who administers which account. Stage 2 then needs the onboarding sheet or an extract from CyberArk's team.
+
 ## The join that everything depends on: SAFE ↔ community ↔ PWADM
 
 Three ways, in order of preference:
 
 1. **Deterministic from the names.** `SAFE` (`SM-<id>-…`) and `AccessRightName` share the community or the `<id>`. To check on the real files: does every social-media `SAFE` map to exactly one PWADM `AccessRightName`?
-2. **The onboarding sheet** "Social Media – Onboarding details" (community in column L, account in column N). No read access yet. Request it, or ask CyberArk's team for a SAFE → community extract.
+2. **The onboarding sheet** (not one of the two downloads) "Social Media – Onboarding details" (community in column L, account in column N). No read access yet. Request it, or ask CyberArk's team for a SAFE → community extract.
 3. **A mapping table kept in the tool** (SAFE or account → community), maintained by the team like the existing aliases. Works today, at the cost of manual upkeep for about a hundred accounts.
 
 ## Changes to the tool (rough, no plan yet)
