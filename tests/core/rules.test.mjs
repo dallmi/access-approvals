@@ -22,6 +22,7 @@ const setup = () => [
   ev('r2', '2026-03-01T08:00:01.000Z', 'role_upsert', { id: 'r-comms', name: 'Comms', requestTypes: ['New access'], platforms: ['*'] }),
   person('anna', 'Anna Keller', ['r-lead']), person('marc', 'Marc Weber', ['r-lead']), person('lea', 'Lea Brunner', ['r-comms']),
   person('jon', 'Jon Meier', []), person('paul', 'Paul Huber', ['r-lead']),
+  person('admin', 'Admin', ['importer']),   // the admin signs the imports: an Importer (R14)
   ev('s1', '2026-03-01T08:20:00.000Z', 'source_upsert', { id: 'portal', name: 'Portal', kind: 'request' })
 ];
 const rec = (o = {}) => ({ requestId: 'REQ-1', account: '@ceo', platform: 'X', requestType: 'New access', requestedFor: 'Paul Huber', requestedBy: 'Nina Graf', requestedAt: '2026-02-28', status: 'pending', ...o });

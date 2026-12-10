@@ -25,7 +25,7 @@ const touched = (st, email, o = {}) => ({ ...st, modifiedBy: email, modified: T(
 
 const person = (id, roles, at, eid = 'p' + id) => ev(eid, at, 'person_upsert', { id, name: id, email: MAIL[id], roles }, 'anna');
 const base = () => [
-  person('anna', ['rlead'], T(7, 30)),
+  person('anna', ['rlead', 'importer'], T(7, 30)),   // Anna signs the imports (R14)
   ev('r1', T(8), 'role_upsert', { id: 'rlead', name: 'Lead', requestTypes: ['*'], platforms: ['*'] }, 'anna'),
   person('marc', ['rlead'], T(8, 10)), person('jon', ['rlead'], T(8, 12)), person('paul', [], T(8, 13)),
   ev('s1', T(8, 20), 'source_upsert', { id: 'portal', name: 'Portal', kind: 'request' }, 'anna')
@@ -180,11 +180,11 @@ test('the file content is ignored when the stamp carries a body', () => {
   assert.deepEqual(state.people.marc.roles, []);
 });
 
-test('a stamp body whose id differs from the stamp key is ignored (bad stamp): the file decides under the old rules', () => {
+test('a stamp body whose id differs from the stamp key makes the event invalid (bad-stamp)', () => {
   const { st } = run([rev, dm]);
   const bad = { ...st.rev, event: { ...st.rev.event, id: 'other' } };
   const kept = run([rev, dm], { stamps: { rev: bad } });
-  assert.deepEqual(kept.state.validity.rev, { status: 'valid' });
+  assert.deepEqual(kept.state.validity.rev, { status: 'invalid', reason: 'bad-stamp' });
   assert.equal(kept.state.bodies.rev, undefined);
   const gone = run([rev, dm], { files: [dm], stamps: { rev: bad } });
   assert.equal(gone.state.validity.rev, undefined);

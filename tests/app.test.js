@@ -18,6 +18,20 @@ const log = (...a) => console.log(...a);
   log('KPIs:', (await d.$$eval('.kpi', ks => ks.map(k => k.querySelector('.l').textContent + '=' + k.querySelector('.v').textContent))).join(' | '));
   log('Attention items:', await d.$$eval('.attn li', l => l.length), '| freshness:', await d.$$eval('.fresh>div', l => l.map(x => x.className || 'fresh').join(',')));
   await d.screenshot({ path: 'a-overview.png', fullPage: true });
+  // ---- metrics card (Task 4) ----
+  const must = (ok, msg) => { if (!ok) throw new Error('ASSERT: ' + msg); };
+  const card = await d.$eval('main', m => { const c = [...m.querySelectorAll('.card')].find(x => /How approvals perform/.test(x.innerText)); return c ? { text: c.innerText, rows: c.querySelectorAll('table tbody tr').length, kpis: [...c.querySelectorAll('.kpi')].map(k => k.querySelector('.l').textContent + '=' + k.querySelector('.v').textContent) } : null; });
+  must(card, 'overview shows the performance card'); must(/last 90 days/.test(card.text), 'sub-title last 90 days');
+  must(card.kpis.length === 4, 'four KPIs, got ' + card.kpis.length); must(/^Decided=\d+$/.test(card.kpis[0]), 'Decided shows a number: ' + card.kpis[0]);
+  must(card.rows === 6, 'month table has 6 rows, got ' + card.rows); must(/Open by age/.test(card.text) && /Rotations on time/.test(card.text), 'open-by-age and rotations lines');
+  must(/set a baseline in Settings/.test(card.text), 'baseline hint before it is set'); must(!/NaN|undefined|null/.test(card.text), 'no NaN/undefined/null in card');
+  await d.click('nav [data-tab=settings]');
+  await d.fill('[data-setting=baselineDaysToDecision]', '5'); await d.click('[data-action=saveSettings]'); await d.waitForTimeout(300);
+  await d.click('nav [data-tab=overview]');
+  must(/e-mail process: 5 days/.test(await d.$eval('main', m => m.innerText)), 'baseline appears after it is set');
+  await d.click('nav [data-tab=settings]'); await d.fill('[data-setting=baselineDaysToDecision]', ''); await d.click('[data-action=saveSettings]'); await d.waitForTimeout(300);
+  await d.click('nav [data-tab=overview]');
+  must(/set a baseline in Settings/.test(await d.$eval('main', m => m.innerText)), 'empty baseline clears it');
   await d.click('nav [data-tab=rotations]'); log('rotation rows:', await d.$$eval('tbody tr', r => r.length));
   await d.fill('#q-rotations', 'cfo'); log('after search cfo:', await d.$$eval('tbody tr', r => r.length));
   await d.fill('#q-rotations', '');
@@ -38,6 +52,28 @@ const log = (...a) => console.log(...a);
   await d.click('nav [data-tab=settings]'); await d.screenshot({ path: 'a-settings.png', fullPage: true });
   await d.click('nav [data-tab=activity]'); log('activity rows:', await d.$$eval('tbody tr', r => r.length));
   // Lea must not approve a request she cannot (Rotation type, not her role)
+  // ---- U1: the Send button follows the item's pinned approval mode, not the global setting; U3: empty grant fields
+  await d.click('nav [data-tab=requests]'); await d.uncheck('[data-change=mine]'); await d.check('[data-change=showAll]');
+  const approvedRow = await d.$('tbody tr:has-text("Approved here")'); must(approvedRow, 'U1: a request approved here exists');
+  await d.click('nav [data-tab=settings]'); await d.selectOption('#s-mode', 'flow'); await d.click('[data-action=saveSettings]'); await d.waitForTimeout(200);
+  await d.click('nav [data-tab=requests]'); await d.waitForTimeout(100);
+  await d.click('tbody tr:has-text("Approved here")'); await d.waitForTimeout(200);
+  must(!(await d.$('[data-action=sendApproval]')), 'U1: no Send to approvers on an approved request, even with the global mode on flow');
+  await d.click('[data-action=closeDrawer]');
+  // U2: REQ-4109 was sent to the flow: "who could approve" gives that reason, not "may decide"
+  await d.click('nav [data-tab=settings]'); await d.click('[data-action=settingsTab][data-sub=workflows]');
+  await d.selectOption('#wf-who', { label: (await d.$$eval('#wf-who option', o => o.map(x => x.textContent).find(t => t.startsWith('REQ-4109')))) }); await d.waitForTimeout(150);
+  const who4109 = await d.$eval('#wf-who-out', e => e.innerText);
+  must(/already sent to approvers/.test(who4109) && !/may decide/.test(who4109), 'U2: sent-to-flow reason: ' + who4109);
+  await d.click('nav [data-tab=settings]'); await d.click('[data-action=settingsTab][data-sub=general]');
+  await d.click('[data-action=editRole]:not([data-id])'); await d.fill('#ro-n', 'Empty grant role'); await d.fill('#ro-t', 'New access'); await d.fill('#ro-p', '');
+  await d.click('[data-action=saveRole]'); await d.waitForTimeout(200);
+  must(/Enter \* for all, or at least one value/.test(await d.$eval('#toast', t => t.textContent)), 'U3: empty platforms field is refused with the toast');
+  must(await d.$('#modal #ro-n'), 'U3: the editor stays open');
+  await d.fill('#ro-p', '*'); await d.fill('#ro-t', ''); await d.click('[data-action=saveRole]'); await d.waitForTimeout(200);
+  must(/Enter \* for all, or at least one value/.test(await d.$eval('#toast', t => t.textContent)) && await d.$('#modal #ro-n'), 'U3: empty request types field is refused too');
+  await d.click('[data-action=modalNo]');
+  must(!(await d.$eval('#view', v => v.innerText)).includes('Empty grant role'), 'U3: nothing was written');
   // ---------- FOLDER MODE (OPFS stands in for the synced folder) ----------
   const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
   await ctx.addInitScript(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('shared', { create: true }); });
@@ -50,8 +86,11 @@ const log = (...a) => console.log(...a);
   await a.click('[data-action=modalYes]'); await a.waitForTimeout(500);
   log('landed on tab:', await a.$eval('nav button.active', e => e.textContent));
   log('stamped setup events:', await stamp());
+  must(!/NaN/.test(await a.$eval('main', m => m.innerText)), 'fresh workspace has no NaN');
+  const emptyHtml = await a.evaluate(() => window.__aa.metricsCard({ requests: [], rotations: [] }));
+  must(!/NaN|undefined|null/.test(emptyHtml) && /—/.test(emptyHtml), 'empty metrics show dashes, not NaN');
   await a.click('[data-action=editPerson]'); await a.fill('#pe-n', 'Anna Keller'); await a.fill('#pe-e', 'anna@example.com');
-  await a.check('.pe-r[value=r-lead]'); await a.click('[data-action=savePerson]'); await a.waitForTimeout(300);
+  await a.check('.pe-r[value=r-lead]'); await a.check('.pe-r[value=importer]'); await a.click('[data-action=savePerson]'); await a.waitForTimeout(300);   // Anna imports below (R14)
   await stamp();
   log('me set to:', await a.$eval('[data-change=me]', s => s.options[s.selectedIndex].text));
   await a.click('nav [data-tab=import]');

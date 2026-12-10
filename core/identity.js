@@ -10,10 +10,19 @@ function personByEmail(state, email) {
   return Object.values(state.people || {}).find(p => mail(p.email) === email) || null;
 }
 
-// The person the event's label names: payload.byId if present, else the person whose name equals event.by.
+// The person the event's label names. An agent writes for its principal (MCP desk: `actor: { kind: 'agent', for }`,
+// `by: "<agent> (for <name>)"`): when `actor.for` is a person and the label ends with "(for <that person's name>)",
+// the principal is named, so the label matches exactly when the principal signed. This only sets labelMismatch
+// (the display); who counts is always the stamp's sign-in. Else payload.byId if present, else the person whose
+// name equals event.by.
 function namedPerson(state, event) {
   const p = event.payload || {};
   const people = Object.values(state.people || {});
+  const a = event.actor;
+  if (a && typeof a === 'object' && a.kind === 'agent' && a.for) {
+    const principal = people.find(x => x.id === a.for);
+    if (principal && norm(event.by).endsWith(norm(`(for ${principal.name})`))) return principal;
+  }
   if (p.byId) return people.find(x => x.id === p.byId) || null;
   return people.find(x => norm(x.name) === norm(event.by)) || null;
 }

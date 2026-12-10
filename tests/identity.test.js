@@ -52,6 +52,7 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   const a = await ctx.newPage(); watch(a, 'A');
   await a.goto('http://localhost:8770/#golden');
   await a.click('[data-action=connect]'); await a.click('[data-action=modalYes]'); await a.waitForTimeout(400);
+  assert.ok((await text(a, '#toast')).includes('Add your team first — give yourself Admin and Importer, then choose who you are at the top right'), 'setup toast');
   assert.ok((await text(a, '#hdr')).includes('Decisions count once the sign-in is confirmed (usually 5–8 minutes).'), 'header line in folder mode');
   assert.ok((await text(a, '#view')).includes('No admin is set up yet. The site owner must create stamps/_bootstrap.json'), 'no-bootstrap banner');
   await stampAll(a, FOLDER, ANNA);   // writes _bootstrap.json (Anna) and stamps the set-up events as Anna
@@ -62,8 +63,9 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   assert.ok(/e-mail address/.test(await text(a, '#toast')), 'role without e-mail refused');
   assert.ok(await a.$('#modal #pe-n'), 'editor stays open');
   await a.click('[data-action=modalNo]');
-  for (const [n, e, r] of [['Anna Keller', ANNA, 'r-lead'], ['Lea Brunner', LEA, 'r-comms']]) {
-    await a.click('[data-action=editPerson]'); await a.fill('#pe-n', n); await a.fill('#pe-e', e); await a.check(`.pe-r[value=${r}]`); await a.click('[data-action=savePerson]'); await a.waitForTimeout(200);
+  // Anna imports below, so she holds `importer` (R14)
+  for (const [n, e, rs] of [['Anna Keller', ANNA, ['r-lead', 'importer']], ['Lea Brunner', LEA, ['r-comms']]]) {
+    await a.click('[data-action=editPerson]'); await a.fill('#pe-n', n); await a.fill('#pe-e', e); for (const r of rs) await a.check(`.pe-r[value=${r}]`); await a.click('[data-action=savePerson]'); await a.waitForTimeout(200);
     await stampAll(a, FOLDER, ANNA);
   }
   assert.ok(!(await text(a, '#view')).includes('Nomail Person'), 'the refused person was not written');
@@ -89,6 +91,11 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   assert.ok(dr.includes('Awaiting confirmation'), 'R-1 awaiting');
   assert.ok(!dr.includes('Approved here'), 'R-1 not approved yet');
   assert.ok(!(await a.$('[data-action=decide]')), 'no second decision while the first awaits its check');
+  // U4: the Requests table says it too
+  await a.click('[data-action=closeDrawer]'); await a.click('nav [data-tab=requests]');
+  assert.ok((await text(a, '#view tr:has-text("R-1")')).includes('Awaiting confirmation'), 'U4: Requests table shows Awaiting confirmation for R-1');
+  assert.ok(!(await text(a, '#view tr:has-text("R-2")')).includes('Awaiting confirmation'), 'U4: not for a request without a decision');
+  await open('R-1');
   await a.screenshot({ path: 'id-drawer-awaiting.png' });
   // 2. the stamp arrives with Lea's sign-in: confirmed within one poll, the request counts as approved
   await stampDecision(a, 'R-1', LEA, LEA);
@@ -162,6 +169,62 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   const who = await text(a, '#wf-who-out');
   assert.ok(/Anna Keller/.test(who) && /Lea Brunner/.test(who), 'who could approve: ' + who);
   await a.screenshot({ path: 'id-workflows-admin.png', fullPage: true });
+
+  // 7. R14 in the UI: the Import tab is closed to people without `importer`; imports by them are listed as ignored
+  const CLOSED = 'Only people with the Importer role can import. Ask an admin to grant it in Settings › People.';
+  await a.click('nav [data-tab=import]');
+  assert.ok(await a.$('#drop') && await a.$('#fileIn'), 'Importer (Anna) sees the drop zone');
+  assert.ok(!(await text(a, '#view')).includes(CLOSED), 'no closed note for an Importer');
+  await a.selectOption('[data-change=me]', { label: 'Lea Brunner' });
+  assert.ok(!(await a.$('#drop')) && !(await a.$('#fileIn')), 'non-Importer (Lea): no drop zone, no file input');
+  assert.ok((await text(a, '#view')).includes(CLOSED), 'non-Importer sees why');
+  // Lea writes an import file anyway (members can write imports/); the flow stamps it with her sign-in
+  await a.evaluate(async ({ folder }) => {
+    const root = await (await navigator.storage.getDirectory()).getDirectoryHandle(folder);
+    const imports = await root.getDirectoryHandle('imports');
+    let src = null;
+    for await (const [, d] of imports.entries()) if (d.kind === 'directory') for await (const [n, h] of d.entries()) src = { d, n, text: await (await h.getFile()).text() };
+    const i = JSON.parse(src.text);
+    const forged = { ...i, id: 'forgedbylea', importedAt: new Date().toISOString(), importedBy: 'Lea Brunner', fileName: 'forged.json', records: JSON.parse(JSON.stringify(i.records).split('R-4').join('R-99')) };
+    const w = await (await src.d.getFileHandle('forged-' + src.n, { create: true })).createWritable(); await w.write(JSON.stringify(forged)); await w.close();
+  }, { folder: FOLDER });
+  await stampAll(a, FOLDER, LEA);
+  const hrow = await text(a, '#view tr:has-text("forged.json")');
+  assert.ok(hrow.includes('Not from an Importer · ignored'), 'history marks the import of a non-Importer: ' + hrow);
+  assert.ok(!hrow.includes('Confirmed'), 'not confirmed');
+  // an import changed after creation (legacy stamp without the file body): history says only "Not trusted"; Activity says why
+  await a.evaluate(async ({ folder, email, other }) => {
+    const root = await (await navigator.storage.getDirectory()).getDirectoryHandle(folder);
+    const imports = await root.getDirectoryHandle('imports'), stamps = await root.getDirectoryHandle('stamps');
+    let src = null;
+    for await (const [, d] of imports.entries()) if (d.kind === 'directory') for await (const [n, h] of d.entries()) if (!n.startsWith('forged-')) src = { d, n, text: await (await h.getFile()).text() };
+    const i = { ...JSON.parse(src.text), id: 'tamperedx', importedAt: new Date().toISOString(), fileName: 'tampered.json' };
+    const put = async (dir, n, o) => { const w = await (await dir.getFileHandle(n, { create: true })).createWritable(); await w.write(JSON.stringify(o)); await w.close(); };
+    window.__aa.data.imports.push({ ...i, _file: 'tampered-' + src.n });   // the page lists import files only when it connects; hand it this one
+    await put(stamps, 'import-tamperedx.json', { eventId: 'tamperedx', fileName: 'tampered-' + src.n, createdBy: email, modifiedBy: other, created: i.importedAt, modified: i.importedAt, versionLabel: '2.0', stampedAt: i.importedAt });
+    await window.__aa.poll();
+  }, { folder: FOLDER, email: ANNA, other: LEA });
+  await a.click('nav [data-tab=import]');
+  const trows = (await a.$$eval('#view tr', r => r.map(x => x.innerText))).filter(t => t.includes('tampered.json'));
+  assert.ok(trows.some(t => t.includes('Not trusted')) && !trows.some(t => t.includes('Changed after creation')), 'history row says only Not trusted: ' + trows.join(' | '));
+  await a.click('nav [data-tab=activity]'); await a.waitForTimeout(200);
+  const tact = await text(a, '#view tr:has-text("tampered.json")');
+  assert.ok(tact.includes('Changed after creation') && !tact.includes('Not trusted'), 'Activity gives the detailed cause for the tampered import: ' + tact);
+  await a.click('nav [data-tab=import]');
+  { const rows = await a.$$eval('#view tr', r => r.map(x => x.innerText)); assert.ok(rows.some(t => t.includes('requests.json') && t.includes('Confirmed · ' + ANNA)), 'Anna import still confirmed: ' + rows.join(' | ')); }
+  await a.click('nav [data-tab=requests]'); await a.waitForTimeout(150);
+  assert.ok(!(await text(a, '#view')).includes('R-99'), 'records of the ignored import are not shown');
+  assert.ok((await text(a, '#view')).includes('R-4'), 'the Importer\'s records still are');
+  // Settings > Roles: Importer is built-in and read-only
+  await a.click('nav [data-tab=settings]'); await a.click('[data-action=settingsTab][data-sub=general]');
+  const irow = await a.$('#view tr:has(b:text-is("Importer"))');
+  assert.ok(irow, 'Importer is listed in Settings > Roles');
+  assert.ok((await irow.innerText()).includes('May import exports from source tools'), 'with its description');
+  assert.ok(!(await irow.$('[data-action=editRole]')), 'Importer has no edit button');
+  const arow = await a.$('#view tr:has(b:text-is("Admin"))');
+  assert.ok(arow && !(await arow.$('[data-action=editRole]')), 'Admin the same');
+  assert.ok(await a.$('#view tr:has-text("Social Media Lead") [data-action=editRole]'), 'a custom role stays editable');
+  await a.screenshot({ path: 'id-import-closed.png', fullPage: true });
 
   assert.deepStrictEqual(errors, []);
   console.log('identity: ok');

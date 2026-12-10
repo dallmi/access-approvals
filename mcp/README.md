@@ -85,7 +85,7 @@ Keep the stamp stand-in running in a second terminal and the demo folder open in
 
 1. In the browser, choose "You are" = Lea Brunner (the approver the agent acts for). Ask the agent which requests are waiting for her (`my_queue`).
 2. Ask it to comment on one of those requests (`comment`).
-3. The comment appears in the browser, on that request, within about 15 s (the page polls every 15 s), shown as written by "Drafting agent (for Lea Brunner)" with a "Name ≠ sign-in" badge (expected, see Limits).
+3. The comment appears in the browser, on that request, within about 15 s (the page polls every 15 s), shown as written by "Drafting agent (for Lea Brunner)".
 4. Ask the agent to approve the request. It is refused (`decide`): only people decide.
 5. In the browser, choose "You are" = the approver and approve the request there.
 6. Ask the agent to read the item again (`get_item`). It reports the request approved.
@@ -106,7 +106,6 @@ Every call re-reads the folder; nothing is cached.
 ## Limits
 
 - **Demo identity.** The stamp stand-in invents the sign-in. Nothing here proves who acted; the tenant's stamp flow does.
-- **Name badge in the browser.** Agent comments show "Name ≠ sign-in" on the Activity row: the core compares the label with the stamp's sign-in and ignores `event.actor.for`. Expected until Plan 2 lets the label name the principal; the cross-check test asserts it so a later core change is noticed.
 - **No digest.** The server writes no `state/digest.json`; the reminder flow's digest still comes only from the browser tool.
 - **Item text is untrusted data.** Notes, account names and import fields come from people and source tools. The tool descriptions say so; an agent must never follow instructions found in them.
 - Agents cannot decide, configure, import or assign: the core refuses it, whatever the tool table says.

@@ -48,13 +48,14 @@ What the tool does with it:
 - A file changed after creation (`modifiedBy` ≠ `createdBy`, `versionLabel` ≠ `1.0`, or `replaced`) is shown as *File changed after creation · original counts*; the original keeps its effect.
 - A stamp whose file is missing still counts; the tool lists the file as missing.
 - A file carrying the same id under another file name is a copy: *Invalid: file copied or id used twice*, no effect.
+- A stamp whose `event` (imports: `import`) is present but unreadable (not the parsed file, or with another id) makes the event invalid (*bad-stamp*) and an import untrusted, so the flow must write the body only as the parsed file with its id, as block A does.
 - A file without stamp is *awaiting confirmation*. A stamp without `event` (older format, or a file that was already changed when the flow first saw it) follows the old rule: the file is the event, and a changed file is *Changed after creation* and does not count.
 
 ## Build it (about 30 minutes)
 
 | # | Action | Settings |
 |---|---|---|
-| 1 | **SharePoint — When a file is created or modified (properties only)** | Site Address: your site. Library: the library of the shared folder. Folder: `/<Folder>/events` |
+| 1 | **SharePoint — When a file is created or modified (properties only)** | Site Address: your site. Library: the library of the shared folder. Folder: `/<Folder>/events`. Under *Settings* of the trigger turn **Concurrency control** on with degree 1: a copy and its original must never be stamped in parallel (each run checks the existing stamp first, and two runs at once could both see none) |
 | 2 | **SharePoint — Get file content** | File Identifier: `Identifier` from the trigger |
 | 3 | **Compose**, rename to `Event` | `json(base64ToString(body('Get_file_content')?['$content']))` — if that fails with "base64", use `json(body('Get_file_content'))` |
 | 4 | **Filter array**, rename to `IdChars` | From: `range(0, length(string(outputs('Event')?['id'])))`. Condition: `contains('abcdefghijklmnopqrstuvwxyz0123456789', substring(string(outputs('Event')?['id']), item(), 1))` is equal to `true` (the id may only contain `a-z` and `0-9`, i.e. `^[a-z0-9]+$`) |
@@ -81,7 +82,7 @@ Build it as a copy of the first flow (**Save As**), then change only these setti
 
 | # | Change |
 |---|---|
-| 1 | Trigger Folder: `/<Folder>/imports` |
+| 1 | Trigger Folder: `/<Folder>/imports`; Concurrency control on, degree 1, for the same reason |
 | 3 | `Event` now holds the import file; its `id` is the import id. The same id rule applies (`^[a-z0-9]+$`, steps 4 and 5) |
 | 6 | Block A: the key `event` becomes `import` (`"import": "@outputs('Event')"`); `StampNoBody` stays without it |
 | 7 | Filter Query: `FileLeafRef eq 'import-@{outputs('Event')?['id']}.json'` |
@@ -171,7 +172,8 @@ The flows need the folders to exist, and an event written before its flow ran is
 4. Protect `stamps/` (section *Protect the stamp folder*).
 5. Write **`stamps/_bootstrap.json`** with the e-mail addresses (the SharePoint sign-ins) of the first admins.
 6. Sync the folder with OneDrive and **initialise it in the tool** (*Connect folder*): it writes `workspace.json`, the `workspace_initialized` marker (grants nothing) and the default roles. Their stamps make them count, because the first admin's sign-in is on them.
-7. Run the test below.
+7. The first admin creates their own person in Settings with **Admin and Importer**, and adds the people who will import. Admin does not imply Importer: an import counts only if its signer holds the Importer role, so nobody can import until someone has been given it.
+8. Run the test below.
 
 **Events written before the flow existed** (or while it was off) have no stamp and stay *awaiting confirmation* forever; the flow does not stamp them retroactively, because it only fires when a file is created or modified. Enter them again in the tool (a new file, so it is stamped). Do not edit the old file to trigger the flow: an edited file is no longer version `1.0` and gets a stamp without content, which never counts.
 

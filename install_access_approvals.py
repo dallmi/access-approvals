@@ -119,9 +119,9 @@ The lists mode has two advantages: changes arrive within 15 seconds without OneD
 - **Folder mode: the identity stamp flow.** A Power Automate flow (standard SharePoint connector) watches `events/` and `imports/` in the document library and writes, for every file, `stamps/<id>.json` with SharePoint's *Created By*, *Modified By*, times, version label and **a copy of the file's content** taken when the file was created (`power-automate/identity-stamp-flow.md`). A decision or configuration change counts only once its stamp exists and names a person in Settings. The tool takes the content from the stamp, so editing, replacing, copying or deleting a file in `events/` or `imports/` cannot undo it: a changed file is shown as *File changed after creation \u00b7 original counts*, a copy under another name as invalid, a deleted file as missing while it still counts. Library versioning must be on. Expect 5 to 8 minutes (sync up, flow, sync down). Until then the tool shows the action as *Awaiting confirmation*.
 - **`stamps/` permissions.** The folder has its own permissions: members read, only the flow's account (and the site owner) write. A site owner sets this without IT. Without it, anyone could forge a stamp.
 - **First admins: `stamps/_bootstrap.json`.** Written by the site owner, never by the tool: `{ "admins": [{ "email": "anna.keller@example.com", "from": "\u2026", "until": "\u2026" }] }` (`from`/`until` optional; to remove an admin set `until`, never delete the entry). Only admins change the configuration (people, roles, rules, sources, workflows); everyone else sees Settings read-only. Without the file nobody is admin, and the tool shows a banner saying so.
-- **Imports are stamped too.** Decisions are judged only against confirmed imports, and a member's decision on a request from their own import does not count (admins excepted).
+- **Imports are stamped too.** Decisions are judged only against confirmed imports, and a member's decision on a request from their own import does not count (admins excepted). The lists, the digest and the metrics show only confirmed imports of people holding Importer: a fresh import appears there once its stamp arrives (5 to 8 minutes, as for decisions); meanwhile the import history shows it as *Awaiting confirmation*.
 - **Badges.** Every decision and every Activity row shows *Awaiting confirmation*, *Confirmed \u00b7 e-mail*, *Name \u2260 sign-in* (counted for the signed-in person, never the label), *Invalid: reason*, *File changed after creation \u00b7 original counts*, or *Changed after creation* (a stamp without content: does not count). Deleted event files show up in Activity, since their stamps remain.
-- **Setup order:** 1. the site owner creates the shared folder with the empty subfolders `events`, `imports`, `stamps`, `state` by hand; 2. builds the stamp flow and its copy for `imports/`; 3. turns on library versioning; 4. protects `stamps/`; 5. writes `stamps/_bootstrap.json`; 6. connect the folder in the tool (it initialises it: a folder without event files counts as new) and add the team with their e-mail addresses (required for anyone holding a role); 7. run the flow guide's test; 8. in Settings \u203a Workflows, enter the flow accounts if approvals run via Power Automate. Events written before the flow existed are never stamped: they stay *Awaiting confirmation*; enter them again.
+- **Setup order:** 1. the site owner creates the shared folder with the empty subfolders `events`, `imports`, `stamps`, `state` by hand; 2. builds the stamp flow and its copy for `imports/`; 3. turns on library versioning; 4. protects `stamps/`; 5. writes `stamps/_bootstrap.json`; 6. connect the folder in the tool (it initialises it: a folder without event files counts as new); the first admin creates their own person with the roles Admin and Importer, then adds the team with their e-mail addresses (required for anyone holding a role); only people holding Importer can import (Admin does not imply it); 7. run the flow guide's test; 8. in Settings \u203a Workflows, enter the flow accounts if approvals run via Power Automate. Events written before the flow existed are never stamped: they stay *Awaiting confirmation*; enter them again.
 - **Lists mode** has SharePoint's author on every item instead of a stamp and preselects "You are" from the signed-in e-mail. The demo has no sign-in: everything counts there.
 
 ### Workflows (Settings \u203a Workflows)
@@ -315,7 +315,7 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.76rem;background:var
 'use strict';
 // Pure helpers: no DOM, no clock. Time comes in as `now: Date`.
 const DAY = 864e5;
-const DEFAULT_SETTINGS = { defaultRotationDays: 90, platformRotationDays: {}, dueSoonDays: 30, warnDays: 7, staleAfterDays: 7, requiredApprovals: 1, oldRequestDays: 7, approvalMode: 'tool' };
+const DEFAULT_SETTINGS = { defaultRotationDays: 90, platformRotationDays: {}, dueSoonDays: 30, warnDays: 7, staleAfterDays: 7, requiredApprovals: 1, oldRequestDays: 7, approvalMode: 'tool', baselineDaysToDecision: null };
 // Checked in this order: "awaiting approval" must count as pending, not approved.
 const STATUS_RULES = [
   ['pending', /\\b(pending|awaiting|waiting|wartet|in (progress|review|bearbeitung|pr\u00fcfung)|open|offen|requested|submitted|new|neu|draft|on hold)\\b/],
@@ -460,10 +460,19 @@ function personByEmail(state, email) {
   return Object.values(state.people || {}).find(p => mail(p.email) === email) || null;
 }
 
-// The person the event's label names: payload.byId if present, else the person whose name equals event.by.
+// The person the event's label names. An agent writes for its principal (MCP desk: `actor: { kind: 'agent', for }`,
+// `by: "<agent> (for <name>)"`): when `actor.for` is a person and the label ends with "(for <that person's name>)",
+// the principal is named, so the label matches exactly when the principal signed. This only sets labelMismatch
+// (the display); who counts is always the stamp's sign-in. Else payload.byId if present, else the person whose
+// name equals event.by.
 function namedPerson(state, event) {
   const p = event.payload || {};
   const people = Object.values(state.people || {});
+  const a = event.actor;
+  if (a && typeof a === 'object' && a.kind === 'agent' && a.for) {
+    const principal = people.find(x => x.id === a.for);
+    if (principal && norm(event.by).endsWith(norm(`(for ${principal.name})`))) return principal;
+  }
   if (p.byId) return people.find(x => x.id === p.byId) || null;
   return people.find(x => norm(x.name) === norm(event.by)) || null;
 }
@@ -525,15 +534,18 @@ const importOrder = (x, y) => codeOrder(isoTime(x.importedAt), isoTime(y.importe
 // The records of an import as written by anyone: only objects in an array count (a forged file must not crash replay).
 const recordList = i => (i && Array.isArray(i.records) ? i.records.filter(r => r && typeof r === 'object') : []);
 
+// The workflow an item belongs to: its source's (`src.workflow`), Access Approvals when the source names none.
+const sourceWorkflow = src => (src && src.workflow) || 'access-approvals';
+
 function deriveAccess(c, imports, now) {
   const out = { rotations: [], requests: [], access: [], sources: [], diffs: {}, byKey: new Map() };
   const bySource = {};
   imports.forEach(i => (bySource[i.sourceId] = bySource[i.sourceId] || []).push(i));
   Object.values(bySource).forEach(a => a.sort(importOrder));
   const common = (src, r, key, latest) => ({
-    ...r, key, kind: src.kind, sourceId: src.id, sourceName: src.name,
+    ...r, key, kind: src.kind, sourceId: src.id, sourceName: src.name, workflowId: sourceWorkflow(src),
     accountKey: accountKey(c, r.account, r.platform), accountName: canonical(c, r.account),
-    defVersion: defVersionAt(c, src.workflow || 'access-approvals', isoTime(latest.importedAt)),
+    defVersion: defVersionAt(c, sourceWorkflow(src), isoTime(latest.importedAt)),
     assigned: c.assign[key] ? c.people[c.assign[key].personId] || null : null,
     notes: c.notes[key] || []
   });
@@ -551,13 +563,13 @@ function deriveAccess(c, imports, now) {
         it.daysLeft = daysUntil(it.due, now); it.bucket = dueBucket(it.daysLeft, c);
       } else if (src.kind === 'request') {
         it.age = r.requestedAt ? -daysUntil(r.requestedAt, now) : null;
-        it.roles = approverRoles(c, 'access-approvals', 'decide', r, it.defVersion);
+        it.roles = approverRoles(c, it.workflowId, 'decide', r, it.defVersion);
         // only counted decisions (valid, verified or demo) decide the state: tool decisions and flow responses alike.
         // local.list and local.approvals show the counted tool decisions; it.uncounted the others with their reason;
         // local.counted = approvals that count for the state (tool decisions and flow responses), shown in the pill.
         const ds = c.decisions[key] || [];
         const appr = new Set(ds.filter(d => d.decision === 'approved').map(d => d.byId)).size;
-        const t = stageTally(c, 'access-approvals', 'decide', key, it.defVersion);
+        const t = stageTally(c, it.workflowId, 'decide', key, it.defVersion);
         const fl = c.flow[key] || {};
         it.flow = fl;
         it.uncounted = (c.uncounted || {})[key] || [];
@@ -617,6 +629,17 @@ function canDecide(c, workflowId, stageId, item, personId, at) {
 const ADMIN_ROLE = 'admin';
 const builtInAdminRole = () => ({ id: ADMIN_ROLE, name: 'Admin', description: 'May change the configuration', builtIn: true, grants: [] });
 
+// The built-in role `importer` (spec 10, rule R14): an import counts only if its signer holds it at the import's rule
+// time. It grants no decisions and no configuration; admin does not imply it.
+const IMPORTER_ROLE = 'importer';
+const builtInImporterRole = () => ({ id: IMPORTER_ROLE, name: 'Importer', description: 'May import exports from source tools', builtIn: true, grants: [] });
+
+// Does a person with `email` hold importer? The caller passes the state as of `at` (replay: the import's rule time).
+function isImporter(c, email, at) {
+  const em = lowerMail(email);
+  return !!em && !!(c.roles || {})[IMPORTER_ROLE] && Object.values(c.people || {}).some(p => lowerMail(p.email) === em && (p.roles || []).includes(IMPORTER_ROLE));
+}
+
 // Bootstrap e-mails valid at `at` (state.admin.bootstrap = [{ email, from, until }], ISO or null; from <= at < until).
 function bootstrapAdminsAt(c, at) {
   const t = String(at == null ? \'' : at);
@@ -649,14 +672,19 @@ const lowerFlowMail = s => String(s == null ? \'' : s).trim().toLowerCase();
 const FILE_ID = /^[a-z0-9]+$/;
 const idText = x => (x && (typeof x.id === 'string' || typeof x.id === 'number') ? String(x.id) : \'');
 // The content a stamp carries (ruling R13): `stamp.event` / `stamp.import` as the flow read the file at creation.
-// Only an object whose id equals the stamp's key counts; anything else is a bad stamp and its body is ignored.
+// Only an object whose id equals the stamp's key counts; anything else under that key is a bad stamp (badBody).
 const stampBody = (stamp, field, id) => { const b = stamp && typeof stamp === 'object' ? stamp[field] : null; return b && typeof b === 'object' && !Array.isArray(b) && idText(b) === id ? b : null; };
+// A stamp whose `event` / `import` key is present but holds no usable body (not an object, an array, another id) is
+// a bad stamp: the event or import is invalid/bad-stamp and never falls back to the body-less rules (F5). Only a
+// stamp without the key at all (older stamps) keeps those rules.
+const badBody = (stamp, field, id) => !!stamp && typeof stamp === 'object' && Object.prototype.hasOwnProperty.call(stamp, field) && !stampBody(stamp, field, id);
 
 // Validity from the sign-in alone; null = the sign-in is good (verified or demo), the rules decide the rest.
 function signinValidity(id) {
   if (id.status === 'pending') return { status: 'pending' };
   if (id.status === 'tampered') return { status: 'tampered' };
   if (id.status === 'conflict') return { status: 'invalid', reason: 'conflict' };
+  if (id.status === 'bad-stamp') return { status: 'invalid', reason: 'bad-stamp' };
   return null;
 }
 
@@ -682,7 +710,7 @@ function itemAt(c, trusted, blocked, key, at, strict, union) {
   if (!r) return { reason: 'unknown-item' };
   const parties = [];
   if (union) upTo.forEach(x => { const y = recordsOf(c, src, x).get(key); if (y) parties.push(y.requestedFor, y.requestedBy, y.submittedBy); });
-  const workflowId = src.workflow || 'access-approvals';
+  const workflowId = sourceWorkflow(src);
   return { importer: latest.email, item: { ...r, key, workflowId, defVersion: defVersionAt(c, workflowId, latest.t), parties: parties.filter(Boolean) } };
 }
 
@@ -710,7 +738,7 @@ const IMPORT_REASONS = ['unknown-item', 'untrusted-item', 'no-role', 'item-close
 // Ruling R13: a stamp that carries the content (`event` / `import`, copied by the flow at creation) is the event
 // or import; the file is only shown. State.bodies[eventId] = the event taken from its stamp, State.copies =
 // [{ kind, id, file }] files that carry a stamped id under another file name (conflict, no effect), State.imports
-// = the imports the display should use.
+// = the imports the display should use (outside demo: admitted ones only), State.otherImports = the rest (history).
 // One pass in (rule time, id) order, where rule time = stamp `created` (server clock) for verified events, else
 // `at`. Rule time needs no people (only the sign-in), so identity, admin rights, people and the rules evolve
 // together without circularity: each event's sign-in is resolved against the people applied before it, and
@@ -719,7 +747,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   mode = mode || 'stamp';
   stamps = stamps || {};
   const enforced = mode !== 'demo';
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, touch: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
   const addVersion = (def, e, at) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
   (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { by: 'bundled', id: null }, \''); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
   function badDefinition(e, errors) { mark(e, { status: 'invalid', reason: 'bad-definition' }, errors); }
@@ -762,6 +790,14 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
     const st = mode === 'stamp' ? stamps[id] : undefined;
     const body = mode === 'stamp' ? stampBody(st, 'event', id) : null;
     if (body) { fromStamp(id, body); fs.forEach(f => { if (f._file !== st.fileName) copy(id, f); }); return; }
+    // a bad stamp (F5): the file the stamp names (else one representative by content) is shown, it does nothing
+    if (badBody(st, 'event', id)) {
+      const own = fs.filter(f => f._file === st.fileName);
+      const shown = own.length === 1 ? own[0] : fs.slice().sort((a, b) => codeOrder(JSON.stringify(a), JSON.stringify(b)))[0];
+      fs.forEach(f => { if (f !== shown) copy(id, f); });
+      entries.push({ e: asId(shown, id), badStamp: true });
+      return;
+    }
     if (fs.length === 1) { entries.push({ e: asId(fs[0], id) }); return; }
     const own = st ? fs.filter(f => f._file === st.fileName) : [];
     if (own.length === 1) { entries.push({ e: asId(own[0], id) }); fs.forEach(f => { if (f !== own[0]) copy(id, f); }); return; }
@@ -774,7 +810,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   const tie = (a, b) => codeOrder(a.e.id, b.e.id) || (dup.has(a.e.id) ? codeOrder(JSON.stringify(a.e), JSON.stringify(b.e)) : 0);
   // the sign-in without people: status, e-mail and server time do not depend on who is configured.
   // Ids are ^[a-z0-9]+$, so "_bootstrap" (the admin list) and "import-\u2026" (import stamps) are never an event's stamp.
-  const identityOf = (x, state) => (x.conflict ? conflictOf(x.e) : resolveIdentity(state, x.e, mode === 'stamp' ? stamps[x.e.id] : undefined, mode, !!x.bodied));
+  const identityOf = (x, state) => (x.conflict ? conflictOf(x.e) : x.badStamp ? { ...conflictOf(x.e), status: 'bad-stamp' } : resolveIdentity(state, x.e, mode === 'stamp' ? stamps[x.e.id] : undefined, mode, !!x.bodied));
   const signin = x => identityOf(x, { people: {} });
 
   // Bootstrap (spec 5.5, rulings R8, R10). Members can edit, delete and copy files in events/, so in stamp mode the
@@ -809,7 +845,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   const configValidity = (e, id, t) => {
     const v = enforced ? signinValidity(id) || (byAdmin(id, t) ? null : { status: 'invalid', reason: c.admin.via === 'no-bootstrap' ? 'no-bootstrap' : 'not-admin' }) : null;
     if (v) return v;
-    if ((e.type === 'role_upsert' || e.type === 'role_remove') && (e.payload || {}).id === ADMIN_ROLE) return { status: 'invalid', reason: 'built-in' };
+    if ((e.type === 'role_upsert' || e.type === 'role_remove') && [ADMIN_ROLE, IMPORTER_ROLE].includes((e.payload || {}).id)) return { status: 'invalid', reason: 'built-in' };
     return null;
   };
   // People change only through here. A bootstrap admin's record cannot be removed or moved to another e-mail;
@@ -838,11 +874,17 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   // Stamp mode applies the event rules of R13 to imports: a stamp carrying the content (`stamp.import`) is the
   // import (the file is only shown; copies under another file name are conflict), and a source whose newer import
   // exists but cannot be trusted never falls back to an older one (`blocked`, see itemAt).
-  // `State.imports` = what the display uses: the stamp's content where there is one, else the files as before.
+  // `State.imports` = what the display uses. Outside demo mode only admitted imports (trusted, signed by an Importer),
+  // the stamp's content where there is one; every other import (pending, bad-id, conflict, tampered, bad-stamp,
+  // not-importer, copies) is in `State.otherImports`, for the import history only. A fresh import therefore reaches
+  // the lists once its stamp arrives. Demo mode: every import is in State.imports, as before.
+  // R14: in stamp and author mode a verified import counts only if its signer holds `importer` at its rule time.
+  // People change during the pass, so each verified import is a pass entry (`gated`) at its rule time, before the
+  // events of that time; one whose signer is no Importer is not trusted and does not block its source.
   const strict = mode === 'stamp';
   const impFiles = (imports || []).filter(i => i && typeof i === 'object');
-  const trusted = {}, unstampedSources = new Set(), blocked = {};
-  const addTrusted = (i, s) => (trusted[i.sourceId] = trusted[i.sourceId] || []).push({ i, t: isoTime(s.time), email: s.email });
+  const trusted = {}, unstampedSources = new Set(), blocked = {}, gated = [], admitted = new Set();
+  const addTrusted = (i, s) => { admitted.add(i); (trusted[i.sourceId] = trusted[i.sourceId] || []).push({ i, t: isoTime(s.time), email: s.email }); };
   const block = (srcId, time) => (blocked[srcId] = blocked[srcId] || []).push(isoTime(time));
   const serverTime = (st, fallback) => (st && st.created && !isNaN(Date.parse(st.created)) ? st.created : fallback);
   c.imports = strict ? [] : impFiles;
@@ -852,6 +894,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
     const s = !enforced ? { status: 'demo', email: null, time: i.importedAt } : { status: email ? 'verified' : 'pending', email: email || null, time: i.importedAt };
     c.importTrust[id] = s;
     if (s.status === 'pending') unstampedSources.add(i.sourceId);
+    else if (enforced) gated.push({ i, s });
     else addTrusted(i, s);
   });
   else {
@@ -869,6 +912,10 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
         s = { status: r.status, email: r.email, time: r.time, ...(r.changed ? { changed: true } : {}) };
         fs.forEach(i => { if (i._file !== st.fileName) c.copies.push({ kind: 'import', id, file: i._file }); });
         c.imports.push(eff);
+      } else if (badBody(st, 'import', id)) {
+        // a bad stamp (F5): not trusted and, like a changed import without a body, it blocks its source
+        s = { status: 'invalid', reason: 'bad-stamp', email: null, time: serverTime(st, fs[0].importedAt) };
+        c.imports.push(...fs);
       } else {
         const own = st ? fs.filter(i => i._file === st.fileName) : [];
         if (fs.length > 1 && own.length !== 1) { s = { status: 'conflict', email: null, time: fs[0].importedAt }; fs.forEach(i => c.copies.push({ kind: 'import', id, file: i._file })); }
@@ -882,7 +929,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
       }
       c.importTrust[id] = s;
       if (s.status === 'pending') fs.forEach(i => unstampedSources.add(i.sourceId));
-      else if (s.status === 'verified') addTrusted(eff, s);
+      else if (s.status === 'verified') gated.push({ i: eff, s });
       // exists but cannot be trusted: never fall back past it (bad ids are anyone's junk, the flow never stamps them)
       else if (s.status !== 'bad-id') (eff ? [eff] : fs).forEach(i => block(i.sourceId, serverTime(st, i.importedAt)));
     });
@@ -909,13 +956,32 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
     if (v.status === 'invalid' && IMPORT_REASONS.includes(v.reason) && unstampedSources.has(String(key || \'').split(':')[1])) v = { status: 'pending' };
     return v;
   };
-  const count = (key, d) => (c.counted[key] = c.counted[key] || []).push(d);
-  const timed = entries.map(x => { const s = signin(x); return { x, t: isoTime(s.status === 'verified' ? s.time : x.e.at) }; });
-  timed.sort((a, b) => codeOrder(a.t, b.t) || tie(a.x, b.x)).forEach(({ x, t }) => {
+  // counted entries carry their rule time `at` (the close time for the metrics)
+  const count = (key, d, t) => (c.counted[key] = c.counted[key] || []).push({ ...d, at: t });
+  // who took part in an item (metrics, people involved): the verified signer's person id (its e-mail when no person
+  // carries it); demo: the named person (payload.byId, else the person named by the label), else the label
+  const actorOf = (e, id, p) => {
+    if (id.status !== 'demo') return id.personId || id.email;
+    const ppl = Object.values(c.people);
+    const named = (p.byId && ppl.find(x => x.id === p.byId)) || ppl.find(x => norm(x.name) === norm(e.by));
+    return named ? named.id : e.by;
+  };
+  const touch = (key, personId, t) => { if (key && personId) (c.touch[key] = c.touch[key] || []).push({ personId, at: t }); };
+  const admitImport = ({ i, s }, t) => {
+    if (isImporter(c, s.email, t)) return addTrusted(i, s);
+    c.importTrust[idText(i)] = { status: 'invalid', reason: 'not-importer', email: s.email, time: s.time };
+  };
+  const timed = [...entries.map(x => { const s = signin(x); return { x, t: isoTime(s.status === 'verified' ? s.time : x.e.at) }; }),
+    ...gated.map(g => ({ g, t: isoTime(g.s.time) }))];
+  // rule time, then imports before events (in trusted order, so `trusted` stays sorted), then events by id
+  timed.sort((a, b) => codeOrder(a.t, b.t) || (!!b.g - !!a.g) || (a.g ? importOrder(a.g.i, b.g.i) : tie(a.x, b.x))).forEach(({ x, g, t }) => {
+    if (g) { admitImport(g, t); return; }
     const e = x.e;
     const p = e.payload && typeof e.payload === 'object' ? e.payload : {};
     // who signed in, with the people applied up to this rule time, so later e-mail changes never re-attribute it
     const id = c.identity[e.id] = identityOf(x, c);
+    // a bad stamp (F5): kept and marked, no effect of any kind (not even a note)
+    if (id.status === 'bad-stamp') { mark(e, signinValidity(id)); return; }
     // configuration that is pending, tampered, in conflict or not from an admin is kept and marked, never applied
     if (CONFIG_TYPES.includes(e.type)) { const v = configValidity(e, id, t); mark(e, v || { status: 'valid' }); if (v) return; }
     switch (e.type) {
@@ -929,8 +995,8 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
       // replaced, not mutated: recordsOf notices the change by identity
       case 'alias_set': c.aliases = { ...c.aliases, [norm(p.alias)]: { alias: p.alias, canonical: p.canonical } }; break;
       case 'alias_remove': { const a = { ...c.aliases }; delete a[norm(p.alias)]; c.aliases = a; break; }
-      case 'note_added': (c.notes[p.itemKey] = c.notes[p.itemKey] || []).push({ text: p.text, by: e.by, at: e.at }); break;
-      case 'item_assigned': c.assign[p.itemKey] = { personId: p.personId, by: e.by, at: e.at }; break;
+      case 'note_added': (c.notes[p.itemKey] = c.notes[p.itemKey] || []).push({ text: p.text, by: e.by, at: e.at }); if (!signinValidity(id)) touch(p.itemKey, actorOf(e, id, p), t); break;
+      case 'item_assigned': c.assign[p.itemKey] = { personId: p.personId, by: e.by, at: e.at }; if (!signinValidity(id)) touch(p.itemKey, actorOf(e, id, p), t); break;
       case 'decision_recorded': {
         // counted for the signed-in person (demo: the label); the label never becomes the approver
         const personId = id.status === 'demo' ? p.byId : id.personId;
@@ -942,7 +1008,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
         mark(e, v);
         const signed = id.labelMismatch && c.people[personId];
         const entry = { decision: p.decision, comment: p.comment, by: signed ? signed.name : e.by, byId: v.status === 'valid' ? personId : p.byId, at: e.at, ...(signed ? { label: e.by } : {}) };
-        if (v.status === 'valid') { (c.decisions[p.itemKey] = c.decisions[p.itemKey] || []).push(entry); count(p.itemKey, { byId: personId, decision: p.decision, stage, via: 'tool', eventId: e.id }); }
+        if (v.status === 'valid') { (c.decisions[p.itemKey] = c.decisions[p.itemKey] || []).push(entry); count(p.itemKey, { byId: personId, decision: p.decision, stage, via: 'tool', eventId: e.id }, t); touch(p.itemKey, personId, t); }
         else (c.uncounted[p.itemKey] = c.uncounted[p.itemKey] || []).push({ ...entry, eventId: e.id, ...v });
         break;
       }
@@ -952,6 +1018,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
       case 'approval_requested': {
         const v = signinValidity(id) || { status: 'valid' };
         mark(e, v);
+        if (v.status === 'valid') touch(p.itemKey, actorOf(e, id, p), t);
         const fl = c.flow[p.itemKey] = c.flow[p.itemKey] || {};
         const held = fl.requested && (c.validity[fl.requested.eventId] || {}).status === 'valid';
         if (!fl.requested || (!held && v.status === 'valid')) fl.requested = { at: e.at, by: e.by, approverEmails: p.approverEmails || [], eventId: e.id };
@@ -969,7 +1036,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
           const decision = /^approve/i.test(String(r.response || \'')) ? 'approved' : /^reject/i.test(String(r.response || \'')) ? 'rejected' : null;
           const who = email ? Object.values(c.people).find(x => lowerFlowMail(x.email) === email) : null;
           const res = !decision ? { status: 'invalid', reason: 'unknown-decision' } : !who ? { status: 'invalid', reason: 'unknown-person' } : judge(p.itemKey, p.stage || 'decide', who.id, t);
-          if (res.status === 'valid') count(p.itemKey, { byId: who.id, decision, stage: p.stage || 'decide', via: 'flow', eventId: e.id });
+          if (res.status === 'valid') { count(p.itemKey, { byId: who.id, decision, stage: p.stage || 'decide', via: 'flow', eventId: e.id }, t); touch(p.itemKey, who.id, t); }
           return { email, personId: who ? who.id : null, ...res };
         });
         (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).completed = { at: e.at, outcome: p.outcome, responses: p.responses || [], eventId: e.id, checked };
@@ -977,6 +1044,10 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
       }
     }
   });
+  // the display shows only admitted imports (I1); the rest stays visible in the import history only
+  const shown = c.imports;
+  c.imports = enforced ? shown.filter(i => admitted.has(i)) : shown;
+  c.otherImports = enforced ? shown.filter(i => !admitted.has(i)) : [];
   // Deletions (R9): stamps/ is protected, so a stamp whose event or import file is gone shows that someone deleted
   // it: no file of that id carries the stamp's `fileName`. With a body (R13) the stamp's content still counts.
   if (strict) {
@@ -990,6 +1061,87 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
     });
   }
   return c;
+}
+
+// Metrics for Access Approvals (spec 5.11): measures that show the tool's value. Pure: `now` comes in.
+// A request is closed by the counted decision that made its tally reach `need`, or by the first counted rejection
+// (the tally of stageTally, replayed entry by entry); that entry's rule time `at` is the close time and its `via`
+// says whether the tool or the flow decided. Days and months are UTC calendar dates.
+// Days to decision = whole days from `requestedAt` (a date) to the close date, never negative; a request without a
+// readable `requestedAt` counts as decided but has no duration, and while open it is in no age bucket. Median and
+// p90: nearest rank over sorted values. The metrics are those of the workflow 'access-approvals': only items of that
+// workflow count (an item's workflow comes from its source; a copy of the workflow has its own items).
+
+const metricDay = s => { const m = /^(\\d{4})-(\\d{2})-(\\d{2})/.exec(String(s == null ? \'' : s).trim()); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : null; };
+const metricYmd = ms => new Date(ms).toISOString().slice(0, 10);
+// nearest-rank percentile; null without values
+const nearestRank = (values, p) => { if (!values.length) return null; const v = [...values].sort((a, b) => a - b); return v[Math.max(1, Math.ceil(p * v.length)) - 1]; };
+
+// The counted entry that closed request `r`, or null while it is open
+function closingEntry(c, r) {
+  const counted = (c.counted || {})[r.key] || [];
+  for (let i = 0; i < counted.length; i++) {
+    const t = stageTally({ ...c, counted: { [r.key]: counted.slice(0, i + 1) } }, r.workflowId || WORKFLOW, 'decide', r.key, r.defVersion);
+    if (t.rejected) return { ...counted[i], decision: 'rejected' };
+    if (t.approvals >= t.need) return { ...counted[i], decision: 'approved' };
+  }
+  return null;
+}
+
+const WORKFLOW = 'access-approvals';
+const ofWorkflow = xs => (xs || []).filter(x => (x.workflowId || WORKFLOW) === WORKFLOW);
+
+function metrics(c, view, now, { days = 90, months = 6 } = {}) {
+  const end = now.getTime(), start = end - days * DAY;
+  const requests = ofWorkflow(view.requests), rotations = ofWorkflow(view.rotations);
+  const closed = requests.map(r => {
+    const d = closingEntry(c, r);
+    const time = d && Date.parse(isoTime(d.at));
+    if (!d || isNaN(time)) return null;
+    const from = metricDay(r.requestedAt), to = metricDay(new Date(time).toISOString());
+    const people = new Set(((c.touch || {})[r.key] || []).map(x => x.personId)).size;
+    return { r, d, time, month: metricYmd(time).slice(0, 7), days: from == null ? null : Math.max(0, Math.round((to - from) / DAY)), people };
+  }).filter(Boolean);
+  const inPeriod = closed.filter(x => x.time >= start && x.time <= end);
+  const durations = xs => xs.map(x => x.days).filter(x => x != null);
+
+  const openByAge = { '0-2': 0, '3-7': 0, '8-14': 0, '15+': 0 };
+  requests.filter(r => r.status === 'pending' && r.local.state !== 'approved' && r.local.state !== 'rejected').forEach(r => {
+    if (typeof r.age !== 'number' || isNaN(r.age)) return;   // no readable requestedAt: no age, no bucket
+    const a = r.age;
+    openByAge[a <= 2 ? '0-2' : a <= 7 ? '3-7' : a <= 14 ? '8-14' : '15+']++;
+  });
+
+  const dueRotations = rotations.filter(r => r.due);
+  const overdue = dueRotations.filter(r => r.bucket === 'overdue').length;
+
+  const b = (c.settings || {}).baselineDaysToDecision;
+  const baseline = b == null || b === \'' || !isFinite(Number(b)) ? null : Number(b);
+
+  const nowDate = new Date(end);
+  const monthList = [];
+  for (let i = months - 1; i >= 0; i--) {
+    const month = metricYmd(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth() - i, 1)).slice(0, 7);
+    const these = closed.filter(x => x.month === month);
+    monthList.push({ month, decided: these.length, medianDaysToDecision: nearestRank(durations(these), 0.5) });
+  }
+
+  return {
+    workflow: WORKFLOW,
+    period: { from: metricYmd(start), to: metricYmd(end), days },
+    decided: {
+      total: inPeriod.length,
+      approved: inPeriod.filter(x => x.d.decision === 'approved').length,
+      rejected: inPeriod.filter(x => x.d.decision === 'rejected').length,
+      viaFlow: inPeriod.filter(x => x.d.via === 'flow').length,
+      viaTool: inPeriod.filter(x => x.d.via === 'tool').length
+    },
+    daysToDecision: { median: nearestRank(durations(inPeriod), 0.5), p90: nearestRank(durations(inPeriod), 0.9), baseline },
+    openByAge,
+    peopleInvolved: { median: nearestRank(inPeriod.map(x => x.people), 0.5) },
+    rotations: { total: dueRotations.length, overdue, onTimeShare: dueRotations.length ? 1 - overdue / dueRotations.length : null },
+    months: monthList
+  };
 }
 
 function approverEmailsFor(c, req) {
@@ -1010,7 +1162,9 @@ function buildDigest(c, v, now, by) {
     expiringAccess: v.access.filter(a => a.daysLeft != null && a.daysLeft <= s.dueSoonDays).sort((a, b) => a.daysLeft - b.daysLeft)
       .map(a => ({ person: a.person, account: a.accountName, platform: a.platform || \'', accessRole: a.accessRole || \'', expiresAt: a.expiresAt, daysLeft: a.daysLeft, bucket: a.bucket })),
     staleSources: v.sources.filter(x => x.stale).map(x => ({ name: x.src.name, lastImport: x.latest ? x.latest.importedAt : \'', ageDays: x.ageDays })),
-    teamEmails: Object.values(c.people).map(p => p.email).filter(Boolean)
+    teamEmails: Object.values(c.people).map(p => p.email).filter(Boolean),
+    // spec 5.11: new data goes into a new key, every field above stays as it was
+    metrics: metrics(c, v, now)
   };
 }
 
@@ -1029,6 +1183,7 @@ function buildDigest(c, v, now, by) {
 // a configuration command's fields (all but `type`) are the event payload.
 const AGENT_ERROR = 'agents may not decide or configure';
 const NOT_ADMIN = 'only admins may change the configuration';
+const NOT_IMPORTER = 'only Importers may import';
 const FLOW_ERROR = 'approvals for this workflow are decided via Power Automate';
 const lower = s => String(s == null ? \'' : s).trim().toLowerCase();
 const fail = error => ({ error });
@@ -1041,6 +1196,8 @@ const REASONS = {
   'no-email': 'your person record has no e-mail address'
 };
 
+const builtIn = id => ([ADMIN_ROLE, IMPORTER_ROLE].includes(id) ? `the ${id} role is built-in` : null);
+
 // Validation of the configuration commands (light: replay re-checks everything). Returns an error string or null.
 const CONFIG_COMMANDS = {
   workspace_initialized: () => null,
@@ -1051,8 +1208,8 @@ const CONFIG_COMMANDS = {
   // spec 5.6: deciding and administering need an e-mail (the sign-in is matched by it)
   person_upsert: (p) => (!p.id || !String(p.name || \'').trim() ? 'person needs an id and a name' : list(p.roles).length && !lower(p.email) ? 'a person holding a role needs an e-mail address' : null),
   person_remove: (p, c) => (!p.id || !c.people[p.id] ? 'unknown person' : null),
-  role_upsert: (p) => (p.id === ADMIN_ROLE ? 'the admin role is built-in' : !p.id || !String(p.name || \'').trim() ? 'role needs an id and a name' : null),
-  role_remove: (p) => (p.id === ADMIN_ROLE ? 'the admin role is built-in' : !p.id ? 'role id is required' : null),
+  role_upsert: (p) => (builtIn(p.id) ? builtIn(p.id) : !p.id || !String(p.name || \'').trim() ? 'role needs an id and a name' : null),
+  role_remove: (p) => (builtIn(p.id) ? builtIn(p.id) : !p.id ? 'role id is required' : null),
   alias_set: (p) => (!p.alias || !p.canonical ? 'alias and canonical name are required' : null),
   alias_remove: (p) => (!p.alias ? 'alias is required' : null)
 };
@@ -1094,8 +1251,12 @@ function execute(state, actor, command, { now, newId, setup } = {}) {
 
   if (type === 'import') {
     const snap = cmd.snapshot || {}, events = [];
+    // a changed source is configuration (admin); the import itself needs `importer` (R14, mirrors replay at `now`
+    // with the claimed identity). Demo mode and the set-up routine are exempt.
+    if (cmd.source && !mayConfigure(c, who, now, setup)) return fail(NOT_ADMIN);
+    const person = who.id ? c.people[who.id] : null;
+    if (!setup && c.admin.via !== 'demo' && !(person && isImporter(c, person.email, now))) return fail(NOT_IMPORTER);
     if (cmd.source) {
-      if (!mayConfigure(c, who, now, setup)) return fail(NOT_ADMIN);
       const err = CONFIG_COMMANDS.source_upsert(cmd.source);
       if (err) return fail(err);
       events.push({ id: newId(), type: 'source_upsert', at: now, by: who.name || 'unknown', payload: cmd.source });
@@ -1118,6 +1279,7 @@ function execute(state, actor, command, { now, newId, setup } = {}) {
   }
   if (type === 'send_to_flow') {
     if (it.flow && (it.flow.requested || it.flow.completed)) return fail('already sent to approvers');
+    if (it.local && ['approved', 'rejected'].includes(it.local.state)) return fail('this request is already decided');
     const emails = approverEmailsFor(c, it);
     if (!emails.length) return fail('no approver email found');
     return { events: [event({
@@ -1127,8 +1289,9 @@ function execute(state, actor, command, { now, newId, setup } = {}) {
     })] };
   }
 
-  // decide
-  const workflow = cmd.workflow || it.workflowId || 'access-approvals', stage = cmd.stage || 'decide';
+  // decide: in the item's own workflow (its source's); a command naming another one is refused
+  const workflow = it.workflowId || 'access-approvals', stage = cmd.stage || 'decide';
+  if (cmd.workflow && cmd.workflow !== workflow) return fail('this item belongs to another workflow');
   const person = who.id ? c.people[who.id] : null;
   if (!person) return fail('unknown person');
   if (cmd.decision !== 'approved' && cmd.decision !== 'rejected') return fail('unknown decision');
@@ -1653,8 +1816,10 @@ const me = () => cfg && cfg.people[localStorage.getItem('aa_me') || \''] || null
 // decision awaiting its stamp, then canDecide), so the buttons the UI offers and the command always agree.
 function decideCheck(req, person) {
   if (!person) return { ok: false, reason: 'no-person' };
-  return checkDecide(cfg, req, person.id, 'access-approvals', 'decide', new Date().toISOString());
+  return checkDecide(cfg, req, person.id, req.workflowId || 'access-approvals', 'decide', new Date().toISOString());
 }
+// metrics for the Overview; the clock is read here, core stays pure
+const metricsNow = () => metrics(cfg, view, new Date());
 const mayDecide = (req, person) => decideCheck(req, person).ok;
 
 function derive() {
@@ -1726,7 +1891,12 @@ const localPill = l => l.state === 'none' ? \''
   : l.state === 'rejected' ? `<span class="pill p-red">${l.via === 'flow' ? 'Rejected \u00b7 Power Automate' : 'Rejected here'}</span>`
   : l.state === 'sent' ? '<span class="pill p-blue">Sent to approvers</span>'
   : `<span class="pill p-bronze">${l.counted}/${l.need} approvals</span>`;
+// U4: a decision recorded here whose sign-in is not confirmed yet (it counts once it is)
+const awaitingPill = it => (it.status === 'pending' && (it.uncounted || []).some(d => d.status === 'pending')) ? '<span class="pill p-amber">Awaiting confirmation</span>' : \'';
 const flowMode = () => approvalModeOf(cfg, 'access-approvals') === 'flow';
+// the approval mode the item pinned (the definition version of its import), not today's setting
+const itemFlow = it => approvalModeOf(cfg, it.workflowId || 'access-approvals', it.defVersion) === 'flow';
+const notSent = it => itemFlow(it) && it.local.state === 'none';
 
 /* ---------- verified status (spec 5.6): badges from State.identity / validity / importTrust ---------- */
 const REASON_TEXT = {
@@ -1736,7 +1906,7 @@ const REASON_TEXT = {
   'untrusted-item': 'the import is not confirmed', 'unknown-item': 'request not in the imported data', 'item-closed': 'request already closed',
   'flow-mode': 'this workflow is decided via Power Automate', 'sent-to-flow': 'already sent to approvers', conflict: 'file copied or id used twice',
   'unknown-person': 'the sign-in matches no person', 'unknown-decision': 'unknown decision', 'not-flow-account': 'not written by a flow account',
-  'no-email': 'no e-mail address', 'bad-id': 'unexpected file id'
+  'no-email': 'no e-mail address', 'bad-id': 'unexpected file id', 'bad-stamp': 'the sign-in record is damaged'
 };
 const reasonText = r => REASON_TEXT[r] || r || 'not allowed';
 const pills = bs => bs.map(([cls, t]) => `<span class="pill ${cls}">${esc(t)}</span>`).join(' ');
@@ -1764,13 +1934,17 @@ function eventBadges(eventId, file) {
   if (id.labelMismatch) out.push(['p-bronze', 'Name \u2260 sign-in']);
   return out;
 }
-// the same for an import (State.importTrust)
-function importBadges(importId, file) {
-  if (file && (cfg.copies || []).some(x => x.kind === 'import' && x.id === String(importId) && x.file === file)) return [['p-red', 'Invalid: ' + reasonText('conflict')]];
+// the same for an import (State.importTrust). `short`: the import history column says only "Not trusted";
+// Activity and the drawer give the cause.
+function importBadges(importId, file, short) {
+  const bad = (text, reason) => ['p-red', short ? 'Not trusted' : text || 'Invalid: ' + reasonText(reason)];
+  if (file && (cfg.copies || []).some(x => x.kind === 'import' && x.id === String(importId) && x.file === file)) return [bad(null, 'conflict')];
   const t = cfg.importTrust[importId];
   if (!t || t.status === 'demo') return [];
-  return [{ verified: ['p-green', 'Confirmed \u00b7 ' + t.email], pending: ['p-amber', 'Awaiting confirmation'], tampered: ['p-red', 'Changed after creation'],
-    conflict: ['p-red', 'Invalid: ' + reasonText('conflict')], 'bad-id': ['p-red', 'Invalid: ' + reasonText('bad-id')] }[t.status] || ['p-grey', t.status],
+  // R14: an import whose signer holds no `importer` is ignored: shown in the history, never used
+  if (t.status === 'invalid' && t.reason === 'not-importer') return [['p-grey', 'Not from an Importer \u00b7 ignored']];
+  return [{ verified: ['p-green', 'Confirmed \u00b7 ' + t.email], pending: ['p-amber', 'Awaiting confirmation'], tampered: bad('Changed after creation'),
+    conflict: bad(null, 'conflict'), 'bad-id': bad(null, 'bad-id'), invalid: bad(null, t.reason) }[t.status] || ['p-grey', t.status],
     ...(t.changed ? [['p-bronze', 'File changed after creation \u00b7 original counts']] : [])];
 }
 // who counts for a decision: the signed-in person when the sign-in names someone else than the label (never the label)
@@ -1778,6 +1952,8 @@ function decider(e) {
   const id = cfg.identity[e.id] || {}, p = id.personId && cfg.people[id.personId];
   return id.labelMismatch && p ? p.name : e.by;
 }
+// R14: outside the demo only people holding `importer` may import (execute refuses the rest; replay ignores their files)
+const canImport = () => demoMode() || !!(me() && (me().roles || []).includes('importer'));
 const tags = arr => arr.map(x => `<span class="tag">${esc(x)}</span>`).join(\'');
 
 function refresh() {
@@ -1889,7 +2065,7 @@ function vOverview() {
     k('blue', `Due in \u2264 ${s.dueSoonDays} days`, rot.filter(r => r.bucket === 'month').length, 'rotations to plan', 'rotations', 'b:month'),
     k('amber', 'Pending approvals', req.length, `${req.filter(r => r.age >= s.oldRequestDays).length} older than ${s.oldRequestDays} days`, 'requests', \''),
     flowMode()
-      ? k(req.filter(r => r.local.state === 'none').length ? 'red' : 'green', 'Not sent yet', req.filter(r => r.local.state === 'none').length, 'pending, not sent to approvers', 'requests', 'notsent')
+      ? k(req.filter(notSent).length ? 'red' : 'green', 'Not sent yet', req.filter(notSent).length, 'pending, not sent to approvers', 'requests', 'notsent')
       : k(mine.length ? 'red' : 'green', 'Waiting for you', person ? mine.length : '\u2014', person ? 'requests your roles can approve' : 'choose who you are (top right)', 'requests', 'mine'),
     k('blue', 'Access expiring', acc.filter(a => ['expired', 'week', 'month'].includes(a.bucket)).length, `expired or within ${s.dueSoonDays} days`, 'access', 'b:soon')
   ].join(\'');
@@ -1906,7 +2082,26 @@ function vOverview() {
     <div class="grid2">
       <div class="card"><h2>Needs attention <small>most urgent first</small></h2>${attn.length ? `<ul class="attn">${attn.map(a => `<li data-action="open" data-key="${esc(a.key)}">${a.html}</li>`).join(\'')}</ul>` : '<div class="empty">Nothing urgent. \U0001f44d</div>'}</div>
       <div class="card"><h2>Data freshness <small>the tool is only as current as the last import</small></h2><div class="fresh">${fresh}</div></div>
-    </div>`;
+    </div>
+    ${vMetricsCard(metricsNow())}`;
+}
+const pctOf = x => x == null ? '\u2014' : Math.round(x * 100) + ' %';
+function vMetricsCard(m) {
+  const d = m.decided, t = m.daysToDecision, o = m.openByAge, open = o['0-2'] + o['3-7'] + o['8-14'] + o['15+'];
+  const kp = (l, v, sub) => `<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`;
+  const kpis = [
+    kp('Decided', d.total, `${d.approved} approved \u00b7 ${d.rejected} rejected`),
+    kp('Median days to decision', t.median == null ? '\u2014' : t.median, t.baseline != null ? `e-mail process: ${esc(t.baseline)} days` : 'set a baseline in Settings'),
+    kp('Decided via Power Automate', d.total ? pctOf(d.viaFlow / d.total) : '\u2014', `${d.viaFlow} of ${d.total}`),
+    kp('Open (not decided here)', open, `15+ days: ${o['15+']}`)
+  ].join(\'');
+  const rows = m.months.map(x => `<tr><td>${esc(x.month)}</td><td class="num">${x.decided}</td><td class="num">${x.medianDaysToDecision == null ? '\u2014' : x.medianDaysToDecision}</td></tr>`).join(\'');
+  return `<div class="card"><h2>How approvals perform <small>last ${m.period.days} days</small></h2>
+    <div class="kpis">${kpis}</div>
+    <h3 style="margin-top:1rem">By month</h3>
+    <table><thead><tr><th>Month</th><th class="num">Decided</th><th class="num">Median days</th></tr></thead><tbody>${rows}</tbody></table>
+    <p style="margin-top:.75rem"><b>Open by age</b> <span class="muted">0\u20132 d: ${o['0-2']} \u00b7 3\u20137 d: ${o['3-7']} \u00b7 8\u201314 d: ${o['8-14']} \u00b7 15+ d: ${o['15+']}</span></p>
+    <p><b>Rotations on time</b> <span class="muted">${pctOf(m.rotations.onTimeShare)}</span></p></div>`;
 }
 
 /* ---------- rotations ---------- */
@@ -1940,21 +2135,25 @@ const REQ_COLS = [
   { k: 'age', l: 'Age', num: true, r: i => i.age == null ? '\u2014' : `<span class="${i.status === 'pending' && i.age >= cfg.settings.oldRequestDays ? 'pill p-amber' : \''}">${i.age} d</span>` },
   { k: 'roles', l: 'Approver roles', r: i => i.roles.length ? tags(i.roles.map(r => r.name)) : '<span class="pill p-red">No role defined</span>', sv: i => i.roles.map(r => r.name).join() },
   { k: 'status', l: 'Source status', r: i => statusPill(i.status) },
-  { k: 'local', l: 'Recorded here', r: i => localPill(i.local), sv: i => i.local.state },
+  { k: 'local', l: 'Recorded here', r: i => [localPill(i.local), awaitingPill(i)].filter(Boolean).join(' '), sv: i => i.local.state },
   { k: 'assigned', l: 'Assigned', r: assignedCell, sv: i => i.assigned && i.assigned.name }
 ];
 function vRequests() {
-  const t = 'requests', q = fval(t, 'q'), pl = fval(t, 'platform'), mine = fval(t, 'mine') === '1', notsent = fval(t, 'notsent') === '1', person = me(), fm = flowMode();
+  const t = 'requests', q = fval(t, 'q'), pl = fval(t, 'platform'), mine = fval(t, 'mine') === '1', notsent = fval(t, 'notsent') === '1', person = me();
+  // each request follows the approval mode it pinned: after a mode change older requests keep theirs
+  const open = view.requests.filter(i => i.status === 'pending');
+  // (the filter of today's setting is always offered, so the Overview KPI's preset has its checkbox)
+  const anyFlow = flowMode() || open.some(itemFlow), anyTool = !flowMode() || open.some(i => !itemFlow(i));
   if (!ui.sort[t]) ui.sort[t] = { k: 'age', d: -1 };
-  const items = sortItems(t, view.requests.filter(i => (ui.showAll || i.status === 'pending') && textMatch(q, i.requestId, i.accountName, i.requestedFor, i.requestedBy, i.requestType) && (!pl || i.platform === pl) && (fm ? !notsent || i.local.state === 'none' : !mine || mayDecide(i, person))), REQ_COLS);
+  const items = sortItems(t, view.requests.filter(i => (ui.showAll || i.status === 'pending') && textMatch(q, i.requestId, i.accountName, i.requestedFor, i.requestedBy, i.requestType) && (!pl || i.platform === pl) && (!(anyFlow && notsent) || notSent(i)) && (!(anyTool && mine) || mayDecide(i, person))), REQ_COLS);
   return `<div class="card"><h2>Access approvals <small>${items.length} shown</small></h2>
     <div class="toolbar">${searchBox(t, 'Request, account, person\u2026')}
       ${selectFilter(t, 'platform', 'Platform', platforms(view.requests))}
-      ${fm ? `<label class="chk"><input type="checkbox" data-change="notsent" ${notsent ? 'checked' : \''}> Not sent yet</label>` : `<label class="chk"><input type="checkbox" data-change="mine" ${mine ? 'checked' : \''} ${person ? \'' : 'disabled'}> Waiting for me</label>`}
+      ${anyFlow ? `<label class="chk"><input type="checkbox" data-change="notsent" ${notsent ? 'checked' : \''}> Not sent yet</label>` : \''}${anyTool ? `<label class="chk"><input type="checkbox" data-change="mine" ${mine ? 'checked' : \''} ${person ? \'' : 'disabled'}> Waiting for me</label>` : \''}
       <label class="chk"><input type="checkbox" data-change="showAll" ${ui.showAll ? 'checked' : \''}> Include closed</label>
       <span class="spacer"></span><button class="btn sm" data-action="csv" data-tab="${t}">Export CSV</button></div>
     ${tableHTML(t, REQ_COLS, items, view.requests.length ? 'No request matches the filter.' : 'No request data imported yet.')}
-    <p class="hint" style="margin-top:.6rem">"Source status" comes from the last export. ${fm ? 'Approvals run in Teams/Outlook via Power Automate; the result appears here a few minutes after the approvers respond' : 'Decisions recorded here are the team\\'s record'} \u2014 mirror them in the source tool.</p></div>`;
+    <p class="hint" style="margin-top:.6rem">"Source status" comes from the last export. ${[anyFlow ? 'Approvals run in Teams/Outlook via Power Automate; the result appears here a few minutes after the approvers respond' : \'', anyTool ? 'Decisions recorded here are the team\\'s record' : \''].filter(Boolean).join('. ')} \u2014 mirror them in the source tool.</p></div>`;
 }
 
 /* ---------- access ---------- */
@@ -2013,10 +2212,11 @@ function vImport() {
       <td class="num">${x.latest ? x.latest.rowCount : '\u2014'}</td>
       <td>${!x.latest ? '<span class="pill p-grey">No data</span>' : x.stale ? '<span class="pill p-amber">Stale</span>' : '<span class="pill p-green">Fresh</span>'}</td>
       <td><button class="btn sm" data-action="removeSource" data-id="${esc(x.src.id)}">Remove</button></td></tr>`).join(\'');
-  const hist = [...data.imports].sort((a, b) => b.importedAt.localeCompare(a.importedAt)).slice(0, 15).map(i => `<tr><td>${fmtTs(i.importedAt)}</td><td>${esc(i.sourceName)}</td><td>${esc(i.fileName)}</td><td class="num">${i.rowCount}</td><td>${esc(i.importedBy)}</td>${demoMode() ? \'' : `<td>${pills(importBadges(i.id, i._file))}</td>`}</tr>`).join(\'');
+  // history: the admitted imports and every other one (pending, not from an Importer, conflict, ...) with its pill
+  const hist = [...cfg.imports, ...(cfg.otherImports || [])].sort((a, b) => b.importedAt.localeCompare(a.importedAt)).slice(0, 15).map(i => `<tr><td>${fmtTs(i.importedAt)}</td><td>${esc(i.sourceName)}</td><td>${esc(i.fileName)}</td><td class="num">${i.rowCount}</td><td>${esc(i.importedBy)}</td>${demoMode() ? \'' : `<td>${pills(importBadges(i.id, i._file, true))}</td>`}</tr>`).join(\'');
   return `<div class="card"><h2>Import an export <small>CSV, TSV, XLSX or JSON from a source tool</small></h2>
-      <div class="drop" id="drop"><p><b>Drop an export file here</b> or <label class="btn link" style="cursor:pointer">choose a file<input type="file" id="fileIn" accept=".csv,.tsv,.txt,.xlsx,.json" hidden></label></p>
-      <p class="hint">The file is read in this browser only. Only the columns you map are saved; everything else is dropped.</p></div></div>
+      ${canImport() ? `<div class="drop" id="drop"><p><b>Drop an export file here</b> or <label class="btn link" style="cursor:pointer">choose a file<input type="file" id="fileIn" accept=".csv,.tsv,.txt,.xlsx,.json" hidden></label></p>
+      <p class="hint">The file is read in this browser only. Only the columns you map are saved; everything else is dropped.${demoMode() ? \'' : ' A new import reaches the lists once its sign-in is confirmed (a few minutes); until then the history shows it as "Awaiting confirmation".'}</p></div>` : '<div class="empty">Only people with the Importer role can import. Ask an admin to grant it in Settings \u203a People.</div>'}</div>
     <div class="card"><h2>Sources <small>one per source tool; the mapping is remembered</small></h2>
       ${view.sources.length ? `<div class="scroll"><table><thead><tr><th>Source</th><th>Kind</th><th>Mapped columns</th><th>Last import</th><th class="num">Rows</th><th>Freshness</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty">No sources yet. Your first import creates one.</div>'}</div>
     <div class="card"><h2>Import history${demoMode() ? \'' : ' <small>decisions are judged only against confirmed imports</small>'}</h2>${hist ? `<div class="scroll"><table><thead><tr><th>When</th><th>Source</th><th>File</th><th class="num">Rows</th><th>By</th>${demoMode() ? \'' : '<th>Sign-in</th>'}</tr></thead><tbody>${hist}</tbody></table></div>` : '<div class="empty">No imports yet.</div>'}</div>`;
@@ -2106,7 +2306,7 @@ function notApplied() {
 }
 function vGeneral() {
   const c = cfg, s = c.settings;
-  const roles = Object.values(c.roles).filter(r => !r.builtIn).sort(byName);
+  const roles = Object.values(c.roles).sort((a, b) => (b.builtIn ? 1 : 0) - (a.builtIn ? 1 : 0) || byName(a, b));  // built-in roles (Admin, Importer) first, read-only
   const people = Object.values(c.people).sort(byName);
   const plat = Object.entries(s.platformRotationDays || {}).map(([k, v]) => `${k}=${v}`).join(', ');
   const mode = approvalModeOf(c, AA), req = requiredOf(c, AA, 'decide');
@@ -2115,7 +2315,7 @@ function vGeneral() {
       ${people.length ? `<table><thead><tr><th>Name</th><th>Email</th><th>Roles</th><th></th></tr></thead><tbody>${people.map(p => `<tr><td><b>${esc(p.name)}</b></td><td>${esc(p.email || \'')}</td><td>${tags((p.roles || []).map(r => (c.roles[r] || {}).name).filter(Boolean))}</td><td style="white-space:nowrap"><button class="btn sm" data-action="editPerson" data-id="${esc(p.id)}">Edit</button></td></tr>`).join(\'')}</tbody></table>` : '<div class="empty">No people yet. Add your team, then everyone picks their name at the top right.</div>'}
       <p class="hint" style="margin-top:.5rem">"You are" is not a login: it labels your entries. ${store && store.identity === 'stamp' ? 'What counts is the sign-in the identity flow confirms for each file, matched to a person by e-mail.' : store && store.identity === 'author' ? 'What counts is the SharePoint account that wrote each item, matched to a person by e-mail.' : 'In the demo every entry counts.'}</p></div>
     <div class="card"><h2>Roles \u2014 who may approve what <button class="btn sm primary" data-action="editRole">Add role</button></h2>
-      ${roles.length ? `<table><thead><tr><th>Role</th><th>Request types</th><th>Platforms</th><th class="num">People</th><th></th></tr></thead><tbody>${roles.map(r => { const g = grantOf(r, AA, 'decide'); return `<tr><td><b>${esc(r.name)}</b><br><span class="muted small">${esc(r.description || \'')}</span></td>${g ? `<td>${matchTags(g.match && g.match.requestType)}</td><td>${matchTags(g.match && g.match.platform)}</td>` : '<td colspan="2"><span class="muted small">no Access Approvals grant</span></td>'}<td class="num">${people.filter(p => (p.roles || []).includes(r.id)).length}</td><td><button class="btn sm" data-action="editRole" data-id="${esc(r.id)}">Edit</button></td></tr>`; }).join(\'')}</tbody></table>` : '<div class="empty">No roles.</div>'}
+      ${roles.length ? `<table><thead><tr><th>Role</th><th>Request types</th><th>Platforms</th><th class="num">People</th><th></th></tr></thead><tbody>${roles.map(r => { const g = grantOf(r, AA, 'decide'); return `<tr><td><b>${esc(r.name)}</b>${r.builtIn ? ' <span class="tag">Built-in</span>' : \''}<br><span class="muted small">${esc(r.description || \'')}</span></td>${g ? `<td>${matchTags(g.match && g.match.requestType)}</td><td>${matchTags(g.match && g.match.platform)}</td>` : '<td colspan="2"><span class="muted small">no Access Approvals grant</span></td>'}<td class="num">${people.filter(p => (p.roles || []).includes(r.id)).length}</td><td>${r.builtIn ? \'' : `<button class="btn sm" data-action="editRole" data-id="${esc(r.id)}">Edit</button>`}</td></tr>`; }).join(\'')}</tbody></table>` : '<div class="empty">No roles.</div>'}
       <p class="hint" style="margin-top:.5rem">A request can be approved by anyone holding a role whose request types and platforms both match it. Nobody can approve a request for themselves. All grants per workflow stage: Settings \u203a Workflows.</p></div>
   </div>
   <div class="grid2">
@@ -2127,6 +2327,7 @@ function vGeneral() {
         <label for="s-soon">"Due soon" within (days)</label><input id="s-soon" type="number" min="1" value="${esc(s.dueSoonDays)}" data-setting="dueSoonDays">
         <label for="s-old">Flag requests older than (days)</label><input id="s-old" type="number" min="1" value="${esc(s.oldRequestDays)}" data-setting="oldRequestDays">
         <label for="s-stale">Source is stale after (days)</label><input id="s-stale" type="number" min="1" value="${esc(s.staleAfterDays)}" data-setting="staleAfterDays">
+        <label for="s-base">Days to decision in the e-mail process (baseline)</label><div><input id="s-base" type="number" min="0" value="${s.baselineDaysToDecision == null ? \'' : esc(s.baselineDaysToDecision)}" data-setting="baselineDaysToDecision"><div class="hint">Optional. Shown next to the median in the Overview.</div></div>
         <label for="s-mode">Approvals are decided</label><div><select id="s-mode" data-setting="approvalMode"><option value="tool" ${mode !== 'flow' ? 'selected' : \''}>In this tool</option><option value="flow" ${mode === 'flow' ? 'selected' : \''}>Via Power Automate (Teams/Outlook)</option></select><div class="hint">Needs the approval flow: power-automate/approval-flow.md</div></div>
         <label for="s-req">Approvals needed</label><select id="s-req" data-setting="requiredApprovals">${[...new Set([1, 2, req])].map(n => `<option value="${n}" ${n === req ? 'selected' : \''}>${n === 1 ? '1 person' : n === 2 ? '2 people (four-eyes)' : n + ' people'}</option>`).join(\'')}</select>
       </div>
@@ -2194,12 +2395,13 @@ function vWorkflows(ro) {
         <p class="hint">The accounts the approval flow writes its result files under. Only results stamped with one of them count.</p></div>` : \''}
     </div></div>`;
 }
-// per stage: the people holding a role granted for the request, and whether they may decide it now (core canDecide)
+// per stage: the people holding a role granted for the request, and whether they may decide it now (core checkDecide:
+// pinned approval mode, sent to the flow, closed, then the rules)
 function whoCould(wf, it) {
   const def = defAt(cfg, wf, it.defVersion) || workflowOf(cfg, wf), now = new Date().toISOString();
   return def.stages.map(st => {
     const ppl = peopleWithRoles(cfg, approverRoles(cfg, wf, st.id, it, it.defVersion)).sort(byName);
-    return `<div class="note"><b>${esc(st.name || st.id)}</b> <span class="muted small">needs ${requiredOf(cfg, wf, st.id, it.defVersion)} \u00b7 definition v${it.defVersion}</span><div>${ppl.length ? ppl.map(p => { const r = canDecide(cfg, wf, st.id, it, p.id, now); return `${esc(p.name)} ${r.ok ? '<span class="pill p-green">may decide</span>' : `<span class="pill p-grey">${esc(reasonText(r.reason))}</span>`}`; }).join(' &nbsp; ') : '<span class="muted small">Nobody holds a role granted for this request.</span>'}</div></div>`;
+    return `<div class="note"><b>${esc(st.name || st.id)}</b> <span class="muted small">needs ${requiredOf(cfg, wf, st.id, it.defVersion)} \u00b7 definition v${it.defVersion}</span><div>${ppl.length ? ppl.map(p => { const r = checkDecide(cfg, it, p.id, wf, st.id, now); return `${esc(p.name)} ${r.ok ? '<span class="pill p-green">may decide</span>' : `<span class="pill p-grey">${esc(reasonText(r.reason))}</span>`}`; }).join(' &nbsp; ') : '<span class="muted small">Nobody holds a role granted for this request.</span>'}</div></div>`;
   }).join(\'');
 }
 async function saveWorkflow(wf) {
@@ -2217,8 +2419,8 @@ async function saveWorkflow(wf) {
       if (!box.checked) { if (i >= 0) grants.splice(i, 1); return; }
       const match = { ...((old && old.match) || {}) };
       fields.forEach(f => { const el = q('wf-m', r.id, st.id, f); if (el) match[f] = pickMatch(el.value); });
-      // a migrated grant matches items without the field (old behaviour); keep whatever the grant said
-      const g = { workflow: wf, stage: st.id, ...(old ? (old.missing !== undefined ? { missing: old.missing } : {}) : { missing: 'match' }), match };
+      // a migrated grant matches items without the field (old behaviour); keep whatever the grant said; new grants have no `missing`
+      const g = { workflow: wf, stage: st.id, ...(old && old.missing !== undefined ? { missing: old.missing } : {}), match };
       if (i >= 0) grants[i] = g; else grants.push(g);
     });
     if (JSON.stringify(grants) !== JSON.stringify(r.grants || [])) cmds.push({ ...legacyOf({ ...r, grants }), type: 'role_upsert' });
@@ -2268,12 +2470,12 @@ function renderDrawer(key) {
           + (fl.completed.responses || []).map((r, i) => { const ck = (fl.completed.checked || [])[i]; return `<div class="note">${esc(r.name || r.email)} <span class="muted small">${esc(r.email || \'')}</span> \u2014 <b>${esc(r.response)}</b>${r.comments ? ': ' + esc(r.comments) : \''}${ck && ck.status !== 'valid' ? ` <span class="pill p-grey">not counted \u00b7 ${esc(ck.reason || ck.status)}</span>` : \''}<div class="meta">${fmtTs(r.at)}</div></div>`; }).join(\'')
         : fl.requested
           ? `<div class="note"><b>Sent to approvers</b> by ${esc(fl.requested.by)} \u00b7 ${fmtTs(fl.requested.at)}<div class="meta">Waiting for a response in Teams/Outlook: ${esc(fl.requested.approverEmails.join(', '))}</div></div>`
-          : it.status === 'pending' && (flowMode() || approvalModeOf(cfg, 'access-approvals', it.defVersion) === 'flow')
+          : it.status === 'pending' && !['approved', 'rejected'].includes(it.local.state) && approvalModeOf(cfg, it.workflowId || 'access-approvals', it.defVersion) === 'flow'
             ? (emails.length
-                ? `<button class="btn primary" data-action="sendApproval">Send to approvers</button><p class="hint">Power Automate starts an approval for ${esc(emails.join(', '))}. ${requiredOf(cfg, 'access-approvals', 'decide') > 1 ? 'Everyone must approve.' : 'The first response decides.'}</p>`
+                ? `<button class="btn primary" data-action="sendApproval">Send to approvers</button><p class="hint">Power Automate starts an approval for ${esc(emails.join(', '))}. ${requiredOf(cfg, it.workflowId || 'access-approvals', 'decide', it.defVersion) > 1 ? 'Everyone must approve.' : 'The first response decides.'}</p>`
                 : '<p class="hint">Nobody with a matching role has an email address. Add emails in Settings \u203a People.</p>')
             : \'';
-      decision = `<h4>Approval</h4>${kv2([['Approver roles', it.roles.length ? tags(it.roles.map(r => r.name)) : '<span class="pill p-red">No role matches \u2014 check Settings \u203a Roles</span>'], ['Who can approve', eligible.length ? esc(eligible.map(p => p.name).join(', ')) : '<span class="muted">nobody yet</span>'], ['Recorded here', localPill(it.local) || '<span class="muted">nothing yet</span>']])}
+      decision = `<h4>Approval</h4>${kv2([['Approver roles', it.roles.length ? tags(it.roles.map(r => r.name)) : '<span class="pill p-red">No role matches \u2014 check Settings \u203a Roles</span>'], ['Who can approve', eligible.length ? esc(eligible.map(p => p.name).join(', ')) : '<span class="muted">nobody yet</span>'], ['Recorded here', [localPill(it.local), awaitingPill(it)].filter(Boolean).join(' ') || '<span class="muted">nothing yet</span>']])}
         ${flowBlock}
         ${importNote(it)}
         ${decisionEvents(key).map(e => { const p = e.payload, who = decider(e), counts = (cfg.validity[e.id] || {}).status === 'valid';
@@ -2441,6 +2643,7 @@ async function saveSettings() {
     let v = el.value;
     if (k === 'approvalMode') v = el.value;
     else if (k === 'platformRotationDays') { v = {}; el.value.split(',').forEach(pair => { const [a, b] = pair.split('='); if (a && b && +b > 0) v[norm(a)] = +b; }); }
+    else if (k === 'baselineDaysToDecision') { if (String(v).trim() === \'') v = null; else { v = Number(v); if (!(v >= 0)) return; } }
     else { v = Number(v); if (!(v > 0)) return; }
     const cur = k === 'approvalMode' ? approvalModeOf(cfg, AA) : k === 'requiredApprovals' ? requiredOf(cfg, AA, 'decide') : s[k];
     if (JSON.stringify(v) !== JSON.stringify(cur)) changes.push([k, v]);
@@ -2462,7 +2665,7 @@ async function importConfig(file) {
     if (!ok) return;
     const commands = [
       ...Object.entries(j.settings || {}).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(cfg.settings[k])).map(([key, value]) => ({ type: 'settings_set', key, value })),
-      ...(j.roles || []).filter(r => r.id !== 'admin').map(r => ({ ...r, type: 'role_upsert' })),  // the built-in admin role is never written
+      ...(j.roles || []).filter(r => r.id !== 'admin' && r.id !== 'importer').map(r => ({ ...r, type: 'role_upsert' })),  // the built-in roles are never written
       ...(j.people || []).map(p => ({ ...p, type: 'person_upsert' })),
       ...(j.sources || []).map(s => ({ ...s, type: 'source_upsert' })),
       ...(j.aliases || []).map(a => ({ ...a, type: 'alias_set' }))
@@ -2529,7 +2732,7 @@ async function openFolder(handle) {
   // the first events of a new workspace: a marker and the default roles. In folder mode they grant nothing and count
   // only if the signer is listed in stamps/_bootstrap.json (spec 5.5, R4/R8); the first admins come from that file
   if (fresh) { await runAll([{ type: 'workspace_initialized' }, ...DEFAULT_ROLES.map(r => ({ ...r, type: 'role_upsert' }))], { setup: true }); refresh(); }
-  if (!Object.keys(cfg.people).length) { ui.tab = 'settings'; refresh(); toast('Add your team first \u2014 then choose who you are at the top right'); }
+  if (!Object.keys(cfg.people).length) { ui.tab = 'settings'; refresh(); toast('Add your team first \u2014 give yourself Admin and Importer, then choose who you are at the top right'); }
 }
 
 function spConnectModal() {
@@ -2562,7 +2765,7 @@ async function openLists(site) {
   await useStore(ls);
   if (fresh) { await runAll([{ type: 'workspace_initialized' }, ...DEFAULT_ROLES.map(r => ({ ...r, type: 'role_upsert' }))], { setup: true }); refresh(); }
   spAutoMe();
-  if (!Object.keys(cfg.people).length) { ui.tab = 'settings'; refresh(); toast('Add your team first \u2014 then choose who you are at the top right'); }
+  if (!Object.keys(cfg.people).length) { ui.tab = 'settings'; refresh(); toast('Add your team first \u2014 give yourself Admin and Importer, then choose who you are at the top right'); }
 }
 /* In list mode SharePoint knows who is signed in: preselect "You are" by e-mail */
 function spAutoMe() {
@@ -2606,7 +2809,7 @@ document.addEventListener('click', async e => {
         if (!(await run({ type: 'comment', itemKey: ui.drawer, text: t })).error) toast('Note added'); break;
       }
       case 'decide': {
-        const r = await run({ type: 'decide', itemKey: ui.drawer, workflow: 'access-approvals', stage: 'decide', decision: a.dataset.decision, comment: ($('#decComment') || {}).value || \'' });
+        const r = await run({ type: 'decide', itemKey: ui.drawer, stage: 'decide', decision: a.dataset.decision, comment: ($('#decComment') || {}).value || \'' });
         if (!r.error) toast(stampMode()
           ? `${a.dataset.decision === 'approved' ? 'Approval' : 'Rejection'} saved \u2014 ${STAMP_NOTE}; then complete it in the source tool`
           : a.dataset.decision === 'approved' ? 'Approval recorded \u2014 complete it in the source tool too' : 'Rejection recorded'); break;
@@ -2636,7 +2839,8 @@ document.addEventListener('click', async e => {
         const old = cfg.roles[a.dataset.id], rt = $('#ro-t').value.trim(), pl = $('#ro-p').value.trim();
         const grants = ((old && old.grants) || []).slice(), g0 = old ? grantOf(old, AA, 'decide') : null, i = grants.indexOf(g0);
         if (rt || pl || !old || g0) {
-          const g = { workflow: AA, stage: 'decide', ...(g0 ? (g0.missing !== undefined ? { missing: g0.missing } : {}) : { missing: 'match' }), match: { ...((g0 && g0.match) || {}), requestType: pickMatch(rt || '*'), platform: pickMatch(pl || '*') } };
+          if (!rt || !pl) { toast('Enter * for all, or at least one value'); break; }
+          const g = { workflow: AA, stage: 'decide', ...(g0 && g0.missing !== undefined ? { missing: g0.missing } : {}), match: { ...((g0 && g0.match) || {}), requestType: pickMatch(rt || '*'), platform: pickMatch(pl || '*') } };
           if (i >= 0) grants[i] = g; else grants.push(g);
         }
         const r = legacyOf({ ...(old || {}), id: a.dataset.id, name, description: $('#ro-d').value.trim(), grants });
@@ -2808,7 +3012,7 @@ function buildDemo() {
 }
 
 /* ---------- start ---------- */
-if (location.hash === '#golden') window.__aa = { replay: (events, imports) => replay(events, BUNDLED_WORKFLOWS, {}, 'demo', imports || data.imports), derive, stores: { FolderStore, DemoStore, ListStore }, poll, buildDigest: () => buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown'), data };  // test hook: golden reference
+if (location.hash === '#golden') window.__aa = { replay: (events, imports) => replay(events, BUNDLED_WORKFLOWS, {}, 'demo', imports || data.imports), derive, stores: { FolderStore, DemoStore, ListStore }, poll, metricsCard: v => vMetricsCard(metrics(cfg, v || view, new Date())), buildDigest: () => buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown'), data };  // test hook: golden reference
 derive(); renderView(); checkRemembered();
 })();
 </script>
@@ -5292,12 +5496,14 @@ The tool **never stores passwords or secrets**. It tracks metadata only: who has
 |---|---|
 | **Person** | `id`, `name`, `email`, `roles[]` (role ids; `admin` = may change the configuration). Anyone holding a role needs an e-mail: the sign-in is matched by it (`execute` refuses a `person_upsert` with roles and no e-mail) |
 | **Role** | `id`, `name`, `description`, `grants[]` \u2014 each grant `{ workflow, stage?, match: { <item field>: "*" \\| [values] }, missing? }` lets holders decide items of that workflow stage whose fields match (`missing: "match"`: an item without the field matches too). Older roles carry `requestTypes[]`/`platforms[]` (`*` = all) instead; replay turns them into one Access Approvals grant (`decide` stage, request type \u00d7 platform). The tool keeps both: grants decide, the two lists mirror the Access Approvals grant |
-| **Settings** | `defaultRotationDays` (90), `platformRotationDays` (map), `dueSoonDays` (30), `warnDays` (7), `staleAfterDays` (7), `requiredApprovals` (1 or 2), `flowAccounts` (e-mails of the account(s) the Power Automate flows run under; only result files created by them count) |
+| **Settings** | `defaultRotationDays` (90), `platformRotationDays` (map), `dueSoonDays` (30), `warnDays` (7), `staleAfterDays` (7), `requiredApprovals` (1 or 2), `flowAccounts` (e-mails of the account(s) the Power Automate flows run under; only result files created by them count), `baselineDaysToDecision` (`null`; days a decision took in the e-mail process before the tool, entered by hand and shown next to the measured median in the metrics) |
 | **Workflow** | definition `{ id, name, origin, kinds[], stages: [{ id, name, required }], approvalMode: "tool" \\| "flow" (optional; any other value is a definition error), sod: { noSelfDecision, onePersonOneStage, distinctApprovers } }`. Version 1 is bundled from `workflows/*.json`; every applied `workflow_upsert` (and the older settings `requiredApprovals`/`approvalMode`, which change the Access Approvals definition) adds a version with author and time. An item pins the version current at its import's rule time ("items in flight keep their version"). Role grants live on the roles, not in the definition: a grant change applies immediately, also to items in flight, and is audited in Activity, not in the version history |
 | **Alias** | `alias` \u2192 `canonical` account name (joins the same account across tools) |
 | **Source** | `id`, `name`, `kind` (rotation/request/access), `headers[]`, `mapping` (field \u2192 column), `dateFormat`, `statusMap` (raw \u2192 normalized), `staleAfterDays` |
 
 Built-in role **Admin** (`admin`): always present, cannot be removed or redefined, grants no decisions, only the right to write configuration events.
+
+Built-in role **Importer** (`importer`, rule R14): always present, cannot be created, changed or removed (`role_upsert`/`role_remove` are refused, replay marks them `invalid/built-in`), grants no decisions and no configuration. An import counts only if its signer holds it at the import's rule time; Admin does not imply it. Importers may still decide on imports made by others. Demo mode has no sign-in and the rule does not apply. In the UI the Import tab is closed to anyone whose "You are" lacks the role.
 
 Default roles (editable): **Social Media Lead** (all types, all platforms), **Security Officer** (all types), **Communications Manager** (New access, Removal), **Platform Admin** (Rotation).
 
@@ -5343,7 +5549,7 @@ Written **only by the Power Automate identity stamp flow** (`power-automate/iden
 
 `createdBy` / `modifiedBy` are the SharePoint sign-ins (e-mail addresses, lower-cased by the flow). Missing `stamps/` folder means no stamps. FolderStore passes every stamp with its body to replay (import stamps can be large).
 
-**The stamp carries the content (ruling R13).** In `stamp` mode, when `stamps[id].event` is an object whose `id` equals the key, that object is the event (`_file` = the stamp's `fileName`); the event file is only shown. A body whose id differs is a bad stamp: the body is ignored and the older rules apply. Consequences: a stamp whose file is missing still counts; a file changed after creation keeps the original's effect (identity `changed: true`); files carrying the id under another file name are copies (`State.copies` = `[{ kind: "event" | "import", id, file }]`, shown as conflict, no effect). `State.bodies[eventId]` = the event taken from its stamp. Stamps without a body (older format) keep the earlier rules: the file is the event and a changed file is `tampered`; of several files with one id, only the file the stamp names resolves, the others are copies; with no such file (or no stamp) the id is `conflict` as a whole.
+**The stamp carries the content (ruling R13).** In `stamp` mode, when `stamps[id].event` is an object whose `id` equals the key, that object is the event (`_file` = the stamp's `fileName`); the event file is only shown. A stamp whose `event` (for imports `import`) key is present but unusable (not an object, or an `id` that differs from the key) is a bad stamp: the event is invalid with reason `bad-stamp` (never counted); an import is untrusted (`importTrust` status `invalid`, reason `bad-stamp`) and, like a changed import without content, blocks its source. A stamp without the key keeps the older rules (below). Consequences: a stamp whose file is missing still counts; a file changed after creation keeps the original's effect (identity `changed: true`); files carrying the id under another file name are copies (`State.copies` = `[{ kind: "event" | "import", id, file }]`, shown as conflict, no effect). `State.bodies[eventId]` = the event taken from its stamp. Stamps without a body (older format) keep the earlier rules: the file is the event and a changed file is `tampered`; of several files with one id, only the file the stamp names resolves, the others are copies; with no such file (or no stamp) the id is `conflict` as a whole.
 
 **Event ids** must match `^[a-z0-9]+$` (the flow stamps only those); any other id, or none, is `invalid/bad-id` in every mode and never counts (`State.identity[id].status = "bad-id"`). Ties in the replay order are broken by code point, not by locale.
 
@@ -5358,19 +5564,19 @@ How the core uses it: `replay(events, workflows, stamps, mode)` computes `State.
 | `bad-id` | the event id is not `^[a-z0-9]+$` |
 | `demo` | demo mode, no sign-in |
 
-An identity holds `email` (trimmed, lower-cased), `personId` (the person whose e-mail matches, using the people applied before the event's rule time, else `null`), `labelMismatch` (the person found by e-mail is not the one the event names, by `payload.byId` or else `by`) and `time` (`stamp.created` when verified, else the event's own `at`). E-mail matching ignores case and spaces. The result depends only on the full sets of events and stamps, so the order in which files arrive does not matter. Identity is computed and shown; which actions count is decided by the rules for decisions and admin rights.
+An identity holds `email` (trimmed, lower-cased), `personId` (the person whose e-mail matches, using the people applied before the event's rule time, else `null`), `labelMismatch` (the person found by e-mail is not the one the event names, by `payload.byId` or else `by`; for an agent event, `actor.kind` `"agent"` with `actor.for` an existing person and a label ending "(for <that person's name>)", the named person is that principal, so the label matches exactly when the principal signed) and `time` (`stamp.created` when verified, else the event's own `at`). E-mail matching ignores case and spaces. The result depends only on the full sets of events and stamps, so the order in which files arrive does not matter. Identity is computed and shown; which actions count is decided by the rules for decisions and admin rights.
 
 ### Validity \u2014 which actions count
 
 `replay(events, workflows, stamps, mode, imports)` \u2014 `mode` defaults to `stamp` (no stamp = not counted). One pass in `(rule time, id)` order, where rule time is the stamp's `created` (server clock) for verified events and `at` otherwise, so a backdated `at` changes nothing. Rule time needs only the sign-in, so identity, admin rights and people evolve together: each event's sign-in is matched against the people applied before it. `State.validity[eventId] = { status: "valid" | "pending" | "invalid" | "tampered", reason? }` for decisions, `approval_requested`, `approval_completed` and configuration events; `State.invalid` lists the non-valid ones.
 
 - A decision (`decision_recorded`) counts only when valid: sign-in `verified` (or `demo`), counted for the signed-in person (never the label), and `canDecide` (`core/rules.js`) allows it at its rule time, against the people and roles of that time and the import latest at that time. Reasons: `conflict`, `unknown-person`, `unknown-decision`, `unknown-item`, `untrusted-item`, `own-import`, `no-email`, `self`, `already-decided`, `item-closed`, `no-role`, `flow-mode`, `sent-to-flow` (below). Separation-of-duty switches come from the item's pinned definition (`sod`).
-- **Trusted imports** (ruling R7). Members can write `imports/`, so in stamp mode decisions are judged only against trusted imports. An import is trusted when `stamps["import-<importId>"]` verifies like an event stamp. With content (`import`, R13) the stamp's content is the import (also for the display: `State.imports` is the list `deriveAccess` should use; demo and author mode: the imports as given), a changed file is flagged (`importTrust[id].changed`) and copies under another file name are listed in `State.copies`. Without content: `fileName` equals the import's real file name (`_file`, set by FolderStore, never persisted), not tampered, `created` readable; of several files with the id only the one the stamp names counts (none or two with that name: `conflict`). Ids must match `^[a-z0-9]+$`. **No fall back (R13):** when a newer import of the source, at or before the decision's rule time and not older than the latest trusted import, exists but is `conflict` or `tampered`, or was deleted while its stamp has no content (source unknown: blocks every source), the reason is `untrusted-item`. Its rule time is the stamp's `created`. `State.importTrust[importId] = { status: "verified" | "pending" | "tampered" | "conflict" | "bad-id" | "demo", email, time }`. A decision uses the trusted import of its source latest at the decision's rule time; with none, the reason is `untrusted-item`. **Own import** (ruling R12): when the decider's e-mail signed the import the decision is judged against (stamp `createdBy`; author mode: the list author), the decision or flow response is `invalid/own-import` unless the decider is admin at the rule time. A later import by someone else supersedes it. While some import of that source is still unstamped, a result that import could change (`unknown-item`, `untrusted-item`, `no-role`, `item-closed`, `own-import`) is `pending` instead. The self check takes the union of `requestedFor`/`requestedBy`/`submittedBy` of the item across every trusted import up to the rule time, so an added import never erases the self relation (stamp and author modes; demo mode keeps the latest import only, for golden parity). The display (`deriveAccess`) still uses all imports. Author mode trusts an import at its `importedAt` when it carries the list author's e-mail (`account`, set by ListStore from *Created By*), else it is `pending`; demo trusts all.
+- **Trusted imports** (ruling R7). Members can write `imports/`, so in stamp mode decisions are judged only against trusted imports. An import is trusted when `stamps["import-<importId>"]` verifies like an event stamp. With content (`import`, R13) the stamp's content is the import (also for the display: `State.imports` is the list `deriveAccess` should use; demo and author mode: the imports as given), a changed file is flagged (`importTrust[id].changed`) and copies under another file name are listed in `State.copies`. Without content: `fileName` equals the import's real file name (`_file`, set by FolderStore, never persisted), not tampered, `created` readable; of several files with the id only the one the stamp names counts (none or two with that name: `conflict`). Ids must match `^[a-z0-9]+$`. **No fall back (R13):** when a newer import of the source, at or before the decision's rule time and not older than the latest trusted import, exists but is `conflict` or `tampered`, or was deleted while its stamp has no content (source unknown: blocks every source), the reason is `untrusted-item`. Its rule time is the stamp's `created`. `State.importTrust[importId] = { status: "verified" | "pending" | "tampered" | "conflict" | "bad-id" | "demo" | "invalid", email, time, reason? }` (`invalid` carries `reason`: `not-importer` or `bad-stamp`). **Importer rule (R14):** in stamp and author mode a verified import counts only if its signer holds `importer` at its rule time; otherwise it is `invalid` with `reason: "not-importer"` and does not block its source. A decision uses the trusted import of its source latest at the decision's rule time; with none, the reason is `untrusted-item`. **Own import** (ruling R12): when the decider's e-mail signed the import the decision is judged against (stamp `createdBy`; author mode: the list author), the decision or flow response is `invalid/own-import` unless the decider is admin at the rule time. A later import by someone else supersedes it. While some import of that source is still unstamped, a result that import could change (`unknown-item`, `untrusted-item`, `no-role`, `item-closed`, `own-import`) is `pending` instead. The self check takes the union of `requestedFor`/`requestedBy`/`submittedBy` of the item across every trusted import up to the rule time, so an added import never erases the self relation (stamp and author modes; demo mode keeps the latest import only, for golden parity). **What the display uses (final review I1).** The display (`deriveAccess`, so the lists, the digest, the MCP views and the metrics) uses `State.imports`. Outside demo mode it holds only admitted imports: trusted and signed by an Importer, the stamp's content where there is one. Every other import (`pending`, `bad-id`, `conflict`, `tampered`, `invalid/bad-stamp`, `invalid/not-importer`, and copies of an admitted one) is in `State.otherImports`, which only the import history lists, with its pill. A fresh import therefore reaches the lists only once its stamp arrives (the same delay as for decisions); meanwhile the history shows it as *Awaiting confirmation*. Demo mode: `State.imports` holds every import, `State.otherImports` is empty. Author mode trusts an import at its `importedAt` when it carries the list author's e-mail (`account`, set by ListStore from *Created By*), else it is `pending`; demo trusts all.
 - **Deleted files** (ruling R9). In stamp mode a stamp for which no file of that id carries its `fileName` is listed in `State.invalid` as `{ eventId, type: "deleted", errors: ["event file missing"] }`, and an import stamp whose import is missing as `{ eventId: <importId>, type: "deleted-import", errors: ["import file missing"] }`; both with `stillCounts: true` when the stamp carries the content (R13), which then still counts. Keys starting with `_` (the bootstrap file) are skipped.
 - A stamp whose `created` is not a readable time is `tampered` (events and imports alike, with or without content).
 - **Flow mode and sent requests.** A tool decision is `invalid/flow-mode` when the definition version the item pinned (the one current at its import's rule time) has `approvalMode: "flow"`, and `invalid/sent-to-flow` when a valid `approval_requested` for the item exists at its rule time. The first valid `approval_requested` of an item is kept: a later pending, tampered or conflicting one (e.g. written straight into `events/`) never replaces it, so it cannot lift the block; a valid request replaces a non-valid one.
 - A flow result (`approval_completed`) counts only when its file was created by an account in `settings.flowAccounts` (else `invalid/not-flow-account`); each response then counts as the responder's own decision, matched by e-mail and checked like a decision.
-- Configuration events (`workspace_initialized`, `settings_set`, `workflow_upsert`, `source_*`, `person_*`, `role_*`, `alias_*`) are **applied only when valid**: sign-in `verified` and the signed-in person holds `admin` at the event's rule time. Otherwise they are kept, marked and ignored: `pending` (no stamp yet; applied once the stamp arrives), `tampered`, `invalid/conflict`, `invalid/not-admin`, `invalid/no-bootstrap` (stamp mode without `stamps/_bootstrap.json`), `invalid/bootstrap-admin` (removing or re-mailing a bootstrap admin's record), `invalid/last-admin` (the change would leave nobody holding admin), `invalid/built-in` (`role_upsert`/`role_remove` of `admin`), `invalid/bad-definition`. People therefore come only from applied person events. Demo mode applies configuration as before.
+- Configuration events (`workspace_initialized`, `settings_set`, `workflow_upsert`, `source_*`, `person_*`, `role_*`, `alias_*`) are **applied only when valid**: sign-in `verified` and the signed-in person holds `admin` at the event's rule time. Otherwise they are kept, marked and ignored: `pending` (no stamp yet; applied once the stamp arrives), `tampered`, `invalid/conflict`, `invalid/not-admin`, `invalid/no-bootstrap` (stamp mode without `stamps/_bootstrap.json`), `invalid/bootstrap-admin` (removing or re-mailing a bootstrap admin's record), `invalid/last-admin` (the change would leave nobody holding admin), `invalid/built-in` (`role_upsert`/`role_remove` of `admin` or `importer`), `invalid/bad-definition`. People therefore come only from applied person events. Demo mode applies configuration as before.
 - First admins (bootstrap, rulings R8 and R10). Stamp mode: only the protected file `stamps/_bootstrap.json`, written by the site owner, names them. Format: `{ "admins": [{ "email": "anna.keller@example.com", "from": "2026-12-09T00:00:00Z", "until": "2027-03-31T00:00:00Z" }] }`, with `from`/`until` optional; a plain string entry is `{ email }` without bounds. FolderStore passes the file as `stamps._bootstrap`; replay never uses a key starting with `_` as an event's stamp. An entry counts for an event whose rule time t satisfies `from <= t < until`. Its e-mail (matched case-insensitively) is then admin whenever its verified sign-in is on the event, including its own first person record. Configuration cannot remove a valid entry's rights (`invalid/bootstrap-admin` for removing or re-mailing that person record). **To remove an admin, the site owner sets `until`; never delete the entry**, or that person's earlier configuration becomes invalid. Entries without e-mail or with unparseable dates are ignored. No valid entry: no admin, every configuration is `invalid/no-bootstrap`. `workspace_initialized` is a marker and grants nothing in stamp mode; the tool writes it only into a folder without any event file. Further admins come only from applied admin configuration (`admin` in a person's roles). The last-admin rule counts the bootstrap entries valid at the event's rule time. Author mode (lists) keeps the earliest of `workspace_initialized` and `person_upsert` by `at`, whose first person record then holds `admin`. Demo enforces nothing. `State.admin = { via, bootstrap: [{ email, from, until }], email, eventId, bound }`. Setup order: the site owner creates `events/`, `imports/`, `stamps/`, `state/` by hand, builds the stamp flows, turns on library versioning, protects `stamps/`, writes `_bootstrap.json`, then initialises the folder in the tool (a folder without event files still counts as new); events written before the flow existed stay `pending` and must be entered again (see `power-automate/identity-stamp-flow.md`, *Setup order*).
 
 ### Commands (`core/execute.js`) \u2014 every write goes through them
@@ -5390,7 +5596,7 @@ The admin check mirrors replay at `now`: demo always passes; a person holding `a
 
 ### How the UI shows it
 
-Badges on every decision (item drawer) and every row of Activity and the import history: *Awaiting confirmation* (no stamp yet), *Confirmed \u00b7 e-mail* (verified and counted; demo shows nothing), *Name \u2260 sign-in* (the stamp names someone else than "You are"; the decision is attributed to the signed-in person), *Invalid: reason* (rules refused it, with the reason in words), *Changed after creation* (tampered, stamp without content), *File changed after creation \u00b7 original counts* (`changed`, the stamp's content counts), and *Invalid: file copied or id used twice* on a file listed in `State.copies`. When the stamp carries the content, Activity describes that content, not the file. A stamp whose file is missing is listed in Activity as "file missing \u2014 it may still be syncing" (OneDrive can deliver a stamp before its file), or, when the stamp carries the content, with that content and "the confirmed original still counts". Settings lists configuration changes that are not applied. In folder mode the header says that decisions count once the sign-in is confirmed (5\u20138 minutes); without a valid `stamps/_bootstrap.json` a banner asks the site owner to create it. Settings \u203a Workflows shows per workflow the stages with their role grants, required approvals, separation-of-duty switches, approval mode, the version history with a field-by-field diff (definition changes only; role grant changes apply at once and are audited in Activity), "Who could approve?" for a current request, and the flow accounts; it is read-only ("Only admins can change this.") for anyone who is not admin, editable for everyone in the demo. In folder mode the save messages say that a change or decision counts once the sign-in is confirmed.
+Badges on every decision (item drawer) and every row of Activity and the import history (for an import, the history column says only *Not trusted* when it is tampered, a conflict, has a bad id or a bad stamp; Activity and the item drawer give the cause: *Changed after creation*, *Invalid: file copied or id used twice*, *Invalid: unexpected file id*, *Invalid: the sign-in record is damaged*; an import of someone without the Importer role reads *Not from an Importer \u00b7 ignored* everywhere; a request with a decision recorded here whose sign-in is not confirmed yet shows *Awaiting confirmation* in the Requests table and the drawer): *Awaiting confirmation* (no stamp yet), *Confirmed \u00b7 e-mail* (verified and counted; demo shows nothing), *Name \u2260 sign-in* (the stamp names someone else than "You are"; the decision is attributed to the signed-in person), *Invalid: reason* (rules refused it, with the reason in words), *Changed after creation* (tampered, stamp without content), *File changed after creation \u00b7 original counts* (`changed`, the stamp's content counts), and *Invalid: file copied or id used twice* on a file listed in `State.copies`. When the stamp carries the content, Activity describes that content, not the file. A stamp whose file is missing is listed in Activity as "file missing \u2014 it may still be syncing" (OneDrive can deliver a stamp before its file), or, when the stamp carries the content, with that content and "the confirmed original still counts". Settings lists configuration changes that are not applied. In folder mode the header says that decisions count once the sign-in is confirmed (5\u20138 minutes); without a valid `stamps/_bootstrap.json` a banner asks the site owner to create it. Settings \u203a Workflows shows per workflow the stages with their role grants, required approvals, separation-of-duty switches, approval mode, the version history with a field-by-field diff (definition changes only; role grant changes apply at once and are audited in Activity), "Who could approve?" for a current request, and the flow accounts; it is read-only ("Only admins can change this.") for anyone who is not admin, editable for everyone in the demo. In folder mode the save messages say that a change or decision counts once the sign-in is confirmed.
 
 ## Storage in SharePoint lists (Option A)
 
@@ -5418,9 +5624,20 @@ Only possible when SharePoint itself serves the tool page (diagnostic Section 2)
   "pendingRequests": [ { "requestId": "", "account": "", "platform": "", "requestType": "", "requestedFor": "", "ageDays": 9, "approverRoles": [""], "approverEmails": [""], "assignedTo": "" } ],
   "expiringAccess": [ { "person": "", "account": "", "platform": "", "accessRole": "", "expiresAt": "", "daysLeft": 12, "bucket": "month" } ],
   "staleSources": [ { "name": "", "lastImport": "", "ageDays": 10 } ],
-  "teamEmails": [""]
+  "teamEmails": [""],
+  "metrics": { "workflow": "access-approvals", "period": { "from": "2026-09-09", "to": "2026-12-08", "days": 90 },
+    "decided": { "total": 12, "approved": 10, "rejected": 2, "viaFlow": 7, "viaTool": 5 },
+    "daysToDecision": { "median": 2, "p90": 6, "baseline": 5 },
+    "openByAge": { "0-2": 1, "3-7": 2, "8-14": 0, "15+": 1 },
+    "peopleInvolved": { "median": 2 },
+    "rotations": { "total": 8, "overdue": 1, "onTimeShare": 0.875 },
+    "months": [ { "month": "2026-12", "decided": 3, "medianDaysToDecision": 2 } ] }
 }
 ```
+
+`metrics` (spec 5.11, `core/metrics.js`) is a new key; every field above it stays as it was. Only items of the workflow `access-approvals` count (an item's workflow comes from its source). A request is decided by the counted entry that made its tally (of the definition version it pinned) reach the required approvals, or by the first counted rejection; that entry's `at` is the close time and its `via` (`tool` or `flow`) feeds `viaTool`/`viaFlow`. `daysToDecision` is in whole days from `requestedAt` to the close date (none without `requestedAt`). `openByAge` counts pending requests not decided here by age in days; a request without a readable `requestedAt` is in no bucket. `peopleInvolved` = distinct people in `State.touch` of the decided requests.
+
+State fields the metrics read: `State.counted[itemKey] = [{ byId, decision, stage, via, eventId, at }]`, the counted decisions and flow responses in pass order, `at` being the rule time (stamp `created` when verified, else the event's `at`); `State.touch[itemKey] = [{ personId, at }]`, everyone who took part in the item: notes and assignments with a verified (or demo) sign-in, valid `approval_requested`, counted decisions and flow responses; the person is the verified signer's person id (its e-mail when no person carries it), in demo mode the named person or else the label.
 '''
 
 FILES['docs/use-cases/social-media-password-rotation.md'] = '''# Use case 1: Password-rotation reminders for social-media accounts
@@ -8543,13 +8760,14 @@ What the tool does with it:
 - A file changed after creation (`modifiedBy` \u2260 `createdBy`, `versionLabel` \u2260 `1.0`, or `replaced`) is shown as *File changed after creation \u00b7 original counts*; the original keeps its effect.
 - A stamp whose file is missing still counts; the tool lists the file as missing.
 - A file carrying the same id under another file name is a copy: *Invalid: file copied or id used twice*, no effect.
+- A stamp whose `event` (imports: `import`) is present but unreadable (not the parsed file, or with another id) makes the event invalid (*bad-stamp*) and an import untrusted, so the flow must write the body only as the parsed file with its id, as block A does.
 - A file without stamp is *awaiting confirmation*. A stamp without `event` (older format, or a file that was already changed when the flow first saw it) follows the old rule: the file is the event, and a changed file is *Changed after creation* and does not count.
 
 ## Build it (about 30 minutes)
 
 | # | Action | Settings |
 |---|---|---|
-| 1 | **SharePoint \u2014 When a file is created or modified (properties only)** | Site Address: your site. Library: the library of the shared folder. Folder: `/<Folder>/events` |
+| 1 | **SharePoint \u2014 When a file is created or modified (properties only)** | Site Address: your site. Library: the library of the shared folder. Folder: `/<Folder>/events`. Under *Settings* of the trigger turn **Concurrency control** on with degree 1: a copy and its original must never be stamped in parallel (each run checks the existing stamp first, and two runs at once could both see none) |
 | 2 | **SharePoint \u2014 Get file content** | File Identifier: `Identifier` from the trigger |
 | 3 | **Compose**, rename to `Event` | `json(base64ToString(body('Get_file_content')?['$content']))` \u2014 if that fails with "base64", use `json(body('Get_file_content'))` |
 | 4 | **Filter array**, rename to `IdChars` | From: `range(0, length(string(outputs('Event')?['id'])))`. Condition: `contains('abcdefghijklmnopqrstuvwxyz0123456789', substring(string(outputs('Event')?['id']), item(), 1))` is equal to `true` (the id may only contain `a-z` and `0-9`, i.e. `^[a-z0-9]+$`) |
@@ -8576,7 +8794,7 @@ Build it as a copy of the first flow (**Save As**), then change only these setti
 
 | # | Change |
 |---|---|
-| 1 | Trigger Folder: `/<Folder>/imports` |
+| 1 | Trigger Folder: `/<Folder>/imports`; Concurrency control on, degree 1, for the same reason |
 | 3 | `Event` now holds the import file; its `id` is the import id. The same id rule applies (`^[a-z0-9]+$`, steps 4 and 5) |
 | 6 | Block A: the key `event` becomes `import` (`"import": "@outputs('Event')"`); `StampNoBody` stays without it |
 | 7 | Filter Query: `FileLeafRef eq 'import-@{outputs('Event')?['id']}.json'` |
@@ -8666,7 +8884,8 @@ The flows need the folders to exist, and an event written before its flow ran is
 4. Protect `stamps/` (section *Protect the stamp folder*).
 5. Write **`stamps/_bootstrap.json`** with the e-mail addresses (the SharePoint sign-ins) of the first admins.
 6. Sync the folder with OneDrive and **initialise it in the tool** (*Connect folder*): it writes `workspace.json`, the `workspace_initialized` marker (grants nothing) and the default roles. Their stamps make them count, because the first admin's sign-in is on them.
-7. Run the test below.
+7. The first admin creates their own person in Settings with **Admin and Importer**, and adds the people who will import. Admin does not imply Importer: an import counts only if its signer holds the Importer role, so nobody can import until someone has been given it.
+8. Run the test below.
 
 **Events written before the flow existed** (or while it was off) have no stamp and stay *awaiting confirmation* forever; the flow does not stamp them retroactively, because it only fires when a file is created or modified. Enter them again in the tool (a new file, so it is stamped). Do not edit the old file to trigger the flow: an edited file is no longer version `1.0` and gets a stamp without content, which never counts.
 
