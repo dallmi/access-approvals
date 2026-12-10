@@ -645,7 +645,7 @@ async function startImport(file) {
   try {
     const parsed = await parseFile(file);
     const sheetIdx = parsed.sheets.reduce((bi, s, i, a) => s.rows.length > a[bi].rows.length ? i : bi, 0);
-    wiz = { file, parsed, sheetIdx, headerRow: guessHeaderRow(parsed.sheets[sheetIdx].rows), sourceId: '', newName: '', kind: 'rotation', mapping: {}, dateFormat: 'auto', statusMap: {} };
+    wiz = { file, parsed, sheetIdx, headerRow: guessHeaderRow(parsed.sheets[sheetIdx].rows), sourceId: '', newName: '', kind: 'rotation', mapping: {}, rowFilter: [], dateFormat: 'auto', statusMap: {} };
     wizSetup(true);
     renderWizard();
   } catch (e) { toast('Cannot read file: ' + e.message); }
@@ -661,15 +661,17 @@ function wizSetup(autoSource) {
     if (!match) wiz.newName = wiz.file.name.replace(/\.[^.]+$/, '').replace(/[_-]?\d{4}[-_.]?\d{2}[-_.]?\d{2}.*/, '').replace(/[_-]+/g, ' ').trim() || 'New source';
   }
   const src = cfg.sources[wiz.sourceId];
-  if (src) { wiz.kind = src.kind; wiz.mapping = { ...src.mapping }; wiz.dateFormat = src.dateFormat || 'auto'; wiz.statusMap = { ...(src.statusMap || {}) }; }
-  else { wiz.mapping = suggestMapping(wiz.kind, headers); wiz.statusMap = {}; }
+  if (src) { wiz.kind = src.kind; wiz.mapping = { ...src.mapping }; wiz.rowFilter = (src.rowFilter || []).map(c => ({ ...c })); wiz.dateFormat = src.dateFormat || 'auto'; wiz.statusMap = { ...(src.statusMap || {}) }; }
+  else { wiz.mapping = suggestMapping(wiz.kind, headers); wiz.rowFilter = []; wiz.statusMap = {}; }
 }
 function wizNormalize() {
   const headers = wizHeaders(), idx = {};
   headers.forEach((h, i) => idx[h] = i);
   const fields = KINDS[wiz.kind].fields;
-  const out = [], warn = { badDate: 0, missing: 0 };
-  for (const row of wizRows().slice(wiz.headerRow + 1)) {
+  const out = [], warn = { badDate: 0, missing: 0, filtered: 0, filterMissing: [] };
+  const flt = applyRowFilter(wiz.rowFilter, headers, wizRows().slice(wiz.headerRow + 1));
+  warn.filtered = flt.dropped; warn.filterMissing = flt.missing;
+  for (const row of flt.kept) {
     const r = {};
     for (const [key, , type] of fields) {
       const col = wiz.mapping[key];
@@ -687,7 +689,8 @@ function wizNormalize() {
 }
 function wizBlocked() {
   const missing = REQUIRED[wiz.kind].some(g => !g.some(f => wiz.mapping[f]));
-  return missing || !wizNormalize().records.length || (!cfg.sources[wiz.sourceId] && !wiz.newName.trim());
+  const n = wizNormalize();
+  return missing || n.warn.filterMissing.length > 0 || !n.records.length || (!cfg.sources[wiz.sourceId] && !wiz.newName.trim());
 }
 function renderWizard() {
   const rows = wizRows(), headers = wizHeaders(), sheets = wiz.parsed.sheets;
@@ -714,10 +717,14 @@ function renderWizard() {
       ${fields.map(([key, label, type]) => `<label>${esc(label)}${type === 'date' ? ' <span class="hint">date</span>' : ''}</label><select data-map="${key}"><option value="">— not in this export —</option>${headers.map(h => `<option ${wiz.mapping[key] === h ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select>`).join('')}
       <label>Date format</label><select data-wiz="dateFormat">${[['auto', 'Detect automatically'], ['dmy', 'Day first (31.12.2026 or 31/12/2026)'], ['mdy', 'Month first (12/31/2026)'], ['excel', 'Excel serial numbers']].map(([v, l]) => `<option value="${v}" ${wiz.dateFormat === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
     </div></div>
-    ${rawStatuses.length ? `<div class="step"><div class="t">4 · What do the status values mean?</div><div class="form">${rawStatuses.map(rs => `<label>“${esc(rs)}”</label><select data-status="${esc(rs)}">${Object.entries(STATUS_LABEL).map(([k, l]) => `<option value="${k}" ${(wiz.statusMap[rs] || defaultStatus(rs)) === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`).join('')}</div></div>` : ''}
+    <div class="step"><div class="t">4 · Keep only rows where…</div><div class="form">
+      ${wiz.rowFilter.map((c, i) => `<label>${i ? 'and' : 'Where'}</label><div class="toolbar"><select data-rf="column" data-i="${i}">${(headers.includes(c.column) ? headers : [...headers, c.column]).map(h => `<option ${h === c.column ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select><select data-rf="op" data-i="${i}">${FILTER_OPS.map(o => `<option value="${o}" ${o === c.op ? 'selected' : ''}>${{ equals: 'equals', not: 'is not', prefix: 'starts with', contains: 'contains', 'is-true': 'is yes / true', 'is-false': 'is no / false / empty' }[o]}</option>`).join('')}</select>${c.op === 'is-true' || c.op === 'is-false' ? '' : `<input type="text" data-rf="value" data-i="${i}" value="${esc(c.value || '')}" placeholder="value">`}<button class="btn sm" data-action="rfRemove" data-i="${i}">Remove</button></div>`).join('')}
+      <label></label><div><button class="btn sm" data-action="rfAdd">Add condition</button><div class="hint">${wiz.rowFilter.length ? 'All conditions must hold.' : 'No condition: every row is kept. A global export covers all teams; add a condition to keep only yours.'}</div></div>
+    </div>${warn.filterMissing.map(c => `<div class="banner warn">Filter column ‹${esc(c)}› is not in this export</div>`).join('')}</div>
+    ${rawStatuses.length ? `<div class="step"><div class="t">5 · What do the status values mean?</div><div class="form">${rawStatuses.map(rs => `<label>“${esc(rs)}”</label><select data-status="${esc(rs)}">${Object.entries(STATUS_LABEL).map(([k, l]) => `<option value="${k}" ${(wiz.statusMap[rs] || defaultStatus(rs)) === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`).join('')}</div></div>` : ''}
     <div class="step"><div class="t">Preview — saved exactly like this</div>
       ${missingReq.length ? `<div class="banner warn">Map the required fields: ${esc(missingReq.map(g => g.map(f => fields.find(x => x[0] === f)[1]).join(' or ')).join(', '))}.</div>` : `
-      <p class="small">${records.length} records will be imported.${warn.missing ? ` ${warn.missing} rows skipped (required fields empty).` : ''}${warn.badDate ? ` <b>${warn.badDate} dates could not be read</b> — check the date format.` : ''}</p>
+      <p class="small">${records.length} records will be imported.${wiz.rowFilter.length && !warn.filterMissing.length ? ` ${records.length + warn.missing} rows kept, ${warn.filtered} filtered out.` : ''}${warn.missing ? ` ${warn.missing} rows skipped (required fields empty).` : ''}${warn.badDate ? ` <b>${warn.badDate} dates could not be read</b> — check the date format.` : ''}</p>
       <div class="scroll"><table><thead><tr>${prevCols.map(f => `<th>${esc(f[1])}</th>`).join('')}</tr></thead><tbody>${records.slice(0, 6).map(r => `<tr>${prevCols.map(f => `<td>${f[2] === 'date' ? fmtDate(r[f[0]]) : f[2] === 'status' ? statusPill(r.status) : esc(r[f[0]] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`}
     </div>
     <div class="actions"><button class="btn" data-action="wizCancel">Cancel</button><button class="btn primary" data-action="wizCommit" ${wizBlocked() ? 'disabled' : ''}>Import ${records.length} records</button></div>`);
@@ -729,8 +736,9 @@ async function commitImport() {
   const mapping = Object.fromEntries(Object.entries(wiz.mapping).filter(([, v]) => v));
   const statusMap = {};
   document.querySelectorAll('[data-status]').forEach(s => { statusMap[s.dataset.status] = s.value; });
-  const next = { id: src ? src.id : slug(wiz.newName) + '-' + uid().slice(0, 4), name: src ? src.name : wiz.newName.trim(), kind: wiz.kind, headers, mapping, dateFormat: wiz.dateFormat, statusMap: { ...(src && src.statusMap || {}), ...statusMap }, staleAfterDays: src ? src.staleAfterDays : undefined };
-  const changed = !src || JSON.stringify([src.mapping, src.dateFormat, src.statusMap, src.headers]) !== JSON.stringify([next.mapping, next.dateFormat, next.statusMap, next.headers]);
+  const rowFilter = wiz.rowFilter.filter(c => String(c.column || '').trim()).map(c => (c.op === 'is-true' || c.op === 'is-false') ? { column: c.column, op: c.op } : { column: c.column, op: c.op, value: c.value || '' });
+  const next = { id: src ? src.id : slug(wiz.newName) + '-' + uid().slice(0, 4), name: src ? src.name : wiz.newName.trim(), kind: wiz.kind, headers, mapping, rowFilter, dateFormat: wiz.dateFormat, statusMap: { ...(src && src.statusMap || {}), ...statusMap }, staleAfterDays: src ? src.staleAfterDays : undefined };
+  const changed = !src || JSON.stringify([src.mapping, src.rowFilter || [], src.dateFormat, src.statusMap, src.headers]) !== JSON.stringify([next.mapping, next.rowFilter, next.dateFormat, next.statusMap, next.headers]);
   const r = await run({ type: 'import', source: changed ? next : undefined, snapshot: { sourceId: next.id, sourceName: next.name, kind: next.kind, fileName: wiz.file.name, rowCount: records.length, records } });
   if (r.error) return;
   closeModal(); wiz = null;
@@ -994,6 +1002,8 @@ document.addEventListener('click', async e => {
         break;
       }
       case 'exportConfig': exportConfig(); break;
+      case 'rfAdd': wiz.rowFilter.push({ column: wizHeaders()[0] || '', op: 'equals', value: '' }); renderWizard(); break;
+      case 'rfRemove': wiz.rowFilter.splice(+a.dataset.i, 1); renderWizard(); break;
       case 'wizCancel': closeModal(); wiz = null; break;
       case 'wizCommit': if (!wizBlocked()) await commitImport(); break;
       case 'modalYes': closeModal(true); break;
@@ -1015,6 +1025,7 @@ document.addEventListener('click', e => {
 document.addEventListener('input', e => {
   const f = e.target.dataset.filter;
   if (f) { const [tab, k] = f.split(':'); (ui.f[tab] = ui.f[tab] || {})[k] = e.target.value; renderView(); return; }
+  if (wiz && e.target.dataset.rf === 'value') { wiz.rowFilter[+e.target.dataset.i].value = e.target.value; return; }
   if (wiz && e.target.dataset.wiz === 'newName') { wiz.newName = e.target.value; const b = document.querySelector('[data-action="wizCommit"]'); if (b) b.disabled = wizBlocked(); }
 });
 document.addEventListener('change', async e => {
@@ -1028,6 +1039,7 @@ document.addEventListener('change', async e => {
   if (t.dataset.filter) return;
   if (t.id === 'fileIn' && t.files[0]) { startImport(t.files[0]); t.value = ''; return; }
   if (t.id === 'cfgIn' && t.files[0]) { importConfig(t.files[0]); t.value = ''; return; }
+  if (wiz && t.dataset.rf) { wiz.rowFilter[+t.dataset.i][t.dataset.rf] = t.value; renderWizard(); return; }
   if (wiz && t.dataset.wiz) {
     const k = t.dataset.wiz;
     if (k === 'newName') { wiz.newName = t.value; return; } // already handled on input; re-rendering here would swallow the next click

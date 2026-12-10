@@ -74,6 +74,33 @@ const log = (...a) => console.log(...a);
   must(/Enter \* for all, or at least one value/.test(await d.$eval('#toast', t => t.textContent)) && await d.$('#modal #ro-n'), 'U3: empty request types field is refused too');
   await d.click('[data-action=modalNo]');
   must(!(await d.$eval('#view', v => v.innerText)).includes('Empty grant role'), 'U3: nothing was written');
+  // ---- row filter per source: applied, previewed, remembered ----
+  {
+    const csv = Buffer.from('Account;Platform;Last rotated;Team\nteamx_one;Portal;2026-11-01;Social\nteamx_two;Portal;2026-11-02;Social\nother_one;Portal;2026-11-03;Other\n');
+    await d.click('nav [data-tab=import]');
+    await d.setInputFiles('#fileIn', { name: 'global-export.csv', mimeType: 'text/csv', buffer: csv }); await d.waitForTimeout(400);
+    await d.fill('[data-wiz=newName]', 'Global export');
+    must(/3 records will be imported/.test(await d.$eval('#modal', m => m.innerText)), 'row filter: no filter keeps all 3 rows');
+    await d.click('[data-action=rfAdd]'); await d.waitForTimeout(100);
+    await d.selectOption('[data-rf=column]', 'Team'); await d.waitForTimeout(100);
+    await d.fill('[data-rf=value]', 'Social'); await d.press('[data-rf=value]', 'Tab'); await d.waitForTimeout(150);
+    let mt = await d.$eval('#modal', m => m.innerText);
+    must(/2 rows kept, 1 filtered out/.test(mt), 'row filter preview: ' + mt.slice(-400));
+    await d.click('[data-action=wizCommit]'); await d.waitForTimeout(400);
+    await d.click('nav [data-tab=rotations]'); await d.fill('#q-rotations', 'teamx_');
+    must((await d.$$eval('tbody tr', r => r.length)) === 2, 'row filter: the Rotations tab shows 2 rows');
+    await d.fill('#q-rotations', '');
+    await d.click('nav [data-tab=import]');
+    await d.setInputFiles('#fileIn', { name: 'global-export.csv', mimeType: 'text/csv', buffer: csv }); await d.waitForTimeout(400);
+    must((await d.$eval('[data-rf=column]', e => e.value)) === 'Team' && (await d.$eval('[data-rf=value]', e => e.value)) === 'Social', 'row filter: pre-filled on the next import');
+    // a filter column that is not in the export blocks the import
+    await d.click('[data-action=wizCancel]');
+    const csv2 = Buffer.from('Account;Platform;Last rotated\nteamx_one;Portal;2026-11-01\n');
+    await d.setInputFiles('#fileIn', { name: 'global-export.csv', mimeType: 'text/csv', buffer: csv2 }); await d.waitForTimeout(400);
+    mt = await d.$eval('#modal', m => m.innerText);
+    must(/Filter column .Team. is not in this export/.test(mt) && await d.isDisabled('[data-action=wizCommit]'), 'row filter: missing filter column blocks the import');
+    await d.click('[data-action=wizCancel]');
+  }
   // ---------- FOLDER MODE (OPFS stands in for the synced folder) ----------
   const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
   await ctx.addInitScript(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('shared', { create: true }); });

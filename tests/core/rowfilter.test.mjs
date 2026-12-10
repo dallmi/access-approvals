@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { FILTER_OPS, rowFilterCheck, applyRowFilter } from '../../core/rowfilter.js';
+
+const H = ['Team', 'SAFE', 'Deleted'];
+
+test('rowfilter: and of conditions', () => {
+  const rows = [['Social', 'SM-1-a', 'FALSE'], ['Social', 'UX-2', 'FALSE'], ['Other', 'SM-3-b', 'FALSE'], ['Social', 'SM-4-c', 'TRUE']];
+  const f = [{ column: 'Team', op: 'equals', value: 'social' }, { column: 'SAFE', op: 'prefix', value: 'SM-' }, { column: 'Deleted', op: 'is-false' }];
+  const r = applyRowFilter(f, H, rows);
+  assert.deepEqual(r.kept, [rows[0]]);
+  assert.equal(r.dropped, 3);
+  assert.deepEqual(r.missing, []);
+  assert.ok(FILTER_OPS.includes('is-true'));
+});
+
+test('rowfilter: localised booleans', () => {
+  const rows = ['FALSCH', 'nein', '0', '', 'WAHR', 'ja', '1', 'x'].map(v => ['T', 'S', v]);
+  const f = op => [{ column: 'Deleted', op }];
+  assert.deepEqual(applyRowFilter(f('is-false'), H, rows).kept.map(r => r[2]), ['FALSCH', 'nein', '0', '']);
+  assert.deepEqual(applyRowFilter(f('is-true'), H, rows).kept.map(r => r[2]), ['WAHR', 'ja', '1', 'x']);
+});
+
+test('rowfilter: contains and not', () => {
+  const rows = [['SM_X_PWADM', 'Active'], ['SM_X_READ', 'obsolete']];
+  const h = ['AccessRightName', 'Status'];
+  assert.deepEqual(applyRowFilter([{ column: 'AccessRightName', op: 'contains', value: 'pwadm' }], h, rows).kept, [rows[0]]);
+  assert.deepEqual(applyRowFilter([{ column: 'Status', op: 'not', value: 'Obsolete' }], h, rows).kept, [rows[0]]);
+});
+
+test('rowfilter: a missing filter column blocks', () => {
+  const f = [{ column: 'Team', op: 'equals', value: 'x' }];
+  assert.deepEqual(rowFilterCheck(f, ['SAFE']), { ok: false, missing: ['Team'] });
+  const r = applyRowFilter(f, ['SAFE'], [['a']]);
+  assert.deepEqual(r.missing, ['Team']);
+  assert.deepEqual(r.kept, []);
+  assert.deepEqual(rowFilterCheck(f, [' Team ']), { ok: true, missing: [] });
+});
+
+test('rowfilter: no filter keeps all', () => {
+  const rows = [['a'], ['b']];
+  assert.equal(applyRowFilter(undefined, ['x'], rows).kept.length, rows.length);
+  assert.equal(applyRowFilter([], ['x'], rows).dropped, 0);
+});
