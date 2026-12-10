@@ -1,0 +1,123 @@
+# Use case 1: Password-rotation reminders for social-media accounts
+
+Status: 2026-12-10, analysis. No code yet. Sources: requirements from the e-mail thread with the governance team, and the column catalogue of two real exports, read on the work machine. No values from those exports are stored here.
+
+## In one paragraph
+
+The social-media governance team keeps the shared logins of its corporate social-media accounts (LinkedIn, Instagram, X, TikTok, WeChat and so on) in the privileged-access vault **CyberArk**. Policy: every password is changed every **180 days**. CyberArk's product team delivers storage and a global Power BI report. It has declared reminders and a team-specific view "best effort", with no owner and no date. **This tool fills that gap.** Most accounts were onboarded in one batch in July 2026, so their first 180-day deadline falls in mid-January 2027. The first 30-day reminders fall due in **mid-December 2026**.
+
+## Requirements (as agreed with the governance team)
+
+| # | Requirement |
+|---|---|
+| R1 | Track the password expiry of every social-media account |
+| R2 | Find the people responsible ("Access Admins") from the entitlement system **AGNES**: members of the community's `PWADM` entitlement |
+| R3 | First reminder **30 days** before expiry, then **every 7 days**; keep sending every 7 days while overdue; **stop** once the password is rotated |
+| R4 | To: all Access Admins of the community. CC: the team's shared mailbox |
+| R5 | The mail shows community, account, expiry date and days left or overdue |
+| R6 | Follow changes of Access Admins in AGNES automatically |
+| R7 | Tell a real rotation apart from the initial onboarding password |
+| R8 | A view for the team with community and Access Admin (CyberArk will not build one) |
+
+## The two exports
+
+Both are manual XLSX exports, sheet `Export`, snapshots without an API.
+
+### A. CyberArk Power BI export (26 columns, A:Z)
+
+A global report covering all teams, not just social media.
+
+| Column | Type | Use |
+|---|---|---|
+| `VAULTID`, `SAFE`, `FOLDER` | text | Account location. Social-media safes look like `SM-<id>-<suffix>` |
+| `NAME (Click to open in CyberArk)` | text | Unique account object name, e.g. `PasswordWallet-linkedin.com-<id>` |
+| `DEVICETYPE`, `POLICYID`, `ADDRESS` | text | `ADDRESS` gives the platform (`linkedin.com`, `instagram.com` …) |
+| `USERNAME` | text | Readable account name |
+| `USER`, `APPROVER` | text (group) | CyberArk groups (`CYBERARK_SM-<id>_USERS`), **not** proven to be the PWADM admins |
+| `Team`, `Subteam` | text | Scope filter: team = social media |
+| `RotationComplianceStatus` | category | e.g. *Not Expiring Yet*, *Rotation Expired*, *Non-Compliant – Not rotated by a Human nor CyberArk*. The thread also writes `RotationCompliantStatus`; the catalogue confirms **`RotationComplianceStatus`** |
+| `CPMApplicable`, `CPMHealthStatus`, `CPMSTATUS` | bool/category | Automatic rotation (CPM). Not used for social media |
+| `Deleted`, `DaysBeforeDeletion` | bool / int | Drop deleted accounts |
+| `INKA`, `NEWTON_ID`, `COMMENT` | text | Not needed |
+| `LASTMODIFIEDBY` | text (user id) | Who changed the password last: a person, the CPM service, or the onboarding technical user |
+| `LASTMODIFIEDDATE` | datetime | Last change |
+| `RotationTargetDays` | int | Interval. The export contains **90 and 180**; social media must be 180 |
+| `RotationTargetDate` | date | Due date |
+| `DaysUntilRotationDue` | signed int | Negative = overdue |
+
+### B. AGNES entitlements export (36 columns, A:AJ)
+
+Entitlements for all assets, not just social media. `VALIDTO` is the end of an **entitlement**, not of a password.
+
+| Column | Type | Use |
+|---|---|---|
+| `IdentityID`, `Identity GPN` | text/ID | Person key. **Keep as text** (leading zeros) |
+| `First Name`, `Last Name`, `Email Address` | text | Recipient |
+| `PersonaType`, `PersonaSubType` | category | Keep human identities only; drop technical/application identities |
+| `AssetInstanceID`, `AssetName`, `AssetID` | text/ID | Asset |
+| `AccountType`, `AccountName`, `DN` | text | Not needed |
+| `ResourceCategory`, `ResourceType`, `ResourceID`, `AccessReferenceKey` | text/ID | Entitlement identity |
+| `AccessRightName` | text | **The entitlement name.** Expected to carry the community and the `PWADM` role (naming convention still to confirm) |
+| `VALIDFROM`, `VALIDTO` | datetime | Validity. `9999-12-31` probably means "no end date" (to confirm) |
+| `Status` | category | *Active*, *Pending*, *Obsolete*: keep *Active* only |
+| `UpdateDate` | datetime | Freshness |
+| `DESCRIPTION` | long text | Workflow log, **not** the community description |
+| Line manager, OU, business hierarchy, asset/technical owners (≈14 columns) | text | Not needed; **do not import** (personal data) |
+
+## What the two files cover
+
+| Target field | CyberArk | AGNES | Status |
+|---|---|---|---|
+| Account | `VAULTID`, `SAFE`, `NAME`, `USERNAME` | – | available |
+| Platform | `ADDRESS` | – | available (derive) |
+| Due date / days left | `RotationTargetDate`, `DaysUntilRotationDue` | – | available |
+| Compliance status | `RotationComplianceStatus` | – | available |
+| Last change, by whom | `LASTMODIFIEDDATE`, `LASTMODIFIEDBY` | – | available; **meaning open** (R7) |
+| Interval | `RotationTargetDays` | – | available; check that it is 180 for social media |
+| Community | `SAFE` | `AccessRightName` | **join open** |
+| Access Admin + e-mail | (`USER`, `APPROVER` are groups) | `Email Address`, `AccessRightName` | available once the join exists |
+| Admin still valid | – | `Status`, `VALIDFROM`, `VALIDTO` | available |
+| Reminder log | – | – | **to build** (in the tool) |
+
+## Requirement by requirement: what we can do with the two files
+
+| # | Verdict | How, in this tool |
+|---|---|---|
+| R1 | **Yes** | Import the CyberArk export as a **Rotation** source. Mapping: `account` ← `USERNAME`, `sourceRef` ← `NAME`, `platform` ← host of `ADDRESS`, `lastRotated` ← `LASTMODIFIEDDATE`, `nextDue` ← `RotationTargetDate`, `status` ← `RotationComplianceStatus`. Keep only rows with team = social media, `SAFE` like `SM-%` and `Deleted` = false. **Gap:** imports have no row filter yet (see *Changes to the tool*). Set `defaultRotationDays` = 180 as a fallback; the source's `RotationTargetDate` wins anyway |
+| R2 | **Partly** | Import the AGNES export as an **Access** source: `person` ← `Email Address`, `account` ← community (from `AccessRightName`), `accessRole` ← `PWADM`, `grantedAt` ← `VALIDFROM`, `expiresAt` ← `VALIDTO`. Keep `Status` = Active, human identities only, rows whose `AccessRightName` contains `PWADM`. **Blocked on the SAFE ↔ community join** (see below) |
+| R3 | **Yes, with one new piece** | The weekday reminder flow and `state/digest.json` already exist. New: a **weekly** run (e.g. Monday) per community that lists every account with `daysLeft ≤ 30`, overdue ones included. This meets "first mail in the 30-day window, then every 7 days, keep going while overdue". "Stop after rotation" follows from the data: the next import has a new `RotationTargetDate`, so the account drops out. The flow recomputes days left from the due date (block A in `power-automate/reminder-flow.md`) |
+| R4 | **Yes, once R2 works** | Recipients = e-mails of the community's valid PWADM members from the latest AGNES import; CC = the shared mailbox (a setting, not in the repo). Needs a digest grouped **per community** instead of one team mail |
+| R5 | **Yes** | All fields are there: community (after the join), `USERNAME`/`ADDRESS`, `RotationTargetDate`, days left |
+| R6 | **Yes, if AGNES is re-imported** | Recipients are computed at every run from the latest AGNES import. Only as fresh as the export: the tool's stale-source warning must apply (e.g. no mails if the AGNES import is older than 14 days, a warning to the team instead) |
+| R7 | **Open, proposed rule** | Primary: trust CyberArk's own `RotationComplianceStatus` (it already has *Not rotated by a Human nor CyberArk*). Secondary check in the tool: a rotation counts only if `LASTMODIFIEDDATE` is after the onboarding date **and** `LASTMODIFIEDBY` is not the onboarding technical user (a list in the settings). CyberArk's team must confirm the rule |
+| R8 | **Yes** | The tool itself is the team's view: accounts by community, due bucket, admins, notes, assignments. Filtering by safe and status, which the Power BI report does poorly, comes free |
+
+## The join that everything depends on: SAFE ↔ community ↔ PWADM
+
+Three ways, in order of preference:
+
+1. **Deterministic from the names.** `SAFE` (`SM-<id>-…`) and `AccessRightName` share the community or the `<id>`. To check on the real files: does every social-media `SAFE` map to exactly one PWADM `AccessRightName`?
+2. **The onboarding sheet** "Social Media – Onboarding details" (community in column L, account in column N). No read access yet. Request it, or ask CyberArk's team for a SAFE → community extract.
+3. **A mapping table kept in the tool** (SAFE or account → community), maintained by the team like the existing aliases. Works today, at the cost of manual upkeep for about a hundred accounts.
+
+## Changes to the tool (rough, no plan yet)
+
+1. **Row filter per source** (import mapping): keep rows where a column matches a value or prefix (team, `SAFE`, `Deleted`, `Status`, `PersonaType`, `AccessRightName` contains `PWADM`).
+2. **Community on rotation items**: from the mapping or the join; rotation items then know their community.
+3. **Recipients per item**: valid Access-record people of the same community (today recipients come from roles).
+4. **Digest per community** plus a weekly reminder flow (To = admins, CC = shared mailbox), and a **send log** written back as a result file, so the team sees when who was reminded.
+5. **Rotation rule settings**: onboarding technical user(s), onboarding date, interval 180.
+6. **Freshness guard**: no reminder from a stale import.
+
+## Open checks before going live
+
+1. SAFE ↔ `AccessRightName`: is there a deterministic join? Otherwise the onboarding sheet, or option 3.
+2. Social-media scope in the global export: which `Team`/`SAFE` values exactly. No UNIX, Windows or router rows may enter the reminders.
+3. R7: does `LASTMODIFIEDDATE` mean a real successful password change? First load vs. rotation.
+4. Recipients: `Status` values, the `9999-12-31` sentinel, several admins per community, missing e-mails, expired entitlements.
+5. Freshness: both exports are snapshots. Who exports them, and how often (weekly, before the Monday run)?
+6. Types on import: date localisation, time zone, empty cells, leading zeros in IDs, localised booleans (`WAHR`/`FALSCH`). Treat IDs as text.
+
+## Data minimisation
+
+The tool keeps only mapped columns. From AGNES that is e-mail, name, `AccessRightName`, `Status` and validity. GPN, line manager, OU, business hierarchy and owner lists are **not** imported. Real export values never go into this repository; test with invented samples in `samples/`.

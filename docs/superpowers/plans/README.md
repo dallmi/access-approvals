@@ -34,4 +34,4 @@ Status: 2026-12-09. Start here when picking up work on the Approval Desk.
 ## Open inputs
 
 - Real press-release approval process — not expected soon; native workflows are parked until the tool has proven its value (spec §10, 2026-12-09).
-- Exports from the real source tools — still none (README, *Real environment*).
+- Exports from the real source tools — the column catalogue of the first two (CyberArk Power BI report, AGNES entitlements) is known since 2026-12-10, but no files yet: [`../../use-cases/social-media-password-rotation.md`](../../use-cases/social-media-password-rotation.md). That use case is the first real workload; its tool changes (row filter, community join, per-community digest, send log) need a plan.
