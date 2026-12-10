@@ -130,7 +130,35 @@ The agent on the work machine ran the checks in [`work-agent-prompt-excel-checks
 
 **Consequence**
 - **Stage 1 is ready to build**: CyberArk download, filter on team, weekly mail to the shared mailbox, CyberArk's status for R7.
-- **Stage 2 is blocked** until we have (1) an AGNES download scoped to the social-media `PWADM` entitlements and (2) the canonical key from safe to `PWADM` entitlement (from AGNES or CyberArk's team). Until then, option 3 below, a mapping table kept by the team, is the only route to individual admins.
+- **Stage 2 via `PWADM` is blocked** until we have (1) an AGNES download scoped to the social-media `PWADM` entitlements and (2) the canonical key from safe to `PWADM` entitlement (from AGNES or CyberArk's team). Until then, the **personnel-number route** (next section) can reach individual people: the last modifier and the account owner.
+
+## Second route to recipients: personnel numbers (2026-12-10)
+
+Michael's observation on the CyberArk download:
+- `NAME (Click to open in CyberArk)` almost always ends in the **personnel number (GPN) of the person the account belongs to**, e.g. `PasswordWallet-linkedin.com-<GPN>`. The safe number in `SM-<GPN>-<suffix>` looks like the same number.
+- `LASTMODIFIEDBY` is the **GPN of the person who last changed the account**.
+- Senior leaders own several of these accounts. People working for them (assistants, comms staff) can change the accounts on their behalf.
+
+AGNES has `Identity GPN` → `Email Address`, plus `Line Manager GPN` / `Line Manager Email Address`. So two links exist that need no `PWADM` mapping:
+
+| Person | From CyberArk | Via AGNES | Role in the reminder |
+|---|---|---|---|
+| **Last modifier** | `LASTMODIFIEDBY` (if it is a GPN, not `PACLI…`/`CPM-…`) | `Identity GPN` → e-mail | **Main recipient.** This person changed the password last time and knows how |
+| **Account owner** | GPN at the end of `NAME` | `Identity GPN` → e-mail | Not mailed by default (senior leaders). Shown in the tool, optional CC per account |
+| **Escalation** | – | `Line Manager Email Address` of the last modifier | Optional, e.g. after 2 overdue reminders |
+
+Proposed recipient rule (to be agreed with the governance team, because it replaces "Access Admins of the community"):
+1. To: the last modifier, if active in AGNES with an e-mail. Otherwise the shared mailbox.
+2. CC: the shared mailbox, always.
+3. Accounts without a GPN (corporate or community accounts with a text-label safe), and accounts last changed by the onboarding user: to the shared mailbox.
+4. Later, when the `PWADM` mapping exists: the Access Admins are added. The rule stays the same.
+
+Points to check (prompt: [`work-agent-prompt-gpn-checks.md`](work-agent-prompt-gpn-checks.md)):
+- How often `NAME` really ends in a GPN, and whether it equals the number in `SAFE`.
+- Whether owner and last modifier are the same person or different (delegates), and how many distinct modifiers there are. A handful of modifiers across many accounts would mean the governance team rotates centrally.
+- Whether those GPNs appear in the AGNES download, given the row cap. If not, a download scoped to these GPNs, or any people directory with GPN → e-mail, is enough.
+
+Data minimisation: the tool keeps only GPN, name and e-mail of the people it needs, never the rest of the AGNES row. GPNs and names never go into this repository.
 
 ## The join that everything depends on: SAFE ↔ community ↔ PWADM
 

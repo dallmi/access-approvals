@@ -5773,7 +5773,35 @@ The agent on the work machine ran the checks in [`work-agent-prompt-excel-checks
 
 **Consequence**
 - **Stage 1 is ready to build**: CyberArk download, filter on team, weekly mail to the shared mailbox, CyberArk's status for R7.
-- **Stage 2 is blocked** until we have (1) an AGNES download scoped to the social-media `PWADM` entitlements and (2) the canonical key from safe to `PWADM` entitlement (from AGNES or CyberArk's team). Until then, option 3 below, a mapping table kept by the team, is the only route to individual admins.
+- **Stage 2 via `PWADM` is blocked** until we have (1) an AGNES download scoped to the social-media `PWADM` entitlements and (2) the canonical key from safe to `PWADM` entitlement (from AGNES or CyberArk's team). Until then, the **personnel-number route** (next section) can reach individual people: the last modifier and the account owner.
+
+## Second route to recipients: personnel numbers (2026-12-10)
+
+Michael's observation on the CyberArk download:
+- `NAME (Click to open in CyberArk)` almost always ends in the **personnel number (GPN) of the person the account belongs to**, e.g. `PasswordWallet-linkedin.com-<GPN>`. The safe number in `SM-<GPN>-<suffix>` looks like the same number.
+- `LASTMODIFIEDBY` is the **GPN of the person who last changed the account**.
+- Senior leaders own several of these accounts. People working for them (assistants, comms staff) can change the accounts on their behalf.
+
+AGNES has `Identity GPN` \u2192 `Email Address`, plus `Line Manager GPN` / `Line Manager Email Address`. So two links exist that need no `PWADM` mapping:
+
+| Person | From CyberArk | Via AGNES | Role in the reminder |
+|---|---|---|---|
+| **Last modifier** | `LASTMODIFIEDBY` (if it is a GPN, not `PACLI\u2026`/`CPM-\u2026`) | `Identity GPN` \u2192 e-mail | **Main recipient.** This person changed the password last time and knows how |
+| **Account owner** | GPN at the end of `NAME` | `Identity GPN` \u2192 e-mail | Not mailed by default (senior leaders). Shown in the tool, optional CC per account |
+| **Escalation** | \u2013 | `Line Manager Email Address` of the last modifier | Optional, e.g. after 2 overdue reminders |
+
+Proposed recipient rule (to be agreed with the governance team, because it replaces "Access Admins of the community"):
+1. To: the last modifier, if active in AGNES with an e-mail. Otherwise the shared mailbox.
+2. CC: the shared mailbox, always.
+3. Accounts without a GPN (corporate or community accounts with a text-label safe), and accounts last changed by the onboarding user: to the shared mailbox.
+4. Later, when the `PWADM` mapping exists: the Access Admins are added. The rule stays the same.
+
+Points to check (prompt: [`work-agent-prompt-gpn-checks.md`](work-agent-prompt-gpn-checks.md)):
+- How often `NAME` really ends in a GPN, and whether it equals the number in `SAFE`.
+- Whether owner and last modifier are the same person or different (delegates), and how many distinct modifiers there are. A handful of modifiers across many accounts would mean the governance team rotates centrally.
+- Whether those GPNs appear in the AGNES download, given the row cap. If not, a download scoped to these GPNs, or any people directory with GPN \u2192 e-mail, is enough.
+
+Data minimisation: the tool keeps only GPN, name and e-mail of the people it needs, never the rest of the AGNES row. GPNs and names never go into this repository.
 
 ## The join that everything depends on: SAFE \u2194 community \u2194 PWADM
 
@@ -5892,6 +5920,71 @@ Five sentences at most:
 - Which open questions only CyberArk's team or AGNES can answer?
 
 Reply in this structure: Q1 \u2026 Q8, each with short bullet points, and the [counted]/[assumption] marker on every point.
+'''
+
+FILES['docs/use-cases/work-agent-prompt-gpn-checks.md'] = '''Follow-up to my earlier checks on the two Excel downloads: the CyberArk Power BI download and the AGNES entitlements download, both on sheet `Export`. Please answer the questions below. Do not change the files.
+
+## Background
+
+- We want to send weekly password-rotation reminders for the social-media accounts in CyberArk.
+- In the CyberArk download, `NAME (Click to open in CyberArk)` usually ends in the personnel number (GPN) of the person the account belongs to, e.g. `PasswordWallet-linkedin.com-<GPN>`.
+- `LASTMODIFIEDBY` holds the GPN of the person who last changed the account.
+- AGNES has `Identity GPN`, `Email Address`, `Line Manager GPN` and `Line Manager Email Address`.
+- The idea: send each reminder to the person who last changed the account, found through AGNES.
+
+Scope: CyberArk rows with `Team` = Social Media and `Deleted` = false.
+
+If you can run Python (pandas), use it and read every ID column as text, keeping leading zeros. Otherwise use Excel filters. Either way, say for each answer how you got it.
+
+## Rules for your answer
+
+- **No personal data**: no names, e-mail addresses or GPNs.
+- Give counts and patterns only. Mask numbers as `<GPN>`.
+- Mark every statement as **[counted]** or **[assumption]**.
+
+## Questions
+
+**G1. Owner GPN in `NAME`**
+- How many in-scope rows have a `NAME` that ends in an 8-digit number? Describe the patterns of the rest, masked.
+- For how many rows is that number equal to the number in `SAFE` (`SM-<number>-<suffix>`)?
+- How many distinct owner GPNs are there? Do some owners have several accounts? Give the distribution: 1 account, 2\u20133, more.
+
+**G2. Last modifier**
+- How many rows have a `LASTMODIFIEDBY` that is an 8-digit number?
+- For how many of them is the modifier the **same person as the owner**, and for how many is it a **different person**?
+- How many distinct modifiers are there? How many accounts do the five most active modifiers change? Give counts only.
+
+**G3. Found in AGNES?**
+
+Compare the GPNs with AGNES `Identity GPN` as text, keeping leading zeros. If needed, also try without leading zeros and report that separately.
+- How many distinct owner GPNs appear in AGNES? How many of them have at least one row with a non-blank `Email Address`?
+- How many distinct modifier GPNs appear in AGNES? How many of them have an e-mail?
+- For the modifiers that were found:
+  - What is their `PersonaType`?
+  - Do they have an active row (`Status` = Active, `VALIDTO` in the future)?
+  - Is `Line Manager Email Address` filled in?
+- Does one GPN ever have several different e-mail addresses?
+
+**G4. Coverage for the reminder**
+
+Per in-scope account, which recipient would we get under this rule?
+- (a) the modifier's e-mail, if the modifier is a GPN with an e-mail;
+- (b) otherwise the owner's e-mail;
+- (c) otherwise none.
+
+Give the counts for (a), (b) and (c). Also list the reasons for (c) with counts: no GPN, GPN not in AGNES, no e-mail, onboarding user.
+
+**G5. Truncation**
+
+The AGNES download holds the export row limit. Is there a sign that people are missing because of the cap? For example, could owners or modifiers that were not found have been cut off? Suggest the filter for a scoped AGNES download that would contain exactly the people we need, e.g. a list of GPNs.
+
+**G6. Summary**
+
+Three sentences at most:
+- Can we reach a person for most accounts this way?
+- What is still missing?
+
+Reply in this structure: G1 \u2026 G6, each with short bullet points, and the [counted]/[assumption] marker on every point.
 '''
 
 FILES['fallback-lists/README.md'] = '''# Access Approvals \u2013 fallback: Microsoft Lists + Power Automate
