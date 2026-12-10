@@ -63,6 +63,14 @@ Die Einträge stehen zuerst als **Awaiting confirmation**. Nach 5–8 Minuten (U
 | Nach 15 Minuten keine Dateien in `stamps` | In Power Automate den Stempel-Flow öffnen → **Ausführungsverlauf**. Kein Lauf: Flow aus, oder der Trigger sieht den Ordner nicht. Roter Lauf: Foto der Meldung |
 | Einträge bleiben **Invalid: no admin is set up yet** | `_bootstrap.json` fehlt oder die E-Mail darin ist eine andere als die Anmeldung |
 
-## Danach
+## Danach: Passwort-Rotation (Plan 5, Stufe 1, seit 10.12.2026 im Tool)
 
-Wenn Plan 5, Stufe 1, fertig ist: den CyberArk-Download importieren (nur Social-Media-Zeilen) und den wöchentlichen Rotations-Flow aus der Fabrik erzeugen. Erste Erinnerungen sind um den **17.12.2026** fällig.
+1. Installer aktualisieren; alle im Team laden die neue `access-approvals.html`.
+2. Go-live-Checkliste in `docs/use-cases/social-media-password-rotation.md` (*Go-live checklist (stage 1)*): CyberArk-Download vorab auf das Social-Media-Team eingrenzen, beim Import den Zeilenfilter setzen, Intervall 180, Team-Postfach, Flow-Konto.
+3. Den wöchentlichen Flow aus der Fabrik erzeugen:
+   ```
+   python power-automate\scripts\prepare_flows.py rotation-reminder
+   ```
+   Einschalten erst, wenn der erste Import im Tool *Confirmed* ist.
+
+Erste Erinnerungen sind um den **17.12.2026** fällig. Der Flow läuft montags um 8 Uhr; der erste sinnvolle Lauf ist **Montag, 14.12.2026**.
