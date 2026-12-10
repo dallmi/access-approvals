@@ -5803,6 +5803,20 @@ Points to check (prompt: [`work-agent-prompt-gpn-checks.md`](work-agent-prompt-g
 
 Data minimisation: the tool keeps only GPN, name and e-mail of the people it needs, never the rest of the AGNES row. GPNs and names never go into this repository.
 
+### Result of the personnel-number check (2026-12-10)
+
+- **Owner GPN**: about half of the social-media accounts have a `NAME` ending in an 8-digit GPN, and that number always equals the one in `SAFE`. The rest end in `_<letters>` or `-<letters>`: corporate and community accounts with no personal owner.
+- **Delegates confirmed**: where both owner and modifier are numeric, they are almost never the same person. The last modifier is someone else, as Michael expected. The modifiers are spread over many people; a few handle several accounts each.
+- **AGNES cannot resolve them**: none of the owner or modifier GPNs appears in the AGNES download, with or without leading zeros. The download covers only a small slice of all staff (an entitlement extract, capped at the row limit), so it is **not a people directory**. Good news for later: no GPN in it has more than one e-mail address.
+- **Coverage with the current files: zero accounts** reach a person. Stage 1 (shared mailbox) is unaffected.
+
+**What gives us GPN \u2192 e-mail**, in order of preference:
+1. **Directory lookup in the flow**: the standard *Office 365 Users* connector in Power Automate, if the GPN is stored in a directory attribute (e.g. employee ID). To test with one known GPN; no extra licence.
+2. **Scoped AGNES download**: filter `Identity GPN` on the list of owner and modifier GPNs before export, keeping leading zeros.
+3. **One-time lookup** of the owner and modifier GPNs in the address book, kept as a mapping table in the tool. Quick, but it goes stale when people change.
+
+Still to confirm with the governance team and CyberArk's team: is the last modifier the intended recipient, or only the person who happened to touch the record last?
+
 ## The join that everything depends on: SAFE \u2194 community \u2194 PWADM
 
 Three ways, in order of preference:
