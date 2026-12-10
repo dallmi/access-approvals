@@ -1,0 +1,68 @@
+# Einrichten: Daten-Ordner, Stempel, Tool
+
+Stand: 10.12.2026. Für den ersten echten Einsatz (Anwendungsfall 1: Erinnerungen zur Passwort-Rotation, `docs/use-cases/social-media-password-rotation.md`).
+
+**Dauer:** etwa 20 Minuten Arbeit, dazu zweimal 5–8 Minuten Warten (OneDrive und Stempel-Flows).
+
+**Warum diese Reihenfolge:** Im Ordner-Modus zählt im Tool nur, was einen Stempel hat. Den Stempel schreibt der Flow, und erste Admins gibt es nur über `stamps/_bootstrap.json`. Fehlt eins davon, zählt nichts, auch kein Import aus CyberArk.
+
+**Was du brauchst:** die vier Ordner unter `…\Approval Desk\data` (angelegt am 09.12.2026), die vier Flows aus der Fabrik (`FLOWS-AUS-DER-FABRIK.md`), den aktuellen Installer auf dem P-Drive.
+
+## 1. Versionierung prüfen (1 Minute)
+
+1. In Edge die Team-Site öffnen → **Dokumente** → **Zahnrad** oben rechts → **Bibliothekseinstellungen** (ggf. **Weitere Bibliothekseinstellungen**).
+2. **Versionsverwaltungseinstellungen** → bei *Versionsverlauf für Dokumente* muss **Hauptversionen erstellen** gewählt sein. In SharePoint Online ist das meist schon so. Sonst wählen → **OK**.
+
+## 2. Erste Admins festlegen (2 Minuten)
+
+1. Anaconda Prompt, im Installationsordner auf dem P-Drive:
+   ```
+   python power-automate\scripts\write_bootstrap.py
+   ```
+2. Pfad des Ordners `data` einfügen: im Explorer den Ordner `data` öffnen → in die Adresszeile klicken → **Strg+C** → im Anaconda-Fenster **Rechtsklick** → **Enter**.
+3. Deine E-Mail-Adresse einfügen (die Anmeldung bei Microsoft 365) → **Enter**.
+4. Warten, bis die neue Datei `stamps\_bootstrap.json` im Explorer den **grünen Haken** hat.
+
+Das Skript überschreibt nie eine bestehende Datei.
+
+## 3. Ordner `stamps` schützen (5 Minuten)
+
+Nur so sind Stempel ein Nachweis: Mitglieder dürfen sie lesen, aber nicht schreiben.
+
+1. In Edge: **Dokumente** → `AI Comms Factory` → `Approval Desk` → `data`.
+2. Den Ordner **`stamps`** markieren (Kreis links neben dem Namen) → **„…“** → **Zugriff verwalten**.
+3. Unten **Erweiterte Einstellungen** (öffnet die klassische Berechtigungsseite).
+4. Oben **Berechtigungsvererbung beenden** → **OK**.
+5. Die Gruppe **„… Mitglieder“** ankreuzen → **Benutzerberechtigungen bearbeiten** → nur **Lesen** anhaken → **OK**.
+6. **„… Besitzer“** behält *Vollzugriff*. Die Flows laufen unter deinem Konto und schreiben deshalb weiter.
+
+## 4. Die zwei Stempel-Flows einschalten (1 Minute)
+
+Power Automate → **Meine Flows** → bei **„Approval Desk - identity stamp events“** **„⋮“** → **Einschalten**. Dasselbe bei **„Approval Desk - identity stamp imports“**.
+
+**Freigabe- und Erinnerungs-Flow bleiben aus.** Anwendungsfall 1 braucht sie nicht; die wöchentliche Rotations-Erinnerung kommt mit Plan 5.
+
+## 5. Tool mit dem Ordner verbinden (5 Minuten, dann warten)
+
+1. `app\access-approvals.html` im Installationsordner in **Edge** öffnen.
+2. **Connect folder…** → den synchronisierten Ordner **`data`** wählen → Edge fragt nach Zugriff: **Dateien bearbeiten** erlauben.
+3. **Set up this folder?** → bestätigen.
+4. Das Tool öffnet **Settings**: dich selbst als Person eintragen, mit **derselben E-Mail wie in Schritt 2**, Rollen **Admin** und **Importer**. Speichern.
+5. Oben rechts bei **You are** dich auswählen.
+6. In Settings › Workflows › **Flow accounts** deine E-Mail eintragen (die Flows laufen unter deinem Konto). Speichern.
+
+Die Einträge stehen zuerst als **Awaiting confirmation**. Nach 5–8 Minuten (Upload, Stempel-Flow, Download) werden sie **Confirmed**.
+
+**Prüfen:** Im Explorer liegen in `data\stamps` neue Dateien (`<id>.json`). Im Tool verschwindet das Banner „No admin is set up yet“.
+
+## Falls etwas nicht klappt
+
+| Was du siehst | Woran es liegt |
+|---|---|
+| Edge bietet **Connect folder…** nicht an oder lässt den Ordner nicht wählen | Die Seite vom P-Drive darf nicht auf den Ordner zugreifen. Den Installer einmal **in den Ordner `Approval Desk` im SharePoint-Sync** installieren und die Seite von dort öffnen (so wurde es am 09.12.2026 getestet) |
+| Nach 15 Minuten keine Dateien in `stamps` | In Power Automate den Stempel-Flow öffnen → **Ausführungsverlauf**. Kein Lauf: Flow aus, oder der Trigger sieht den Ordner nicht. Roter Lauf: Foto der Meldung |
+| Einträge bleiben **Invalid: no admin is set up yet** | `_bootstrap.json` fehlt oder die E-Mail darin ist eine andere als die Anmeldung |
+
+## Danach
+
+Wenn Plan 5, Stufe 1, fertig ist: den CyberArk-Download importieren (nur Social-Media-Zeilen) und den wöchentlichen Rotations-Flow aus der Fabrik erzeugen. Erste Erinnerungen sind um den **17.12.2026** fällig.
