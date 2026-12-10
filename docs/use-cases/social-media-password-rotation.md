@@ -4,7 +4,7 @@ Status: 2026-12-10. Stage 1 (CyberArk download alone, team mailbox) is implement
 
 ## In one paragraph
 
-The social-media governance team keeps the shared logins of its corporate social-media accounts (LinkedIn, Instagram, X, TikTok, WeChat and so on) in the privileged-access vault **CyberArk**. Policy: every password is changed every **180 days**. CyberArk's product team delivers storage and a global Power BI report. It has declared reminders and a team-specific view "best effort", with no owner and no date. **This tool fills that gap.** Most accounts were onboarded in one batch in July 2026, so their first 180-day deadline falls in mid-January 2027. The first 30-day reminders fall due in **mid-December 2026**.
+The social-media governance team keeps the shared logins of its corporate social-media accounts (LinkedIn, Instagram, X, TikTok, WeChat and so on) in the privileged-access vault **CyberArk**. Policy: every password is changed every **180 days**. CyberArk's product team delivers storage and a global Power BI report. It has declared reminders and a team-specific view "best effort", with no owner and no date. **This tool fills that gap.** Most accounts were onboarded in one batch in July 2026, so their first 180-day deadline falls in mid-January 2027. Most passwords were changed by people in late summer 2026; the earliest due date is in January 2027, so the first 30-day reminders fall due in **late December 2026**.
 
 ## Requirements (as agreed with the governance team)
 
@@ -107,6 +107,59 @@ Adds R2, R4 and R6 (mail to the community's Access Admins, following changes), *
 
 Prompt for the agent on the work machine that answers these checks on the real files (counts and patterns only, no personal data): [`work-agent-prompt-excel-checks.md`](work-agent-prompt-excel-checks.md).
 
+## Findings from the real files (2026-12-10)
+
+The agent on the work machine ran the checks in [`work-agent-prompt-excel-checks.md`](work-agent-prompt-excel-checks.md) on both downloads. Counts stay off the repo; the findings:
+
+**Both downloads**
+- **Both are capped**: each holds exactly the row limit of the export and warns that rows were omitted. An unfiltered download is therefore incomplete. Downloads must be **scoped before export** (CyberArk: team social media; AGNES: the social-media entitlements).
+- Dates are real Excel dates; `Deleted` is a real boolean. Identifiers have leading zeros, so read them as text.
+
+**CyberArk**
+- Scope: `Team` = *Social Media* and `SAFE` starting with `SM-` select **exactly the same rows**. Either filter works. `Subteam` is empty for social media.
+- Not every social-media safe has a number: some use a text label instead of `SM-<id>-<suffix>`.
+- `USER` and `APPROVER` are **empty** for every social-media row, so they cannot link to AGNES.
+- Every non-deleted social-media account has `RotationTargetDays` = 180.
+- `DaysUntilRotationDue` = `RotationTargetDate` − the download day, so it is stale the next day. The tool recomputes it from the due date.
+- R7: `LASTMODIFIEDBY` is either a personal ID or the onboarding technical user (`PACLI…`); no automatic `CPM-` changes. Personal ID ↔ *Not Expiring Yet* and onboarding user ↔ *Non-Compliant – Not rotated by a Human nor CyberArk* match one to one. **CyberArk's own status already separates real changes from onboarding**, so the tool can use it. CyberArk's team should still confirm which audit event proves a successful change.
+
+**AGNES**
+- 35 columns, not 36: `AccessReferenceKey` is missing. The file analysed was called *Entitlements Log*; check whether it is the current entitlements or a **change log**.
+- **No link to CyberArk**: neither the full `SAFE`, the safe number, `Social` nor a social-media `PWADM` entitlement appears in `AccessRightName`, `AssetName`, `ResourceID` or `DESCRIPTION`. The only `PWADM` hit belongs to something else.
+- The latest `UpdateDate` is weeks old. Together with the row cap, this download most likely does not contain the social-media entitlements at all.
+
+**Consequence**
+- **Stage 1 is ready to build**: CyberArk download, filter on team, weekly mail to the shared mailbox, CyberArk's status for R7.
+- **Stage 2 via `PWADM` is blocked** until we have (1) an AGNES download scoped to the social-media `PWADM` entitlements and (2) the canonical key from safe to `PWADM` entitlement (from AGNES or CyberArk's team). Until then, the **personnel-number route** (next section) can reach individual people: the last modifier and the account owner.
+
+## Second route to recipients: personnel numbers (2026-12-10)
+
+Michael's observation on the CyberArk download:
+- `NAME (Click to open in CyberArk)` almost always ends in the **personnel number (GPN) of the person the account belongs to**, e.g. `PasswordWallet-linkedin.com-<GPN>`. The safe number in `SM-<GPN>-<suffix>` looks like the same number.
+- `LASTMODIFIEDBY` is the **GPN of the person who last changed the account**.
+- Senior leaders own several of these accounts. People working for them (assistants, comms staff) can change the accounts on their behalf.
+
+AGNES has `Identity GPN` → `Email Address`, plus `Line Manager GPN` / `Line Manager Email Address`. So two links exist that need no `PWADM` mapping:
+
+| Person | From CyberArk | Via AGNES | Role in the reminder |
+|---|---|---|---|
+| **Last modifier** | `LASTMODIFIEDBY` (if it is a GPN, not `PACLI…`/`CPM-…`) | `Identity GPN` → e-mail | **Main recipient.** This person changed the password last time and knows how |
+| **Account owner** | GPN at the end of `NAME` | `Identity GPN` → e-mail | Not mailed by default (senior leaders). Shown in the tool, optional CC per account |
+| **Escalation** | – | `Line Manager Email Address` of the last modifier | Optional, e.g. after 2 overdue reminders |
+
+Proposed recipient rule (to be agreed with the governance team, because it replaces "Access Admins of the community"):
+1. To: the last modifier, if active in AGNES with an e-mail. Otherwise the shared mailbox.
+2. CC: the shared mailbox, always.
+3. Accounts without a GPN (corporate or community accounts with a text-label safe), and accounts last changed by the onboarding user: to the shared mailbox.
+4. Later, when the `PWADM` mapping exists: the Access Admins are added. The rule stays the same.
+
+Points to check (prompt: [`work-agent-prompt-gpn-checks.md`](work-agent-prompt-gpn-checks.md)):
+- How often `NAME` really ends in a GPN, and whether it equals the number in `SAFE`.
+- Whether owner and last modifier are the same person or different (delegates), and how many distinct modifiers there are. A handful of modifiers across many accounts would mean the governance team rotates centrally.
+- Whether those GPNs appear in the AGNES download, given the row cap. If not, a download scoped to these GPNs, or any people directory with GPN → e-mail, is enough.
+
+Data minimisation: the tool keeps only GPN, name and e-mail of the people it needs, never the rest of the AGNES row. GPNs and names never go into this repository.
+
 ## Stage 1 implemented in Plan 5
 
 Stage 1 is built (Plan 5, Tasks 1-5, 2026-12-10). What the tool does with the CyberArk download alone:
@@ -125,8 +178,8 @@ An invented sample with the 26 catalogue columns is in `samples/sample-vault-rot
 
 Real values never go into the repository. Each value is set in the tool or the flow on the work machine.
 
-1. **Filter values** for `Team`, `SAFE` and `Deleted`: import wizard, step 4 (row filter). Read the real values from the export on the work machine (`Team equals Social Media` in the sample is an example value), then check the preview (rows kept / filtered out) before committing. No UNIX, Windows or router rows may be kept. A `starts with` or `contains` condition without a value blocks the import.
-2. **Date format** of `LASTMODIFIEDDATE` and `RotationTargetDate`: set it explicitly in the import wizard (**Month first** for US-style exports such as `12/31/2026`; do not rely on *Detect automatically*). Before the first import, compare a few preview rows against `DaysUntilRotationDue` in the export: the preview's due date minus today must give the same number of days. Check that the preview reports no unreadable dates.
+1. **Download scoped, then filter.** The CyberArk download is capped at the export's row limit, so scope it to the social-media team **before** exporting (an unscoped download is incomplete). In the import wizard, step 4 (row filter), keep `Team equals <the team value>` and `Deleted is no / false / empty`. On the real files `Team` and the `SM-` safe prefix select the same rows, and some social-media safes carry a text label instead of a number, so the `Team` condition alone is the safer choice (`Team equals Social Media` in the sample is an example value). Check the preview (rows kept / filtered out) before importing.
+2. **Dates**: in the real XLSX download `LASTMODIFIEDDATE` and `RotationTargetDate` are real Excel dates, so no date format applies. Only for a CSV or text export set the format explicitly in the import wizard (**Month first** for US-style dates such as `12/31/2026`; do not rely on *Detect automatically*). Either way, compare a few preview rows against `DaysUntilRotationDue` before the first import.
 3. **Rotation interval**: Settings › General › Rules and thresholds › Rotation interval (days) = **180** (`defaultRotationDays`). It is the fallback when `RotationTargetDate` is empty.
 4. **Team mailbox**: Settings › General › Rotation reminders › Team mailbox.
 5. **Every rotation source feeds the reminders.** Remove other rotation sources (for example old test imports) with *Remove* in the sources table on the Import tab, or keep them fresh: one stale rotation source holds the whole reminder. The hold banner on the Overview names the stale source.
