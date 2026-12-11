@@ -16,6 +16,7 @@ npm test
 | `app.test.js` | Tool in demo mode and in folder mode (two tabs as two team members) |
 | `flow.test.js` | Power Automate mode: sending to approvers, reading a flow result file |
 | `lists.test.js` | SharePoint lists mode against `sp-mock.js` |
+| `home.test.js` | Home screen and sign-in recognition (assert-based): the queue of the chosen person, one Approve and one Reject per request, reject needs a reason, undo before the write, one status per request, search (Ctrl K), team block for admins, 390 px; in folder mode a browser is recognised by the sign-in on its own files, a new browser writes one `sign_in_check` marker, and after a restart the person is known at once |
 | `stamps.test.js` | FolderStore reads `stamps/` (event and import stamps, `_bootstrap.json`) |
 | `identity.test.js` | Verified status (assert-based): a decision awaits its stamp, counts once stamped, "Name ≠ sign-in" attributes it to the signed-in person, a changed file does not count; badges in Activity; Settings › Workflows read-only for a non-admin, a new version with diff for the admin, "Who could approve?" |
 | `mcp-folder.test.js` | Same folder, same answer: a demo folder built with Node (`mcp/`), an agent comment written by the desk and stamped, then opened in the browser's folder mode. The comment shows there as written by the agent, not awaiting confirmation, and every request's counted approvals equal the desk's |

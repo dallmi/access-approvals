@@ -11,7 +11,7 @@ function buildDemo() {
   DEFAULT_ROLES.forEach(r => ev('role_upsert', r, ts(-60)));
   ev('settings_set', { key: 'platformRotationDays', value: { x: 60 } }, ts(-60));
   const people = [
-    ['p-anna', 'Anna Keller', ['r-lead']], ['p-marc', 'Marc Weber', ['r-sec']], ['p-lea', 'Lea Brunner', ['r-comms']],
+    ['p-anna', 'Anna Keller', ['r-lead', ADMIN_ROLE]], ['p-marc', 'Marc Weber', ['r-sec']], ['p-lea', 'Lea Brunner', ['r-comms']],
     ['p-tom', 'Tom Fischer', ['r-admin']], ['p-sara', 'Sara Rossi', ['r-comms', 'r-admin']], ['p-jon', 'Jon Meier', []]
   ];
   people.forEach(([id, name, roles]) => ev('person_upsert', { id, name, email: name.toLowerCase().replace(' ', '.') + '@example.com', roles }, ts(-59)));
@@ -68,6 +68,6 @@ function buildDemo() {
 }
 
 /* ---------- start ---------- */
-if (location.hash === '#golden') window.__aa = { replay: (events, imports) => replay(events, BUNDLED_WORKFLOWS, {}, 'demo', imports || data.imports), derive, stores: { FolderStore, DemoStore, ListStore }, poll, metricsCard: v => vMetricsCard(metrics(cfg, v || view, new Date())), buildDigest: () => buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown'), data };  // test hook: golden reference
-derive(); renderView(); checkRemembered();
+if (location.hash === '#golden') window.__aa = { replay: (events, imports) => replay(events, BUNDLED_WORKFLOWS, {}, 'demo', imports || data.imports), derive, stores: { FolderStore, DemoStore, ListStore }, poll, metricsCard: v => vMetricsCard(metrics(cfg, v || view, new Date())), buildDigest: () => buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown'), data, refresh, flush: flushPending, wsKey };  // test hook: golden reference
+derive(); renderView(); checkRemembered(true);
 })();

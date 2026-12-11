@@ -104,6 +104,8 @@ Event: `{ id, type, at, by, payload, actor? }`. `actor` is written only by agent
 
 Import snapshot: `{ id, sourceId, sourceName, kind, importedAt, importedBy, fileName, rowCount, records[] }`.
 
+Event type `sign_in_check` (payload `{}`): written once by a browser that has no file of its own in the folder yet, so the identity stamp flow has something to stamp. Replay resolves its identity like any event's and gives it no effect on any state; it shows in Activity. The browser keeps, per workspace, the ids of the events it wrote (`aa_sent`) and the confirmed sign-in (`aa_signin`) in its local storage. Both only drive what the UI shows (whose queue, which name in the header); what counts is decided per event by its stamp.
+
 Item keys: `rot:<sourceId>:<accountKey>`, `req:<sourceId>:<requestId>`, `acc:<sourceId>:<person>|<accountKey>|<accessRole>`. `accountKey` = canonical account (after aliases), lowercased, leading `@` removed, plus `|` + lowercased platform.
 
 ### `workspace.json` in a demo folder (demo only)
@@ -183,7 +185,7 @@ Only possible when SharePoint itself serves the tool page (diagnostic Section 2)
 
 - **Reading.** The tool polls every 15 s with `$filter=Id gt <last seen>` per list, so it only fetches new items. `Id` is always indexed: no list-view-threshold issue.
 - **Imports** are written in two steps (item, then attachment). An item without attachment is skipped and retried for 10 minutes, then counted as broken.
-- **Identity.** SharePoint fills *Created By* itself. The tool shows it as "signed in as" in Activity and preselects "You are" from the signed-in e-mail.
+- **Identity.** SharePoint fills *Created By* itself. The tool shows it as "signed in as" in Activity and takes the person in front of it from the signed-in e-mail (no name to choose).
 - **Hardening (recommended).** In `AA_Events` and `AA_Imports`: List settings → Advanced settings → Item-level permissions → Create and Edit access: **Create items and edit items that were created by the user**. Members can then add entries but not change other people's. Leave `AA_State` at the default: everyone rewrites the digest.
 
 ## Digest (`state/digest.json`) — read by the reminder flow

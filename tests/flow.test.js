@@ -13,17 +13,15 @@ const log = (...a) => console.log(...a);
   const d = await browser.newPage({ viewport: { width: 1360, height: 900 } }); watch(d, 'demo');
   await d.goto('file://' + APP); await d.click('[data-action=demo]');
   await d.click('nav [data-tab=requests]');
-  log('demo pills:', await d.$$eval('tbody tr', rs => rs.map(r => r.cells[0].innerText + '=' + (r.cells[9].innerText || '-')).join(' | ')));
+  log('demo pills:', await d.$$eval('tbody tr', rs => rs.map(r => r.cells[0].innerText + '=' + (r.querySelector('[data-col=status]').innerText || '-')).join(' | ')));
   await d.click('nav [data-tab=settings]'); await d.selectOption('#s-mode', 'flow'); await d.click('[data-action=saveSettings]'); await d.waitForTimeout(200);
-  await d.click('nav [data-tab=overview]');
-  const kpiText = await d.$$eval('.kpi', ks => ks[4].innerText.replace(/\n/g, ' '));
-  log('flow-mode KPI:', kpiText);
-  await d.click('.kpi >> nth=4'); log('not-sent list:', await d.$$eval('tbody tr', r => r.length), '| checkbox:', await d.isChecked('[data-change=notsent]'));
+  await d.click('nav [data-tab=home]');
+  const homeTitle = await d.$eval('.page-title', e => e.textContent);
+  log('flow-mode home:', homeTitle, '| cards:', await d.$$eval('.req', r => r.length), '| cards offering Send:', await d.$$eval('.req [data-action=sendApproval]', b => b.length));
   // N1: the demo requests are pinned to local mode, so none of them is "not sent" although the global mode is flow
-  if (await d.$$eval('tbody tr', r => r.filter(x => x.cells.length > 1).length) !== 0) throw new Error('N1: a request pinned to local mode is listed as not sent');
-  if (!/NOT SENT YET\s*0/i.test(kpiText)) throw new Error('N1: the Not sent yet KPI counts requests pinned to local mode');
-  await d.uncheck('[data-change=notsent]'); await d.waitForTimeout(100);
-  await d.click('tbody tr'); await d.waitForTimeout(200);
+  if (await d.$$eval('.req [data-action=sendApproval]', b => b.length) !== 0) throw new Error('N1: a request pinned to local mode is listed as not sent');
+  if (/not with the approvers yet/.test(homeTitle)) throw new Error('N1: the home screen counts requests pinned to local mode as not sent');
+  await d.click('nav [data-tab=requests]'); await d.click('tbody tr'); await d.waitForTimeout(200);
   // U1: the demo requests were imported while the mode was local, so their pinned definition is local: no Send button,
   // although the global setting now says flow (an item keeps the mode it was imported under)
   if (await d.$('[data-action=sendApproval]')) throw new Error('U1: an item pinned to local mode offers no Send to approvers after the global mode changes');
@@ -85,7 +83,7 @@ const log = (...a) => console.log(...a);
   log('drawer after poll:', await a.$eval('#drawer', e => (e.innerText.match(/(Approved|Rejected) via Power Automate[^\n]*/) || ['NOT SHOWN'])[0]));
   log('responder line:', await a.$eval('#drawer', e => (e.innerText.match(/Marc Weber[^\n]*/) || ['-'])[0]));
   await a.click('[data-action=closeDrawer]'); await a.check('[data-change=showAll]');
-  log('list pill:', await a.$$eval('tbody tr', rs => rs.map(r => r.cells[9].innerText).filter(Boolean).join(' | ')));
+  log('list pill:', await a.$$eval('tbody tr', rs => rs.map(r => r.querySelector('[data-col=status]').innerText).filter(Boolean).join(' | ')));
   await a.click('nav [data-tab=activity]'); log('activity:', await a.$eval('tbody tr', r => r.innerText.replace(/\t/g, ' ')));
   log('ERRORS:', errors.length ? errors : 'none');
   await browser.close(); srv.close();

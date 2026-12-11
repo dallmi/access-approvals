@@ -15,22 +15,24 @@ const log = (...a) => console.log(...a);
   const d = await browser.newPage({ viewport: { width: 1360, height: 900 }, deviceScaleFactor: 1 }); watch(d, 'demo');
   await d.goto('file://' + APP);
   await d.click('[data-action=demo]'); await d.waitForTimeout(300);
-  log('KPIs:', (await d.$$eval('.kpi', ks => ks.map(k => k.querySelector('.l').textContent + '=' + k.querySelector('.v').textContent))).join(' | '));
-  log('Attention items:', await d.$$eval('.attn li', l => l.length), '| freshness:', await d.$$eval('.fresh>div', l => l.map(x => x.className || 'fresh').join(',')));
-  await d.screenshot({ path: 'a-overview.png', fullPage: true });
-  // ---- metrics card (Task 4) ----
+  log('nav counts:', (await d.$$eval('nav button', bs => bs.map(b => b.dataset.tab + '=' + ((b.querySelector('.count') || {}).textContent || '0')))).join(','));
+  await d.selectOption('[data-change=me]', 'p-anna');   // the demo's admin: the home screen adds the team block
+  log('home (Anna):', await d.$eval('.page-title', e => e.textContent), '| team rows:', await d.$$eval('.side .rows li', l => l.length));
+  await d.screenshot({ path: 'a-home.png', fullPage: true });
+  // ---- metrics card (Task 4): on its own page, Performance ----
+  await d.click('nav [data-tab=performance]');
   const must = (ok, msg) => { if (!ok) throw new Error('ASSERT: ' + msg); };
   const card = await d.$eval('main', m => { const c = [...m.querySelectorAll('.card')].find(x => /How approvals perform/.test(x.innerText)); return c ? { text: c.innerText, rows: c.querySelectorAll('table tbody tr').length, kpis: [...c.querySelectorAll('.kpi')].map(k => k.querySelector('.l').textContent + '=' + k.querySelector('.v').textContent) } : null; });
-  must(card, 'overview shows the performance card'); must(/last 90 days/.test(card.text), 'sub-title last 90 days');
+  must(card, 'the Performance page shows the performance card'); must(/last 90 days/.test(card.text), 'sub-title last 90 days');
   must(card.kpis.length === 4, 'four KPIs, got ' + card.kpis.length); must(/^Decided=\d+$/.test(card.kpis[0]), 'Decided shows a number: ' + card.kpis[0]);
   must(card.rows === 6, 'month table has 6 rows, got ' + card.rows); must(/Open by age/.test(card.text) && /Rotations on time/.test(card.text), 'open-by-age and rotations lines');
   must(/set a baseline in Settings/.test(card.text), 'baseline hint before it is set'); must(!/NaN|undefined|null/.test(card.text), 'no NaN/undefined/null in card');
   await d.click('nav [data-tab=settings]');
   await d.fill('[data-setting=baselineDaysToDecision]', '5'); await d.click('[data-action=saveSettings]'); await d.waitForTimeout(300);
-  await d.click('nav [data-tab=overview]');
+  await d.click('nav [data-tab=performance]');
   must(/e-mail process: 5 days/.test(await d.$eval('main', m => m.innerText)), 'baseline appears after it is set');
   await d.click('nav [data-tab=settings]'); await d.fill('[data-setting=baselineDaysToDecision]', ''); await d.click('[data-action=saveSettings]'); await d.waitForTimeout(300);
-  await d.click('nav [data-tab=overview]');
+  await d.click('nav [data-tab=performance]');
   must(/set a baseline in Settings/.test(await d.$eval('main', m => m.innerText)), 'empty baseline clears it');
   await d.click('nav [data-tab=rotations]'); log('rotation rows:', await d.$$eval('tbody tr', r => r.length));
   await d.fill('#q-rotations', 'cfo'); log('after search cfo:', await d.$$eval('tbody tr', r => r.length));
@@ -39,11 +41,12 @@ const log = (...a) => console.log(...a);
   await d.selectOption('[data-change=me]', 'p-lea');
   await d.click('nav [data-tab=requests]');
   log('pending requests:', await d.$$eval('tbody tr', r => r.length));
-  await d.check('[data-change=mine]'); const mineN = await d.$$eval('tbody tr', r => r.length); log('waiting for Lea:', mineN);
-  await d.click('tbody tr'); await d.waitForTimeout(250);
-  const canApprove = await d.$('[data-action=decide][data-decision=approved]');
+  await d.click('nav [data-tab=home]'); const mineN = await d.$$eval('.req', r => r.length); log('waiting for Lea:', mineN, '|', await d.$eval('.page-title', e => e.textContent));
+  await d.click('.req [data-action=open]'); await d.waitForTimeout(250);
+  const canApprove = await d.$('#drawer [data-action=decide][data-decision=approved]');
   log('drawer has approve button:', !!canApprove);
-  if (canApprove) { await d.fill('#decComment', 'Fine for Q1'); await canApprove.click(); await d.waitForTimeout(200); log('after approve, recorded:', await d.$eval('#drawer', e => /Approved here|approvals/.test(e.innerText))); }
+  // the decision is written after the moment in which it can be taken back (5 s)
+  if (canApprove) { await canApprove.click(); await d.waitForTimeout(5400); log('after approve, recorded:', await d.$eval('#drawer', e => /Approved here|approvals/.test(e.innerText)), '| left in the queue:', await d.$$eval('.req', r => r.length)); }
   await d.fill('#noteText', 'Checked with requester'); await d.click('[data-action=addNote]'); await d.waitForTimeout(150);
   log('drawer notes:', await d.$eval('#drawer', e => (e.innerText.match(/Notes \((\d+)\)/) || [])[1]));
   await d.screenshot({ path: 'a-drawer.png' });
@@ -53,7 +56,7 @@ const log = (...a) => console.log(...a);
   await d.click('nav [data-tab=activity]'); log('activity rows:', await d.$$eval('tbody tr', r => r.length));
   // Lea must not approve a request she cannot (Rotation type, not her role)
   // ---- U1: the Send button follows the item's pinned approval mode, not the global setting; U3: empty grant fields
-  await d.click('nav [data-tab=requests]'); await d.uncheck('[data-change=mine]'); await d.check('[data-change=showAll]');
+  await d.click('nav [data-tab=requests]'); await d.check('[data-change=showAll]');
   const approvedRow = await d.$('tbody tr:has-text("Approved here")'); must(approvedRow, 'U1: a request approved here exists');
   await d.click('nav [data-tab=settings]'); await d.selectOption('#s-mode', 'flow'); await d.click('[data-action=saveSettings]'); await d.waitForTimeout(200);
   await d.click('nav [data-tab=requests]'); await d.waitForTimeout(100);
@@ -137,14 +140,18 @@ const log = (...a) => console.log(...a);
     await g.fill('[data-setting=reminderTeamMailbox]', ''); await g.click('[data-action=saveSettings]'); await g.waitForTimeout(300);
     must((await g.evaluate(() => window.__aa.buildDigest().rotationReminders.teamMailbox)).length === 0, 'settings: an empty mailbox clears the setting');
     // hold banner: not on a fresh import, shown once the export is older than the limit
-    await g.click('nav [data-tab=overview]');
+    // the warning sits on the home screen of those who look after the team's data (admins, Importers)
+    await g.selectOption('[data-change=me]', { label: 'Anna Keller' });
+    await g.click('nav [data-tab=home]');
     must(!/Rotation reminders are on hold/.test(await g.$eval('main', m => m.innerText)), 'banner: not shown with a fresh import');
     await g.evaluate(() => { window.__aa.data.imports.forEach(i => { if (i.kind === 'rotation') i.importedAt = new Date(Date.now() - 20 * 864e5).toISOString(); }); window.__aa.derive(); });
-    await g.click('nav [data-tab=overview]');
+    await g.click('nav [data-tab=home]');
     const bn = await g.$eval('main', m => m.innerText);
     must(/Rotation reminders are on hold: import a fresh export \(.*Credential vault export.*\)/.test(bn), 'banner: shown with a 20-day-old import: ' + bn.slice(0, 300));
     must(await g.$('main .banner.warn'), 'banner: it is a .banner.warn');
     must(!/NaN|undefined|null/.test(bn), 'banner: no NaN/undefined/null');
+    await g.selectOption('[data-change=me]', { label: 'Lea Brunner' }); await g.click('nav [data-tab=home]');
+    must(!/Rotation reminders are on hold/.test(await g.$eval('main', m => m.innerText)), 'banner: an approver without Admin or Importer does not see it');
     await g.close();
   }
   // ---- stage 1 end to end with the sample: filter, import, team mailbox, digest (plan 5) ----
@@ -207,7 +214,7 @@ const log = (...a) => console.log(...a);
   await a.click('[data-action=editPerson]'); await a.fill('#pe-n', 'Anna Keller'); await a.fill('#pe-e', 'anna@example.com');
   await a.check('.pe-r[value=r-lead]'); await a.check('.pe-r[value=importer]'); await a.click('[data-action=savePerson]'); await a.waitForTimeout(300);   // Anna imports below (R14)
   await stamp();
-  log('me set to:', await a.$eval('[data-change=me]', s => s.options[s.selectedIndex].text));
+  log('recognised as:', await a.$eval('#who', e => e.innerText.replace(/\s+/g, ' ')), '| "You are" picker left:', !!(await a.$('[data-change=me]')));
   await a.click('nav [data-tab=import]');
   for (const f of ['sample-rotations.csv', 'sample-requests.json', 'sample-access.xlsx']) {
     await a.setInputFiles('#fileIn', S + f); await a.waitForTimeout(500);
@@ -225,8 +232,8 @@ const log = (...a) => console.log(...a);
     await stamp();
   }
   log('sources:', await a.$$eval('tbody tr', r => r.length), '| overlay open:', await a.$eval('#overlay', o => o.className), '| toast:', await a.$eval('#toast', t => t.textContent), '| modal:', await a.$eval('#modal', m => m.innerText.slice(0, 200)), '| errors:', JSON.stringify(errors));
-  await a.click('nav [data-tab=overview]'); await a.screenshot({ path: 'a-folder-overview.png', fullPage: true });
-  log('folder KPIs:', (await a.$$eval('.kpi', ks => ks.map(k => k.querySelector('.v').textContent))).join(','));
+  await a.click('nav [data-tab=home]'); await a.screenshot({ path: 'a-folder-home.png', fullPage: true });
+  log('folder home:', await a.$eval('.page-title', e => e.textContent), '| nav counts:', (await a.$$eval('nav button', bs => bs.map(b => b.dataset.tab + '=' + ((b.querySelector('.count') || {}).textContent || '0')))).join(','));
   await a.waitForTimeout(2500);
   const files = await a.evaluate(async () => { const r = await (await navigator.storage.getDirectory()).getDirectoryHandle('shared'); const out = []; const walk = async (d, p) => { for await (const [n, h] of d.entries()) { if (h.kind === 'directory') await walk(h, p + n + '/'); else out.push(p + n); } }; await walk(r, ''); return out; });
   log('files in folder:', files.length, files.filter(f => !f.startsWith('events/')).join(' | '));
@@ -235,10 +242,10 @@ const log = (...a) => console.log(...a);
 
   // second team member in another tab (same "synced" folder)
   const b = await ctx.newPage(); watch(b, 'B');
-  await b.goto('http://localhost:8766/'); await b.waitForTimeout(300);
-  log('B sees reconnect:', await b.$eval('#btnReconnect', e => e.style.display !== 'none' ? e.textContent : 'hidden'));
-  await b.click('#btnReconnect'); await b.waitForTimeout(500);
-  log('B KPIs:', (await b.$$eval('.kpi', ks => ks.map(k => k.querySelector('.v').textContent))).join(','));
+  // the folder is remembered and the browser still holds the permission: it opens without a click
+  await b.goto('http://localhost:8766/'); await b.waitForTimeout(800);
+  log('B reopened the folder without a click:', await b.$eval('#hdr', e => /Team folder: shared/.test(e.innerText)), '| as:', await b.$eval('#who', e => e.innerText.replace(/\s+/g, ' ')));
+  log('B nav counts:', (await b.$$eval('nav button', bs => bs.map(b => b.dataset.tab + '=' + ((b.querySelector('.count') || {}).textContent || '0')))).join(','));
   // A adds a note; B picks it up on next poll
   await a.click('nav [data-tab=rotations]'); await a.click('tbody tr'); await a.fill('#noteText', 'Rotation booked for Monday'); await a.click('[data-action=addNote]');
   await b.waitForTimeout(16000);

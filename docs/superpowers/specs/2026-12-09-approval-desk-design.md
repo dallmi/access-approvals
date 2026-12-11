@@ -187,6 +187,8 @@ For Access Approvals the same screen shows its one decide stage with the role ma
 - **Deletions become visible** (ruling R9). Stamps are protected, so a stamp whose event or import file is missing shows that the file was deleted. The UI words it softly ("file missing — it may still be syncing"), because OneDrive can deliver a stamp before its file. A stamp with content keeps counting (R13).
 - **Flow mode and sent requests.** A tool decision on an item whose pinned definition decides via Power Automate does not count (`flow-mode`), nor one after a valid `approval_requested` for the item (`sent-to-flow`); the first valid request is kept, so a later bad one cannot lift the block.
 
+**Who sits in front of the tool** (added 2026-12-09). The tool opens on the queue of the person using it ("Waiting for you"), so it has to know that person without a login. It takes the sign-in from the stamps of the files this browser wrote; a browser with no file of its own in the folder writes one marker event (`sign_in_check`, no effect on state) to get a stamp. The confirmed sign-in is remembered per browser and workspace, so the wait of one stamp happens once, not after every restart. This recognition only drives the display (queue, name in the header, read-only settings); it grants nothing, because every decision and configuration change is still judged by its own stamp. Before the first confirmation "You are" remains as a preview label. Details: `docs/data-model.md`.
+
 **Residual risk.** Whoever owns the flow's account could write stamps. Acceptable and documented for the PoC; for operation the flow runs under a dedicated service account, or the check moves to the later server with its own sign-in.
 
 ### 5.7 Commands (shared by UI and MCP)
@@ -235,7 +237,7 @@ Node, stdio transport, one tool per command in 5.7, using the official MCP SDK. 
 
 ### 5.11 Metrics
 
-From the event log, per workflow and period: days from submission to final approval, number of versions (review rounds), number of distinct people acting per item (hand-offs), time per stage, share approved without re-submission, open items by age. Shown in an Overview per workflow and included in the digest.
+From the event log, per workflow and period: days from submission to final approval, number of versions (review rounds), number of distinct people acting per item (hand-offs), time per stage, share approved without re-submission, open items by age. Shown on a Performance page per workflow and included in the digest.
 
 **Reminders** (decided): no new flow. `digest.json` keeps every field it has today (the existing weekday flow keeps working unchanged) and gains a `workflows` section with, per native workflow, the items waiting per stage with approver e-mails and age. The `remind` command writes a `reminder_sent` event and puts the item into a `reminders` list in the digest; `reminder-flow.md` gets an optional step that mails that list. An event-triggered reminder flow is out of scope for the PoC. Baseline comparison (today's e-mail process) is entered manually as reference values.
 
@@ -261,7 +263,7 @@ Each step ends with a working tool.
 ## 8. Left to the builder
 
 - Module layout inside `core/`, bundling details, naming of new event types (within 5.8).
-- UI layout for native items; follow `00-design-system` (white dominant, greys for layout, red/bronze only as accents).
+- UI layout for native items; follow `00-design-system` (white dominant, greys for layout, red/bronze only as accents). Decided 2026-12-09 for Access Approvals: the approver comes first. Home is the person's own queue with Approve and Reject on each request, one status per request in plain words, and one action row per request wherever it is shown; what the team has to look after appears beside it for admins; looking up and managing (Accounts, Import, Activity, Settings) sit in a quieter second group of the navigation.
 - How the browser reads a SharePoint version label (typed by the submitter is acceptable for the PoC).
 - Demo data content (synthetic names, `example.com` addresses).
 

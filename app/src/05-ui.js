@@ -11,13 +11,6 @@ const bucketPill = (b, days) => {
   return `<span class="pill ${cls}" title="${esc(l)}">${esc(txt)}</span>`;
 };
 const statusPill = s => `<span class="pill ${{ pending: 'p-amber', approved: 'p-green', rejected: 'p-red', done: 'p-grey', other: 'p-grey' }[s] || 'p-grey'}">${esc(STATUS_LABEL[s] || s)}</span>`;
-const localPill = l => l.state === 'none' ? ''
-  : l.state === 'approved' ? `<span class="pill p-green">${l.via === 'flow' ? 'Approved · Power Automate' : 'Approved here'}</span>`
-  : l.state === 'rejected' ? `<span class="pill p-red">${l.via === 'flow' ? 'Rejected · Power Automate' : 'Rejected here'}</span>`
-  : l.state === 'sent' ? '<span class="pill p-blue">Sent to approvers</span>'
-  : `<span class="pill p-bronze">${l.counted}/${l.need} approvals</span>`;
-// U4: a decision recorded here whose sign-in is not confirmed yet (it counts once it is)
-const awaitingPill = it => (it.status === 'pending' && (it.uncounted || []).some(d => d.status === 'pending')) ? '<span class="pill p-amber">Awaiting confirmation</span>' : '';
 const flowMode = () => approvalModeOf(cfg, 'access-approvals') === 'flow';
 // the approval mode the item pinned (the definition version of its import), not today's setting
 const itemFlow = it => approvalModeOf(cfg, it.workflowId || 'access-approvals', it.defVersion) === 'flow';
@@ -82,49 +75,61 @@ const canImport = () => demoMode() || !!(me() && (me().roles || []).includes('im
 const tags = arr => arr.map(x => `<span class="tag">${esc(x)}</span>`).join('');
 
 function refresh() {
+  // a re-render (e.g. after a sync) must not eat a half-written note or reason
+  const typed = [...document.querySelectorAll('#view textarea[id], #drawer textarea[id]')].map(t => [t.id, t.value]);
   derive();
   renderHeader(); renderNav(); renderView();
   if (ui.drawer) renderDrawer(ui.drawer);
+  typed.forEach(([id, v]) => { const t = document.getElementById(id); if (t && v) t.value = v; });
 }
 function renderHeader() {
   const h = $('#hdr');
   if (!store) { h.innerHTML = ''; return; }
   const people = Object.values(cfg.people).sort((a, b) => a.name.localeCompare(b.name));
-  const cur = me();
-  h.innerHTML = `
-    <span class="mode ${store.mode}">${store.mode === 'demo' ? 'Demo — nothing is saved' : (store.mode === 'lists' ? 'SharePoint lists: ' : 'Shared folder: ') + esc(store.label)}</span>
-    ${store.identity === 'stamp' ? '<span class="muted small">Decisions count once the sign-in is confirmed (usually 5–8 minutes).</span>' : ''}
-    ${store.shared ? `<span class="muted" id="syncInfo">synced ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span>` : ''}
-    <label class="muted">You are
+  const w = whoState(), cur = me(), wait = signInWaitMin();
+  const pick = label => `<label class="muted">${label}
       <select data-change="me" ${people.length ? '' : 'disabled'}>
         <option value="">${people.length ? '— choose —' : 'add people in Settings'}</option>
         ${people.map(p => `<option value="${esc(p.id)}" ${cur && cur.id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
-      </select></label>
+      </select></label>`;
+  // one place says who you are: a persona in the demo, the confirmed sign-in otherwise ("You are" only until then)
+  const who = w.kind === 'demo' ? pick('View as')
+    : w.kind === 'verified' ? `<span class="who" id="who" title="${esc(w.email)}"><b>${esc(w.person.name)}</b> <span class="muted">· sign-in confirmed</span></span>`
+    : w.kind === 'unlisted' ? `<span class="who" id="who"><b>${esc(w.email)}</b> <span class="muted">· not on the team list</span></span>`
+    : `${pick('You are')}<span class="muted small" id="who">${wait != null && wait > 20 ? `sign-in not confirmed after ${wait} min — is the identity flow running?` : 'confirming your sign-in…'}</span>`;
+  h.innerHTML = `
+    <button class="search" data-action="palette" aria-label="Search">Search <kbd>${/Mac/i.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd></button>
+    <span class="mode ${store.mode}">${store.mode === 'demo' ? 'Demo · nothing is saved' : (store.mode === 'lists' ? 'SharePoint lists: ' : 'Team folder: ') + esc(store.label)}</span>
+    ${store.shared ? `<span class="muted small" id="syncInfo">synced ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span>` : ''}
+    ${who}
     <button class="btn sm" data-action="leave">${store.mode === 'demo' ? 'Leave demo' : store.mode === 'lists' ? 'Disconnect' : 'Switch folder'}</button>`;
 }
-const TABS = [['overview', 'Overview'], ['rotations', 'Rotations'], ['requests', 'Approvals'], ['access', 'Access'], ['accounts', 'Accounts'], ['import', 'Import'], ['activity', 'Activity'], ['settings', 'Settings']];
+// left: the work; right (quieter): looking things up and managing the tool
+const TABS = [['home', 'Waiting for you'], ['requests', 'Requests'], ['rotations', 'Rotations'], ['access', 'Access']];
+const TABS_MORE = [['accounts', 'Accounts'], ['performance', 'Performance'], ['import', 'Import'], ['activity', 'Activity'], ['settings', 'Settings']];
 function renderNav() {
   const n = $('#nav');
   if (!store) { n.innerHTML = ''; return; }
-  const v = view, s = cfg.settings;
+  const v = view, queue = v.sources.length ? homeQueue(me()) : [];
   const counts = {
+    home: [queue.length, true],
+    requests: [openRequests().length, false],
     rotations: [v.rotations.filter(r => r.bucket === 'overdue' || r.bucket === 'week').length, true],
-    requests: [v.requests.filter(r => r.status === 'pending').length, v.requests.some(r => r.status === 'pending' && r.age >= s.oldRequestDays)],
     access: [v.access.filter(a => a.bucket === 'expired' || a.bucket === 'week').length, true],
     import: [v.sources.filter(x => x.stale).length, true]
   };
-  n.innerHTML = TABS.map(([id, label]) => {
+  const btn = sec => ([id, label]) => {
     const c = counts[id];
-    return `<button class="${ui.tab === id ? 'active' : ''}" data-action="tab" data-tab="${id}">${label}${c && c[0] ? `<span class="count ${c[1] ? 'hot' : ''}">${c[0]}</span>` : ''}</button>`;
-  }).join('');
+    return `<button class="${ui.tab === id ? 'active' : ''}${sec ? ' sec' : ''}" data-action="tab" data-tab="${id}" ${ui.tab === id ? 'aria-current="page"' : ''}>${label}${c && c[0] ? `<span class="count ${c[1] ? 'hot' : ''}">${c[0]}</span>` : ''}</button>`;
+  };
+  n.innerHTML = TABS.map(btn(false)).join('') + '<span class="spacer"></span>' + TABS_MORE.map(btn(true)).join('');
 }
 function renderView() {
   const el = $('#view');
   const act = document.activeElement, actId = act && act.id, pos = act && act.selectionStart;
   if (!store) { el.innerHTML = landingHTML(); return; }
-  const fn = { overview: vOverview, rotations: vRotations, requests: vRequests, access: vAccess, accounts: vAccounts, import: vImport, activity: vActivity, settings: vSettings }[ui.tab];
-  el.innerHTML = (store.mode === 'demo' ? '<div class="banner demo">Demo mode with invented data. Explore freely: changes stay in this browser tab and vanish on reload.</div>' : '')
-    + (store.identity === 'stamp' && cfg.admin.via === 'no-bootstrap' ? '<div class="banner warn">No admin is set up yet. The site owner must create stamps/_bootstrap.json — see the identity flow guide (power-automate/identity-stamp-flow.md). Until then no configuration change counts.</div>' : '')
+  const fn = { home: vHome, performance: vPerformance, rotations: vRotations, requests: vRequests, access: vAccess, accounts: vAccounts, import: vImport, activity: vActivity, settings: vSettings }[ui.tab];
+  el.innerHTML = (store.identity === 'stamp' && cfg.admin.via === 'no-bootstrap' ? '<div class="banner warn">No admin is set up yet. The site owner must create stamps/_bootstrap.json — see the identity flow guide (power-automate/identity-stamp-flow.md). Until then no configuration change counts.</div>' : '')
     + fn();
   if (actId) { const n = document.getElementById(actId); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch {} } }
 }
@@ -133,19 +138,19 @@ function renderView() {
 function landingHTML() {
   const fs = typeof window.showDirectoryPicker === 'function', sp = !!spSiteGuess();
   return `<div class="landing">
-    <div><div class="page-title">Access Approvals</div><p class="subtitle">Upcoming credential rotations, open access approvals and expiring access for spokesperson accounts — in one place. The tool stores no passwords.</p></div>
-    <div class="card"><h2>Shared folder <small>recommended for the team</small></h2>
-      <div class="opt"><p class="small">Pick the SharePoint folder that is synced to this computer with OneDrive. Everyone who syncs the same folder sees the same data. ${fs ? '' : '<br><b>Not available in this browser. Use Edge or Chrome.</b>'}</p>
-      <div style="display:flex;gap:.5rem;flex-wrap:wrap;justify-content:flex-end">
-        <button class="btn" data-action="reconnect" id="btnReconnect" style="display:none">Reconnect</button>
-        <button class="btn primary" data-action="connect" ${fs ? '' : 'disabled'}>Connect folder…</button></div></div></div>
+    <div><div class="page-title">Access Approvals</div><p class="subtitle">Open approvals, credential rotations and expiring access for spokesperson accounts. The tool stores no passwords.</p></div>
+    <div class="card"><h2>Team folder <small>shared with your team</small></h2>
+      <div class="opt"><p class="small">The SharePoint folder that OneDrive syncs to this computer. Everyone who syncs it sees the same data. ${fs ? '' : '<br><b>Not available in this browser. Use Edge or Chrome.</b>'}</p>
+      <div class="opt-acts">
+        <button class="btn primary" data-action="reconnect" id="btnReconnect" style="display:none">Open</button>
+        <button class="btn primary" data-action="connect" id="btnConnect" ${fs ? '' : 'disabled'}>Connect folder…</button></div></div></div>
+    <div class="card"><h2>Demo <small>invented data, nothing is saved</small></h2>
+      <div class="opt"><p class="small">See how the tool works with example accounts, requests and roles.</p><div class="opt-acts"><button class="btn" data-action="demo">Open demo</button></div></div></div>
     <div class="card"><h2>SharePoint lists <small>only when this page is opened from SharePoint</small></h2>
       <div class="opt"><p class="small">Stores everything in three lists on a SharePoint site (<code>AA_Events</code>, <code>AA_Imports</code>, <code>AA_State</code>). Works only if SharePoint itself serves this page — the diagnostic (Section 2) tells you. ${sp ? '' : '<br><b>This page is opened from your disk, so the browser will block the connection.</b>'}</p>
-      <div style="display:flex;gap:.5rem;flex-wrap:wrap;justify-content:flex-end">
+      <div class="opt-acts">
         <button class="btn" data-action="spReconnect" id="btnSpReconnect" style="display:none">Reconnect</button>
-        <button class="btn ${sp ? 'primary' : ''}" data-action="spConnect">Connect to lists…</button></div></div></div>
-    <div class="card"><h2>Demo <small>invented data, nothing is saved</small></h2>
-      <div class="opt"><p class="small">See how the tool works with example accounts, requests and roles.</p><button class="btn" data-action="demo">Open demo</button></div></div>
+        <button class="btn" data-action="spConnect">Connect to lists…</button></div></div></div>
   </div>`;
 }
 
@@ -172,12 +177,12 @@ function tableHTML(tab, cols, items, empty) {
   if (!items.length) return `<div class="empty">${empty || 'Nothing to show.'}</div>`;
   const s = ui.sort[tab];
   return `<div class="scroll"><table><thead><tr>${cols.map(c => `<th ${c.nosort ? '' : `data-sort="${tab}:${c.k}"`} class="${c.num ? 'num' : ''}">${esc(c.l)}${s && s.k === c.k ? `<span class="arr">${s.d > 0 ? '▲' : '▼'}</span>` : ''}</th>`).join('')}</tr></thead>
-    <tbody>${items.map(i => `<tr class="click" data-action="open" data-key="${esc(i.key)}">${cols.map(c => `<td class="${c.num ? 'num' : ''}">${c.r ? c.r(i) : esc(i[c.k] == null || i[c.k] === '' ? '—' : i[c.k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    <tbody>${items.map(i => `<tr class="click" data-action="open" data-key="${esc(i.key)}">${cols.map(c => `<td class="${c.num ? 'num' : ''}" data-col="${c.k}">${c.r ? c.r(i) : esc(i[c.k] == null || i[c.k] === '' ? '—' : i[c.k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 const assignedCell = i => i.assigned ? esc(i.assigned.name) : '<span class="muted">—</span>';
 const notesCell = i => i.notes.length ? `<span class="tag">${i.notes.length} note${i.notes.length > 1 ? 's' : ''}</span>` : '';
 
-/* ---------- overview ---------- */
+/* ---------- rotation reminders on hold: shown on the home screen (team) ---------- */
 // Reminders hold when the rotation exports are too old (core/reminders.js freshUntil); say so and name the sources
 function holdBanner() {
   if (!view.rotations.length) return '';
@@ -186,37 +191,10 @@ function holdBanner() {
   const names = rr.feedingSources.filter(x => !x.freshUntil || x.freshUntil < today).map(x => x.name).filter(Boolean);
   return `<div class="banner warn">Rotation reminders are on hold: import a fresh export${names.length ? ` (${esc(names.join(', '))})` : ''}</div>`;
 }
-function vOverview() {
-  const v = view, s = cfg.settings, person = me();
-  if (!v.sources.length) return `<div class="card"><h2>Welcome</h2><p>No data yet. Start in <button class="btn link" data-action="tab" data-tab="import">Import</button>: drop the export of a source tool. Then add your team and roles in <button class="btn link" data-action="tab" data-tab="settings">Settings</button>.</p></div>`;
-  const rot = v.rotations, req = v.requests.filter(r => r.status === 'pending'), acc = v.access;
-  const mine = person ? req.filter(r => mayDecide(r, person)) : [];
-  const k = (cls, l, val, sub, tab, preset) => `<button class="kpi ${cls}" data-action="goto" data-tab="${tab}" data-preset="${esc(preset || '')}"><div class="l">${l}</div><div class="v">${val}</div><div class="s">${sub}</div></button>`;
-  const kpis = [
-    k('red', 'Overdue rotations', rot.filter(r => r.bucket === 'overdue').length, 'past their due date', 'rotations', 'b:overdue'),
-    k('amber', `Due in ≤ ${s.warnDays} days`, rot.filter(r => r.bucket === 'week').length, 'rotations this week', 'rotations', 'b:week'),
-    k('blue', `Due in ≤ ${s.dueSoonDays} days`, rot.filter(r => r.bucket === 'month').length, 'rotations to plan', 'rotations', 'b:month'),
-    k('amber', 'Pending approvals', req.length, `${req.filter(r => r.age >= s.oldRequestDays).length} older than ${s.oldRequestDays} days`, 'requests', ''),
-    flowMode()
-      ? k(req.filter(notSent).length ? 'red' : 'green', 'Not sent yet', req.filter(notSent).length, 'pending, not sent to approvers', 'requests', 'notsent')
-      : k(mine.length ? 'red' : 'green', 'Waiting for you', person ? mine.length : '—', person ? 'requests your roles can approve' : 'choose who you are (top right)', 'requests', 'mine'),
-    k('blue', 'Access expiring', acc.filter(a => ['expired', 'week', 'month'].includes(a.bucket)).length, `expired or within ${s.dueSoonDays} days`, 'access', 'b:soon')
-  ].join('');
-  const attn = [
-    ...rot.filter(r => r.bucket === 'overdue' || r.bucket === 'week').map(r => ({ w: r.daysLeft, html: `${bucketPill(r.bucket, r.daysLeft)}<span class="what"><b>Rotate</b> ${esc(r.accountName)} <span class="muted">· ${esc(r.platform || '')}${r.owner ? ' · owner ' + esc(r.owner) : ''}</span></span>`, key: r.key })),
-    ...req.filter(r => r.age >= s.oldRequestDays).map(r => ({ w: -r.age + s.oldRequestDays - 1, html: `<span class="pill p-amber">${r.age} d open</span><span class="what"><b>Approve</b> ${esc(r.requestType || 'request')} for ${esc(r.requestedFor || '—')} on ${esc(r.accountName)} <span class="muted">· waits for ${esc(r.roles.map(x => x.name).join(', ') || 'no role defined')}</span></span>`, key: r.key })),
-    ...acc.filter(a => a.bucket === 'expired' || a.bucket === 'week').map(a => ({ w: a.daysLeft, html: `${bucketPill(a.bucket, a.daysLeft)}<span class="what"><b>Access</b> of ${esc(a.person)} to ${esc(a.accountName)} <span class="muted">· ${esc(a.accessRole || '')}</span></span>`, key: a.key }))
-  ].sort((a, b) => a.w - b.w).slice(0, 12);
-  const fresh = v.sources.map(x => `<div class="${!x.latest ? 'none' : x.stale ? 'stale' : ''}"><b>${esc(x.src.name)}</b> <span class="muted">· ${esc(KINDS[x.src.kind].label)}</span><br>
-      ${x.latest ? `Imported ${ago(x.latest.importedAt)} by ${esc(x.latest.importedBy)} · ${x.latest.rowCount} rows` : 'Never imported'}
-      ${x.stale && x.latest ? '<br><span class="pill p-amber">Stale — import a fresh export</span>' : ''}
-      ${v.diffs[x.src.id] ? `<br><span class="muted">vs. previous: +${v.diffs[x.src.id].added} new, −${v.diffs[x.src.id].removed} gone${x.src.kind === 'request' ? `, ${v.diffs[x.src.id].resolved} resolved` : ''}</span>` : ''}</div>`).join('');
-  return `${holdBanner()}<div class="kpis">${kpis}</div>
-    <div class="grid2">
-      <div class="card"><h2>Needs attention <small>most urgent first</small></h2>${attn.length ? `<ul class="attn">${attn.map(a => `<li data-action="open" data-key="${esc(a.key)}">${a.html}</li>`).join('')}</ul>` : '<div class="empty">Nothing urgent. 👍</div>'}</div>
-      <div class="card"><h2>Data freshness <small>the tool is only as current as the last import</small></h2><div class="fresh">${fresh}</div></div>
-    </div>
-    ${vMetricsCard(metricsNow())}`;
+/* ---------- performance: how approvals perform (spec 5.11) ---------- */
+function vPerformance() {
+  if (!view.sources.length) return '<div class="card"><h2>Performance</h2><div class="empty">No data yet.</div></div>';
+  return vMetricsCard(metricsNow());
 }
 const pctOf = x => x == null ? '—' : Math.round(x * 100) + ' %';
 function vMetricsCard(m) {
@@ -271,26 +249,19 @@ const REQ_COLS = [
   { k: 'requestedAt', l: 'Requested', r: i => fmtDate(i.requestedAt) },
   { k: 'age', l: 'Age', num: true, r: i => i.age == null ? '—' : `<span class="${i.status === 'pending' && i.age >= cfg.settings.oldRequestDays ? 'pill p-amber' : ''}">${i.age} d</span>` },
   { k: 'roles', l: 'Approver roles', r: i => i.roles.length ? tags(i.roles.map(r => r.name)) : '<span class="pill p-red">No role defined</span>', sv: i => i.roles.map(r => r.name).join() },
-  { k: 'status', l: 'Source status', r: i => statusPill(i.status) },
-  { k: 'local', l: 'Recorded here', r: i => [localPill(i.local), awaitingPill(i)].filter(Boolean).join(' '), sv: i => i.local.state },
+  { k: 'status', l: 'Status', r: i => reqStatusPill(i), sv: i => reqStatus(i)[1] },
   { k: 'assigned', l: 'Assigned', r: assignedCell, sv: i => i.assigned && i.assigned.name }
 ];
 function vRequests() {
-  const t = 'requests', q = fval(t, 'q'), pl = fval(t, 'platform'), mine = fval(t, 'mine') === '1', notsent = fval(t, 'notsent') === '1', person = me();
-  // each request follows the approval mode it pinned: after a mode change older requests keep theirs
-  const open = view.requests.filter(i => i.status === 'pending');
-  // (the filter of today's setting is always offered, so the Overview KPI's preset has its checkbox)
-  const anyFlow = flowMode() || open.some(itemFlow), anyTool = !flowMode() || open.some(i => !itemFlow(i));
+  const t = 'requests', q = fval(t, 'q'), pl = fval(t, 'platform');
   if (!ui.sort[t]) ui.sort[t] = { k: 'age', d: -1 };
-  const items = sortItems(t, view.requests.filter(i => (ui.showAll || i.status === 'pending') && textMatch(q, i.requestId, i.accountName, i.requestedFor, i.requestedBy, i.requestType) && (!pl || i.platform === pl) && (!(anyFlow && notsent) || notSent(i)) && (!(anyTool && mine) || mayDecide(i, person))), REQ_COLS);
-  return `<div class="card"><h2>Access approvals <small>${items.length} shown</small></h2>
+  const items = sortItems(t, view.requests.filter(i => (ui.showAll || i.status === 'pending') && textMatch(q, i.requestId, i.accountName, i.requestedFor, i.requestedBy, i.requestType) && (!pl || i.platform === pl)), REQ_COLS);
+  return `<div class="card"><h2>Requests <small>${items.length} shown</small></h2>
     <div class="toolbar">${searchBox(t, 'Request, account, person…')}
       ${selectFilter(t, 'platform', 'Platform', platforms(view.requests))}
-      ${anyFlow ? `<label class="chk"><input type="checkbox" data-change="notsent" ${notsent ? 'checked' : ''}> Not sent yet</label>` : ''}${anyTool ? `<label class="chk"><input type="checkbox" data-change="mine" ${mine ? 'checked' : ''} ${person ? '' : 'disabled'}> Waiting for me</label>` : ''}
       <label class="chk"><input type="checkbox" data-change="showAll" ${ui.showAll ? 'checked' : ''}> Include closed</label>
       <span class="spacer"></span><button class="btn sm" data-action="csv" data-tab="${t}">Export CSV</button></div>
-    ${tableHTML(t, REQ_COLS, items, view.requests.length ? 'No request matches the filter.' : 'No request data imported yet.')}
-    <p class="hint" style="margin-top:.6rem">"Source status" comes from the last export. ${[anyFlow ? 'Approvals run in Teams/Outlook via Power Automate; the result appears here a few minutes after the approvers respond' : '', anyTool ? 'Decisions recorded here are the team\'s record' : ''].filter(Boolean).join('. ')} — mirror them in the source tool.</p></div>`;
+    ${tableHTML(t, REQ_COLS, items, view.requests.length ? 'No request matches the filter.' : 'No request data imported yet.')}</div>`;
 }
 
 /* ---------- access ---------- */
@@ -372,6 +343,7 @@ function describeEvent(e) {
     case 'role_upsert': return `saved role ${p.name}`;
     case 'role_remove': return `removed a role`;
     case 'workspace_initialized': return `set up the workspace`;
+    case 'sign_in_check': return `opened the tool in a new browser (sign-in check)`;
     case 'approval_requested': return `sent ${what} to approvers (${(p.approverEmails || []).join(', ')})`;
     case 'approval_completed': return `${p.outcome === 'approved' ? 'approved' : 'rejected'} ${what} via Power Automate — ${(p.responses || []).map(r => (r.name || r.email) + ': ' + r.response).join('; ')}`;
     case 'reminder_sent': return p.kind === 'team' ? `Reminder sent to the team mailbox (${list(p.itemKeys).length} account${list(p.itemKeys).length === 1 ? '' : 's'})` : p.kind === 'held' ? 'Reminders held: exports too old' : `Reminder event (${p.kind == null ? 'unknown' : p.kind})`;
@@ -595,49 +567,40 @@ function renderDrawer(key) {
     const k = it.kind;
     let facts;
     if (k === 'rotation') facts = [['Platform', esc(it.platform || '—')], ['Spokesperson', esc(it.spokesperson || '—')], ['Owner', esc(it.owner || '—')], ['Last rotated', fmtDate(it.lastRotated)], ['Next due', fmtDate(it.due) + ' ' + bucketPill(it.bucket, it.daysLeft) + (it.computedDue ? `<br><span class="hint">Computed: last rotation + ${rotationDays(cfg, it.platform)} days</span>` : '')], ['Source status', esc(it.status || '—')]];
-    else if (k === 'request') facts = [['Request', esc(it.requestId || '—')], ['Platform', esc(it.platform || '—')], ['Type', esc(it.requestType || '—')], ['Requested for', esc(it.requestedFor || '—')], ['Requested by', esc(it.requestedBy || '—')], ['Requested on', fmtDate(it.requestedAt) + (it.age != null ? ` (${it.age} days ago)` : '')], ['Due by', fmtDate(it.dueBy)], ['Source status', statusPill(it.status) + (it.statusRaw ? ` <span class="muted small">“${esc(it.statusRaw)}”</span>` : '')], ['Approver in source', esc(it.approver || '—')]];
+    else if (k === 'request') facts = [['Request', esc(it.requestId || '—')], ['Requested on', fmtDate(it.requestedAt) + (it.age != null ? ` (${it.age} days ago)` : '')], ['Due by', fmtDate(it.dueBy)], ['Status in the source', statusPill(it.status) + (it.statusRaw ? ` <span class="muted small">“${esc(it.statusRaw)}”</span>` : '')], ['Approver in the source', esc(it.approver || '—')]];
     else facts = [['Account', esc(it.accountName)], ['Platform', esc(it.platform || '—')], ['Access role', esc(it.accessRole || '—')], ['Granted', fmtDate(it.grantedAt) + (it.grantedBy ? ' by ' + esc(it.grantedBy) : '')], ['Expires', fmtDate(it.expiresAt) + ' ' + bucketPill(it.bucket, it.expiresAt ? it.daysLeft : null)]];
     facts.push(['From', `${esc(it.sourceName)}`]);
     let decision = '';
     if (k === 'request') {
       const eligible = peopleWithRoles(cfg, it.roles);
-      const chk = decideCheck(it, person), can = chk.ok;
-      const why = can ? '' : ({
-        'no-person': 'Choose who you are (top right) to record a decision.',
-        self: 'You cannot approve a request that concerns yourself.',
-        'already-decided': 'You already recorded your decision.',
-        awaiting: 'Your decision is awaiting confirmation of your sign-in.',
-        'no-email': 'Add your e-mail address in Settings › People to record decisions.',
-        'no-role': 'None of your roles may approve this request.'
-      })[chk.reason] || '';   // flow-mode, sent-to-flow, item-closed: the approval block above says why
-      const fl = it.flow || {}, emails = approverEmailsFor(cfg, it);
+      const fl = it.flow || {};
       const flowBlock = fl.completed
         ? `<div class="note"><b>${{ approved: 'Approved', rejected: 'Rejected' }[it.local.state] || 'Result not counted'} via Power Automate</b> · ${fmtTs(fl.completed.at)}<div class="meta">Responders signed in with Microsoft 365</div></div>`
           + (fl.completed.responses || []).map((r, i) => { const ck = (fl.completed.checked || [])[i]; return `<div class="note">${esc(r.name || r.email)} <span class="muted small">${esc(r.email || '')}</span> — <b>${esc(r.response)}</b>${r.comments ? ': ' + esc(r.comments) : ''}${ck && ck.status !== 'valid' ? ` <span class="pill p-grey">not counted · ${esc(ck.reason || ck.status)}</span>` : ''}<div class="meta">${fmtTs(r.at)}</div></div>`; }).join('')
         : fl.requested
           ? `<div class="note"><b>Sent to approvers</b> by ${esc(fl.requested.by)} · ${fmtTs(fl.requested.at)}<div class="meta">Waiting for a response in Teams/Outlook: ${esc(fl.requested.approverEmails.join(', '))}</div></div>`
-          : it.status === 'pending' && !['approved', 'rejected'].includes(it.local.state) && approvalModeOf(cfg, it.workflowId || 'access-approvals', it.defVersion) === 'flow'
-            ? (emails.length
-                ? `<button class="btn primary" data-action="sendApproval">Send to approvers</button><p class="hint">Power Automate starts an approval for ${esc(emails.join(', '))}. ${requiredOf(cfg, it.workflowId || 'access-approvals', 'decide', it.defVersion) > 1 ? 'Everyone must approve.' : 'The first response decides.'}</p>`
-                : '<p class="hint">Nobody with a matching role has an email address. Add emails in Settings › People.</p>')
-            : '';
-      decision = `<h4>Approval</h4>${kv2([['Approver roles', it.roles.length ? tags(it.roles.map(r => r.name)) : '<span class="pill p-red">No role matches — check Settings › Roles</span>'], ['Who can approve', eligible.length ? esc(eligible.map(p => p.name).join(', ')) : '<span class="muted">nobody yet</span>'], ['Recorded here', [localPill(it.local), awaitingPill(it)].filter(Boolean).join(' ') || '<span class="muted">nothing yet</span>']])}
+          : '';
+      decision = `<h4>Approval</h4>${kv2([['Approver roles', it.roles.length ? tags(it.roles.map(r => r.name)) : '<span class="pill p-red">No role matches — check Settings › Roles</span>'], ['Who can approve', eligible.length ? esc(eligible.map(p => p.name).join(', ')) : '<span class="muted">nobody yet</span>']])}
         ${flowBlock}
         ${importNote(it)}
         ${decisionEvents(key).map(e => { const p = e.payload, who = decider(e), counts = (cfg.validity[e.id] || {}).status === 'valid';
-          return `<div class="note"><b>${p.decision === 'approved' ? 'Approved' : 'Rejected'}</b> by ${esc(who)}${who !== e.by ? ` <span class="muted small">(entered as ${esc(e.by)})</span>` : ''}${p.comment ? ': ' + esc(p.comment) : ''} ${pills(eventBadges(e.id))}<div class="meta">${fmtTs(e.at)}${counts ? '' : ' · not counted'}</div></div>`; }).join('')}
-        ${can ? `<textarea id="decComment" placeholder="Comment (optional)"></textarea><div class="toolbar" style="margin-top:.4rem"><button class="btn primary" data-action="decide" data-decision="approved">Approve</button><button class="btn" data-action="decide" data-decision="rejected">Reject</button></div><p class="hint">${stampMode() ? 'Your decision counts once your sign-in is confirmed (usually 5–8 minutes); then also complete it in the source tool.' : 'After deciding here, also complete it in the source tool.'}</p>` : why ? `<p class="hint">${esc(why)}</p>` : ''}`;
+          return `<div class="note"><b>${p.decision === 'approved' ? 'Approved' : 'Rejected'}</b> by ${esc(who)}${who !== e.by ? ` <span class="muted small">(entered as ${esc(e.by)})</span>` : ''}${p.comment ? ': ' + esc(p.comment) : ''} ${pills(eventBadges(e.id))}<div class="meta">${fmtTs(e.at)}${counts ? '' : ' · not counted'}</div></div>`; }).join('')}`;
     }
     const hist = data.events.filter(e => e.payload && e.payload.itemKey === key).sort((a, b) => b.at.localeCompare(a.at));
-    body = `<p class="muted small">${esc(KINDS[k].single)}</p><h3>${esc(k === 'access' ? it.person : it.accountName)}</h3>
+    const ctx = k === 'request' ? reqContext(it) : [];
+    const head = k === 'request'
+      ? `<h3>${esc(reqTitle(it))}</h3><p class="meta">${esc(reqMeta(it))}</p><p class="state">${reqStatusPill(it)} <span class="muted small">${esc(ageText(it))}</span></p>${reqActions(it, 'drawer')}${ctx.length ? `<h4>Good to know</h4><ul class="ctx">${ctx.map(c => `<li>${c}</li>`).join('')}</ul>` : ''}<h4>Details</h4>`
+      : `<h3>${esc(k === 'access' ? it.person : it.accountName)}</h3>`;
+    body = `<p class="muted small">${esc(KINDS[k].single)}</p>${head}
       ${kv2(facts)}${decision}
       <h4>Assigned to</h4><select data-change="assign" style="width:100%"><option value="">— nobody —</option>${people.map(p => `<option value="${esc(p.id)}" ${it.assigned && it.assigned.id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
       <h4>Notes (${it.notes.length})</h4>${it.notes.map(n => `<div class="note">${esc(n.text)}<div class="meta">${esc(n.by)} · ${fmtTs(n.at)}</div></div>`).join('') || '<p class="muted small">No notes yet.</p>'}
       <textarea id="noteText" placeholder="Add a note — e.g. 'Rotated on 12 Dec, waiting for the export to update'"></textarea>
-      <div class="toolbar" style="margin-top:.4rem"><button class="btn sm primary" data-action="addNote">Add note</button></div>
+      <div class="toolbar" style="margin-top:.4rem"><button class="btn sm" data-action="addNote">Add note</button></div>
       <h4>History</h4>${hist.length ? hist.map(e => `<div class="note">${esc(describeEvent(e))}<div class="meta">${esc(e.by)} · ${fmtTs(e.at)}</div></div>`).join('') : '<p class="muted small">No team activity on this item.</p>'}`;
   }
   d.innerHTML = `<button class="btn sm close" data-action="closeDrawer">Close</button>${body}`;
+  d.dataset.key = key;
   d.classList.add('open');
 }
 // the decisions recorded on an item, oldest first, each with its badges (counted or not)
@@ -847,7 +810,9 @@ async function useStore(s) {
   store = s; data.events = []; data.imports = []; data.stamps = {}; lastDigest = null; closeDrawer();
   const n = await store.loadNew();
   data.events.push(...n.events); data.imports.push(...n.imports); Object.assign(data.stamps, n.stamps);
-  ui.tab = 'overview';
+  ui.tab = 'home'; ui.rejecting = null; ui.pending = null;
+  // the demo has no sign-in: start as the persona with the most to decide
+  if (store.identity === 'demo') { derive(); if (!me()) { const best = Object.values(cfg.people).map(p => [openRequests().filter(r => mayDecide(r, p)).length, p]).sort((a, b) => b[0] - a[0] || a[1].name.localeCompare(b[1].name))[0]; if (best) localStorage.setItem('aa_me', best[1].id); } }
   refresh(); scheduleDigest();  // a freshly opened tool writes a current digest
   clearInterval(pollTimer);
   if (store.shared) pollTimer = setInterval(poll, 15000);
@@ -871,12 +836,16 @@ async function poll() {
     if (info) info.textContent = store.mode === 'lists' ? (e.status === 401 || e.status === 403 ? 'signed out of SharePoint — reload the page' : 'SharePoint not reachable — retrying') : 'folder not readable — reconnect';
   }
 }
-async function openFolder(handle) {
+// `quiet`: opening the remembered folder when the page starts — only if the browser still holds the permission and
+// the folder is a workspace; anything that needs a question waits for a click on the landing page.
+async function openFolder(handle, quiet) {
   let perm = await handle.queryPermission({ mode: 'readwrite' });
+  if (perm !== 'granted' && quiet) return;
   if (perm !== 'granted') perm = await handle.requestPermission({ mode: 'readwrite' });
   if (perm !== 'granted') { toast('Permission to edit the folder was not granted'); return; }
   const fsStore = new FolderStore(handle);
   const ws = await fsStore.readWorkspace();
+  if (!ws && quiet) return;
   // only a folder without any event file is new: an unreadable workspace.json (not synced yet) must not re-initialise
   const fresh = !ws && !(await fsStore.hasEvents());
   if (!ws) {
@@ -884,12 +853,14 @@ async function openFolder(handle) {
     if (!ok) return;
     await fsStore.initWorkspace();
   }
+  fsStore.wsId = ((ws || await fsStore.readWorkspace()) || {}).createdAt || '';
   try { await kv.set('dir', handle); } catch {}
   await useStore(fsStore);
   // the first events of a new workspace: a marker and the default roles. In folder mode they grant nothing and count
   // only if the signer is listed in stamps/_bootstrap.json (spec 5.5, R4/R8); the first admins come from that file
   if (fresh) { await runAll([{ type: 'workspace_initialized' }, ...DEFAULT_ROLES.map(r => ({ ...r, type: 'role_upsert' }))], { setup: true }); refresh(); }
-  if (!Object.keys(cfg.people).length) { ui.tab = 'settings'; refresh(); toast('Add your team first — give yourself Admin and Importer, then choose who you are at the top right'); }
+  await ensureSignInCheck(); refresh();
+  if (!Object.keys(cfg.people).length) { ui.tab = 'settings'; refresh(); toast('Add your team first — give yourself Admin and Importer'); }
 }
 
 function spConnectModal() {
@@ -921,15 +892,7 @@ async function openLists(site) {
   const fresh = plan.some(p => p.key === 'events' && p.list);
   await useStore(ls);
   if (fresh) { await runAll([{ type: 'workspace_initialized' }, ...DEFAULT_ROLES.map(r => ({ ...r, type: 'role_upsert' }))], { setup: true }); refresh(); }
-  spAutoMe();
-  if (!Object.keys(cfg.people).length) { ui.tab = 'settings'; refresh(); toast('Add your team first — give yourself Admin and Importer, then choose who you are at the top right'); }
-}
-/* In list mode SharePoint knows who is signed in: preselect "You are" by e-mail */
-function spAutoMe() {
-  if (!store || store.mode !== 'lists' || !store.user || me()) return;
-  const em = norm(store.user.Email || '');
-  const p = em && Object.values(cfg.people).find(x => norm(x.email || '') === em);
-  if (p) { localStorage.setItem('aa_me', p.id); refresh(); }
+  if (!Object.keys(cfg.people).length) { ui.tab = 'settings'; refresh(); toast('Add your team first — give yourself Admin and Importer'); }
 }
 
 /* =========================================================================
@@ -941,14 +904,13 @@ document.addEventListener('click', async e => {
   const act = a.dataset.action;
   try {
     switch (act) {
-      case 'tab': ui.tab = a.dataset.tab; closeDrawer(); refresh(); window.scrollTo(0, 0); break;
+      case 'tab': await flushPending(); ui.tab = a.dataset.tab; ui.rejecting = null; closeDrawer(); refresh(); window.scrollTo(0, 0); break;
       case 'goto': {
+        await flushPending();
         ui.tab = a.dataset.tab; ui.f[ui.tab] = {};
-        const pr = a.dataset.preset;
+        const pr = a.dataset.preset || '';
         if (pr.startsWith('b:')) ui.f[ui.tab].b = pr.slice(2);
-        if (pr === 'mine') ui.f[ui.tab].mine = '1';
-        if (pr === 'notsent') ui.f[ui.tab].notsent = '1';
-        refresh(); break;
+        closeDrawer(); refresh(); window.scrollTo(0, 0); break;
       }
       case 'open': renderDrawer(a.dataset.key); break;
       case 'closeDrawer': closeDrawer(); break;
@@ -958,7 +920,7 @@ document.addEventListener('click', async e => {
       case 'spConnect': spConnectModal(); break;
       case 'spGo': { const u = $('#sp-url').value.trim(); closeModal(); await openLists(u); break; }
       case 'spReconnect': { const u = localStorage.getItem('aa_site'); if (u) await openLists(u); break; }
-      case 'leave': store = null; clearInterval(pollTimer); closeDrawer(); renderHeader(); $('#nav').innerHTML = ''; renderView(); checkRemembered(); break;
+      case 'leave': await flushPending(); store = null; clearInterval(pollTimer); closeDrawer(); renderHeader(); $('#nav').innerHTML = ''; renderView(); checkRemembered(); break;
       case 'csv': exportCSV(a.dataset.tab); break;
       case 'addNote': {
         const t = $('#noteText').value.trim();
@@ -966,16 +928,26 @@ document.addEventListener('click', async e => {
         if (!(await run({ type: 'comment', itemKey: ui.drawer, text: t })).error) toast('Note added'); break;
       }
       case 'decide': {
-        const r = await run({ type: 'decide', itemKey: ui.drawer, stage: 'decide', decision: a.dataset.decision, comment: ($('#decComment') || {}).value || '' });
-        if (!r.error) toast(stampMode()
-          ? `${a.dataset.decision === 'approved' ? 'Approval' : 'Rejection'} saved — ${STAMP_NOTE}; then complete it in the source tool`
-          : a.dataset.decision === 'approved' ? 'Approval recorded — complete it in the source tool too' : 'Rejection recorded'); break;
+        const decision = a.dataset.decision;
+        let comment = '';
+        if (decision === 'rejected') {   // a rejection needs its reason; an approval is one click
+          const box = a.closest('.acts').querySelector('textarea');
+          comment = box ? box.value.trim() : '';
+          if (!comment) { toast('Say why you reject it first'); if (box) box.focus(); break; }
+        }
+        await flushPending();
+        startDecision(a.dataset.key, decision, comment); break;
       }
+      case 'undoDecision': if (ui.pending) { clearTimeout(ui.pending.timer); ui.pending = null; refresh(); toast('Taken back — nothing was saved'); } break;
+      case 'rejectStart': { ui.rejecting = a.dataset.key + '@' + a.dataset.where; refresh(); const box = document.getElementById('rej-' + a.dataset.where); if (box) box.focus(); break; }
+      case 'rejectCancel': ui.rejecting = null; refresh(); break;
       case 'sendApproval': {
-        if ((await run({ type: 'send_to_flow', itemKey: ui.drawer })).error) break;
+        if ((await run({ type: 'send_to_flow', itemKey: a.dataset.key })).error) break;
         toast(store.mode === 'demo' ? 'Demo: nothing is sent' : 'Sent — Power Automate picks it up within a few minutes');
         break;
       }
+      case 'palette': openPalette(); break;
+      case 'palGo': await palGo(+a.dataset.i); break;
       case 'editPerson': editPerson(a.dataset.id); break;
       case 'savePerson': {
         const name = $('#pe-n').value.trim();
@@ -983,8 +955,8 @@ document.addEventListener('click', async e => {
         const roles = [...document.querySelectorAll('.pe-r:checked')].map(x => x.value), email = $('#pe-e').value.trim();
         if (roles.length && !email) { toast('Add an e-mail address: anyone holding a role needs one'); break; }
         closeModal(); await run({ type: 'person_upsert', id: a.dataset.id, name, email, roles });
-        spAutoMe();
-        if (!me()) { localStorage.setItem('aa_me', a.dataset.id); refresh(); }
+        // no sign-in known (yet): the first person added is taken as "You are", as a preview
+        if (!me() && !signedInEmail()) { localStorage.setItem('aa_me', a.dataset.id); refresh(); }
         break;
       }
       case 'removePerson': closeModal(); await run({ type: 'person_remove', id: a.dataset.id }); break;
@@ -1048,6 +1020,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('input', e => {
   const f = e.target.dataset.filter;
+  if (e.target.id === 'pal-q') { pal.sel = 0; renderPalette(); return; }
   if (f) { const [tab, k] = f.split(':'); (ui.f[tab] = ui.f[tab] || {})[k] = e.target.value; renderView(); return; }
   if (wiz && e.target.dataset.rf === 'value') { wiz.rowFilter[+e.target.dataset.i].value = e.target.value; const b = document.querySelector('[data-action="wizCommit"]'); if (b) b.disabled = wizBlocked(); return; }
   if (wiz && e.target.dataset.wiz === 'newName') { wiz.newName = e.target.value; const b = document.querySelector('[data-action="wizCommit"]'); if (b) b.disabled = wizBlocked(); }
@@ -1055,10 +1028,8 @@ document.addEventListener('input', e => {
 document.addEventListener('change', async e => {
   const t = e.target, ch = t.dataset.change;
   if (ch === 'me') { if (t.value) localStorage.setItem('aa_me', t.value); else localStorage.removeItem('aa_me'); refresh(); return; }
-  if (ch === 'mine') { (ui.f.requests = ui.f.requests || {}).mine = t.checked ? '1' : ''; renderView(); return; }
   if (ch === 'who') { ui.who = t.value; renderView(); return; }
   if (ch === 'showAll') { ui.showAll = t.checked; renderView(); return; }
-  if (ch === 'notsent') { (ui.f.requests = ui.f.requests || {}).notsent = t.checked ? '1' : ''; renderView(); return; }
   if (ch === 'assign') { if (!(await run({ type: 'assign', itemKey: ui.drawer, personId: t.value })).error) toast('Assignment saved'); return; }
   if (t.dataset.filter) return;
   if (t.id === 'fileIn' && t.files[0]) { startImport(t.files[0]); t.value = ''; return; }
@@ -1090,16 +1061,30 @@ document.addEventListener('drop', e => {
   if ($('#overlay').classList.contains('open')) return;
   if (e.dataTransfer.files[0]) startImport(e.dataTransfer.files[0]);
 });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('#overlay').classList.contains('open')) { closeModal(false); wiz = null; } else closeDrawer(); } });
+document.addEventListener('keydown', e => {
+  const palOpen = $('#palette').classList.contains('open');
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (palOpen) closePalette(); else if (!$('#overlay').classList.contains('open')) openPalette(); return; }
+  if (palOpen) {
+    if (e.key === 'Escape') closePalette();
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = pal.items.length; if (n) { pal.sel = (pal.sel + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; renderPalette(); const li = document.querySelector('#pal-list li.sel'); if (li) li.scrollIntoView({ block: 'nearest' }); } }
+    else if (e.key === 'Enter') { e.preventDefault(); palGo(pal.sel); }
+    return;
+  }
+  if (e.key === 'Escape') { if ($('#overlay').classList.contains('open')) { closeModal(false); wiz = null; } else if (ui.rejecting) { ui.rejecting = null; refresh(); } else closeDrawer(); }
+});
+document.addEventListener('click', e => { if (e.target.id === 'palette') closePalette(); });
 
-async function checkRemembered() {
+async function checkRemembered(auto) {
   const site = localStorage.getItem('aa_site'), sb = document.getElementById('btnSpReconnect');
   if (site && sb) { sb.style.display = ''; sb.textContent = `Reconnect ${site.replace(/^https:\/\//, '')}`; }
   if (typeof window.showDirectoryPicker !== 'function') return;
   try {
     const h = await kv.get('dir');
-    const b = document.getElementById('btnReconnect');
-    if (h && b) { b.style.display = ''; b.textContent = `Reconnect “${h.name}”`; }
+    if (!h) return;
+    if (auto) { await openFolder(h, true); if (store) return; }
+    const b = document.getElementById('btnReconnect'), c = document.getElementById('btnConnect');
+    if (b) { b.style.display = ''; b.textContent = `Open “${h.name}”`; }
+    if (c) { c.classList.remove('primary'); c.textContent = 'Another folder…'; }
   } catch {}
 }
 

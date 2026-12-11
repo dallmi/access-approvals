@@ -5,9 +5,60 @@ let store = null;
 const data = { events: [], imports: [], stamps: {} };  // stamps: eventId -> identity stamp (folder mode)
 let cfg = null, view = null;
 const BUNDLED_WORKFLOWS = [];  // filled by scripts/build_app.py from workflows/*.json
-const ui = { tab: 'overview', f: {}, sort: {}, drawer: null, showAll: false, sheet: 0 };
+const ui = { tab: 'home', f: {}, sort: {}, drawer: null, showAll: false, sheet: 0, rejecting: null, pending: null };
 
 const me = () => cfg && cfg.people[localStorage.getItem('aa_me') || ''] || null;
+
+/* Who sits here (spec 5.6). The page runs from disk and cannot ask Microsoft 365, so it learns the sign-in from its
+   own files: the id of every event this browser writes is remembered (aa_sent); once the identity flow has stamped
+   one of them, that stamp's sign-in is this browser's person. The result is kept per workspace (aa_signin), so after
+   a restart the tool knows the person at once. A browser that never wrote here writes one marker event
+   (`sign_in_check`, no effect on any state) so there is something to stamp. This only drives what is shown: every
+   decision and configuration change is still judged by its own stamp in replay. */
+const mailOf = s => String(s == null ? '' : s).trim().toLowerCase();
+const wsKey = () => (store ? store.mode + ':' + store.label + (store.wsId ? '@' + store.wsId : '') : '');   // wsId: workspace.json's creation time, so two folders of the same name stay apart
+const lsMap = k => { try { return JSON.parse(localStorage.getItem(k) || '{}') || {}; } catch { return {}; } };
+const lsPut = (k, fn) => { const m = lsMap(k); fn(m); try { localStorage.setItem(k, JSON.stringify(m)); } catch {} };
+const ownIds = () => lsMap('aa_sent')[wsKey()] || [];
+const signedInEmail = () => !store ? '' : store.identity === 'author' ? mailOf((store.user || {}).Email) : store.identity === 'stamp' ? mailOf((lsMap('aa_signin')[wsKey()] || {}).email) : '';
+function syncIdentity() {
+  if (!store || !cfg || store.identity === 'demo') return;
+  if (store.identity === 'stamp') {
+    const ids = ownIds();
+    for (let i = ids.length - 1; i >= 0; i--) {   // the newest confirmed file of this browser says who signs in here
+      const id = cfg.identity[ids[i]];
+      if (!id || id.status !== 'verified' || !id.email) continue;
+      if (signedInEmail() !== mailOf(id.email)) lsPut('aa_signin', m => { m[wsKey()] = { email: mailOf(id.email), at: new Date().toISOString() }; });
+      break;
+    }
+  }
+  const em = signedInEmail();
+  if (!em) return;   // not known yet: the name chosen under "You are" stays a preview
+  const p = Object.values(cfg.people).find(x => mailOf(x.email) === em);
+  if (p) { if (localStorage.getItem('aa_me') !== p.id) localStorage.setItem('aa_me', p.id); }
+  else localStorage.removeItem('aa_me');
+}
+// demo: a persona picked freely · verified: the confirmed sign-in is a person · unlisted: confirmed, but nobody
+// carries that address · pending: not confirmed yet (the chosen name is a preview)
+function whoState() {
+  if (!store) return { kind: 'none' };
+  if (store.identity === 'demo') return { kind: 'demo', person: me() };
+  const em = signedInEmail();
+  if (!em) return { kind: 'pending', person: me() };
+  return me() ? { kind: 'verified', email: em, person: me() } : { kind: 'unlisted', email: em };
+}
+// minutes the oldest own file has been waiting for its stamp (null: nothing waits)
+function signInWaitMin() {
+  const own = new Set(ownIds());
+  const at = data.events.filter(e => own.has(e.id) && (cfg.identity[e.id] || {}).status === 'pending').map(e => Date.parse(e.at)).filter(t => !isNaN(t));
+  return at.length ? Math.round((Date.now() - Math.min(...at)) / 60000) : null;
+}
+async function ensureSignInCheck() {
+  if (!store || store.identity !== 'stamp' || signedInEmail()) return;
+  const have = new Set(data.events.map(e => e.id));
+  if (ownIds().some(id => have.has(id))) return;   // one of this browser's files is already on its way to a stamp
+  await emit({ id: uid(), type: 'sign_in_check', at: new Date().toISOString(), by: me() ? me().name : 'unknown', payload: {} });
+}
 // The checks of the decide command (core checkDecide: pinned approval mode, sent to the flow, closed, an own
 // decision awaiting its stamp, then canDecide), so the buttons the UI offers and the command always agree.
 function decideCheck(req, person) {
@@ -22,6 +73,7 @@ function derive() {
   cfg = replay(data.events, BUNDLED_WORKFLOWS, data.stamps, store ? store.identity : 'demo', data.imports);
   // the display uses State.imports: in folder mode the content the stamp carries (R13) instead of a changed file
   view = deriveAccess(cfg, cfg.imports, new Date());
+  syncIdentity();
   return view;
 }
 
@@ -41,7 +93,7 @@ function configActor() {
   return { ...a, id: p ? p.id : null, email: store.user.Email || null };
 }
 const isConfig = c => CONFIG_TYPES.includes(c.type) || (c.type === 'import' && !!c.source);
-async function emit(e) { await store.writeEvent(e); data.events.push(e); }
+async function emit(e) { await store.writeEvent(e); data.events.push(e); if (store.identity === 'stamp') lsPut('aa_sent', m => { m[wsKey()] = [...(m[wsKey()] || []), e.id].slice(-40); }); }
 // o.silent: no refresh (the caller refreshes once after a batch); o.setup: the workspace set-up routine (see execute.js).
 // Returns the execute result; on { error } it shows the message as a toast and writes nothing.
 async function run(command, o = {}) {

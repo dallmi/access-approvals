@@ -9,7 +9,8 @@ const sp = require('./sp-mock.js')(PORT, APP);
   const browser = await chromium.launch();
   const errors = [];
   const watch = (p, n) => { p.on('pageerror', e => errors.push(n + ': ' + e.message)); p.on('console', m => { if (m.type() === 'error') errors.push(n + ' console: ' + m.text()); }); };
-  const kpis = async p => (await p.$$eval('.kpi', ks => ks.map(k => k.querySelector('.v').textContent))).join(',');
+  const kpis = async p => (await p.$$eval('nav button', bs => bs.map(b => b.dataset.tab + '=' + ((b.querySelector('.count') || {}).textContent || '0')))).join(',');
+  const who = async p => (await p.$eval('#who', e => e.innerText.replace(/\s+/g, ' '))) + ' | picker: ' + !!(await p.$('[data-change=me]'));
 
   // ---------- A: first user sets up the lists ----------
   const ca = await browser.newContext({ viewport: { width: 1360, height: 900 } });
@@ -27,7 +28,7 @@ const sp = require('./sp-mock.js')(PORT, APP);
   await a.click('[data-action=editPerson]'); await a.fill('#pe-n', 'Ben Roth'); await a.fill('#pe-e', 'ben@example.com'); await a.check('.pe-r[value=r-sec]'); await a.click('[data-action=savePerson]'); await a.waitForTimeout(300);
   await a.evaluate(() => localStorage.removeItem('aa_me'));
   await a.click('[data-action=editPerson]'); await a.fill('#pe-n', 'Anna Keller'); await a.fill('#pe-e', 'anna@example.com'); await a.check('.pe-r[value=r-lead]'); await a.check('.pe-r[value=importer]'); await a.click('[data-action=savePerson]'); await a.waitForTimeout(300);   // Anna imports below (R14)
-  log('A "you are":', await a.$eval('[data-change=me]', s => s.options[s.selectedIndex].text));
+  log('A "you are":', await who(a));
   await a.click('nav [data-tab=import]');
   for (const [f, kind, name] of [['sample-rotations.csv', null, 'Rotation report'], ['sample-requests.json', 'request', 'Request portal'], ['sample-access.xlsx', 'access', 'Access register']]) {
     await a.setInputFiles('#fileIn', S + f); await a.waitForTimeout(500);
@@ -50,7 +51,7 @@ const sp = require('./sp-mock.js')(PORT, APP);
   await b.goto(URL_);
   await b.click('[data-action=spConnect]'); await b.click('[data-action=spGo]'); await b.waitForTimeout(1200);
   log('B modal open after connect (should be none):', await b.$eval('#overlay', o => o.classList.contains('open')));
-  log('B KPIs:', await kpis(b), '| B "you are":', await b.$eval('[data-change=me]', s => s.options[s.selectedIndex].text));
+  log('B KPIs:', await kpis(b), '| B "you are":', await who(b));
 
   // write-token expiry: rotate digest on the server, then B writes a note → must retry transparently
   await fetch(`http://localhost:${PORT}/__rotate`);
@@ -69,7 +70,7 @@ const sp = require('./sp-mock.js')(PORT, APP);
   log('A sees B note via poll:', act.includes('Rotation booked for Monday'), '| flow line:', (act.match(/approved request[^\n]*/) || [''])[0]);
   log('A sync label:', await a.$eval('#syncInfo', e => e.textContent));
   log('paging used:', sp.st.log.some(x => /skiptoken/.test(x)) || 'n/a (log keeps path only)');
-  await a.screenshot({ path: 'l-activity.png' }); log('activity signed-in tags:', await a.$$eval('main .small', e => e.filter(x => /signed in as/.test(x.textContent)).length)); await a.click('nav [data-tab=overview]'); await a.screenshot({ path: 'l-overview.png', fullPage: true });
+  await a.screenshot({ path: 'l-activity.png' }); log('activity signed-in tags:', await a.$$eval('main .small', e => e.filter(x => /signed in as/.test(x.textContent)).length)); await a.click('nav [data-tab=home]'); await a.screenshot({ path: 'l-home.png', fullPage: true });
 
   // ---------- page opened from disk: must explain, not crash ----------
   const f = await browser.newPage(); watch(f, 'file');

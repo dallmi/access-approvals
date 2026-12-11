@@ -37,6 +37,10 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   const browser = await chromium.launch(); const errors = [];
   const watch = (p, n) => { p.on('pageerror', e => errors.push(n + ': ' + e.message)); p.on('console', m => { if (m.type() === 'error') errors.push(n + ': ' + m.text()); }); };
   const text = (p, sel) => p.$eval(sel, e => e.innerText);
+  // The tool takes "who sits here" from the sign-in on the files this browser wrote. One test browser plays several
+  // people, so this makes it the browser of `email`: the remembered sign-in is set, the files written so far forgotten.
+  const browserOf = (p, email) => p.evaluate(email => { localStorage.setItem('aa_signin', JSON.stringify({ [window.__aa.wsKey()]: { email } })); localStorage.setItem('aa_sent', '{}'); window.__aa.refresh(); }, email);
+  const whoIs = p => p.$eval('#who', e => e.innerText.replace(/\s+/g, ' '));
 
   // ---- demo: no admins exist, so the configuration stays editable (carry item 5)
   const d = await browser.newPage({ viewport: { width: 1360, height: 900 } }); watch(d, 'demo');
@@ -52,11 +56,16 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   const a = await ctx.newPage(); watch(a, 'A');
   await a.goto('http://localhost:8770/#golden');
   await a.click('[data-action=connect]'); await a.click('[data-action=modalYes]'); await a.waitForTimeout(400);
-  assert.ok((await text(a, '#toast')).includes('Add your team first — give yourself Admin and Importer, then choose who you are at the top right'), 'setup toast');
-  assert.ok((await text(a, '#hdr')).includes('Decisions count once the sign-in is confirmed (usually 5–8 minutes).'), 'header line in folder mode');
+  assert.ok((await text(a, '#toast')).includes('Add your team first — give yourself Admin and Importer'), 'setup toast');
+  // folder mode: the header says the sign-in is being confirmed; until then "You are" is a preview
+  assert.equal(await whoIs(a), 'confirming your sign-in…', 'header line in folder mode');
+  assert.ok(await a.$('[data-change=me]'), 'name picker while the sign-in is not confirmed');
   assert.ok((await text(a, '#view')).includes('No admin is set up yet. The site owner must create stamps/_bootstrap.json'), 'no-bootstrap banner');
   await stampAll(a, FOLDER, ANNA);   // writes _bootstrap.json (Anna) and stamps the set-up events as Anna
   assert.ok(!(await text(a, '#view')).includes('No admin is set up yet'), 'banner gone once the bootstrap file exists');
+  // the set-up files of this browser are stamped as Anna: the sign-in is known, but nobody carries the address yet
+  assert.equal(await whoIs(a), ANNA + ' · not on the team list', 'confirmed sign-in without a person');
+  assert.ok(!(await a.$('[data-change=me]')), 'no name picker once the sign-in is confirmed');
 
   // people: a role needs an e-mail address
   await a.click('[data-action=editPerson]'); await a.fill('#pe-n', 'Nomail Person'); await a.check('.pe-r[value=r-lead]'); await a.click('[data-action=savePerson]');
@@ -69,8 +78,8 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
     await stampAll(a, FOLDER, ANNA);
   }
   assert.ok(!(await text(a, '#view')).includes('Nomail Person'), 'the refused person was not written');
-  // Anna imports the requests (import stamped as Anna)
-  await a.selectOption('[data-change=me]', { label: 'Anna Keller' });
+  // Anna imports the requests (import stamped as Anna); the tool knows her from the sign-in, nothing to choose
+  assert.equal(await whoIs(a), 'Anna Keller · sign-in confirmed', 'recognised by sign-in');
   await a.click('nav [data-tab=import]');
   await a.setInputFiles('#fileIn', { name: 'requests.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(REQUESTS)) }); await a.waitForTimeout(300);
   await a.selectOption('[data-wiz=kind]', 'request'); await a.waitForTimeout(150); await a.fill('[data-wiz=newName]', 'Request portal');
@@ -80,17 +89,20 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   assert.ok((await text(a, '#view')).includes('Confirmed · ' + ANNA), 'import confirmed');
 
   const open = async ticket => { await a.click('nav [data-tab=requests]'); await a.click(`tbody tr:has-text("${ticket}")`); await a.waitForTimeout(150); };
-  const approve = async ticket => { await open(ticket); await a.click('[data-action=decide][data-decision=approved]'); await a.waitForTimeout(250); };
+  // an approval is written after the moment in which it can be taken back; flush writes it at once
+  const approve = async ticket => { await open(ticket); await a.click('#drawer [data-action=decide][data-decision=approved]'); await a.evaluate(() => window.__aa.flush()); await a.waitForTimeout(250); };
   const drawer = () => text(a, '#drawer');
 
-  // 1. Lea approves while "You are" = Lea: awaiting confirmation, the request is still pending
-  await a.selectOption('[data-change=me]', { label: 'Lea Brunner' });
+  // 1. Lea approves in her browser: awaiting confirmation, the request is still pending
+  await browserOf(a, LEA);
+  assert.equal(await whoIs(a), 'Lea Brunner · sign-in confirmed');
   await approve('R-1');
   assert.ok((await text(a, '#toast')).includes('Approval saved — it counts once your sign-in is confirmed (usually 5–8 minutes); then complete it in the source tool'), 'stamp-mode decide toast');
   let dr = await drawer();
   assert.ok(dr.includes('Awaiting confirmation'), 'R-1 awaiting');
   assert.ok(!dr.includes('Approved here'), 'R-1 not approved yet');
   assert.ok(!(await a.$('[data-action=decide]')), 'no second decision while the first awaits its check');
+  assert.ok(dr.includes('It counts once your sign-in is confirmed (usually 5–8 minutes).'), 'the wait is explained where the decision was made');
   // U4: the Requests table says it too
   await a.click('[data-action=closeDrawer]'); await a.click('nav [data-tab=requests]');
   assert.ok((await text(a, '#view tr:has-text("R-1")')).includes('Awaiting confirmation'), 'U4: Requests table shows Awaiting confirmation for R-1');
@@ -103,16 +115,18 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   assert.ok(dr.includes('Confirmed · ' + LEA), 'R-1 confirmed');
   assert.ok(dr.includes('Approved here'), 'R-1 approved');
   await a.screenshot({ path: 'id-drawer-confirmed.png' });
-  // 3. "You are" = Lea, but the sign-in on the file is Anna's: counted for Anna, marked
+  // 3. the tool still shows Lea, but the sign-in on the file is Anna's: counted for Anna, marked
   await approve('R-2');
   await stampDecision(a, 'R-2', ANNA, ANNA);
   dr = await drawer();
+  assert.equal(await whoIs(a), 'Anna Keller · sign-in confirmed', 'the browser follows the newest confirmed sign-in');
   assert.ok(dr.includes('Name ≠ sign-in'), 'R-2 name mismatch');
   assert.ok(/Approved by Anna Keller/.test(dr), 'R-2 attributed to Anna: ' + dr);
   assert.ok(dr.includes('Confirmed · ' + ANNA), 'R-2 confirmed as Anna');
   assert.ok(dr.includes('Approved here'), 'R-2 counts');
   await a.screenshot({ path: 'id-drawer-mismatch.png' });
   // 4. the file was changed after creation (modifiedBy ≠ createdBy): not counted
+  await browserOf(a, LEA);
   await approve('R-3');
   await stampDecision(a, 'R-3', LEA, ANNA);
   dr = await drawer();
@@ -153,7 +167,7 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   await a.screenshot({ path: 'id-workflows-readonly.png', fullPage: true });
 
   // 6. the admin raises required approvals to 2: a new version appears in the history once her sign-in is stamped
-  await a.selectOption('[data-change=me]', { label: 'Anna Keller' });
+  await browserOf(a, ANNA);
   assert.ok(!(await text(a, '#view')).includes('Only admins can change this.'), 'editable for Anna');
   assert.ok((await text(a, '#wf-history')).includes('v1'));
   assert.equal(await a.$eval('[data-action=saveWorkflow]', e => e.textContent.trim()), 'Save as v2');
@@ -175,7 +189,7 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   await a.click('nav [data-tab=import]');
   assert.ok(await a.$('#drop') && await a.$('#fileIn'), 'Importer (Anna) sees the drop zone');
   assert.ok(!(await text(a, '#view')).includes(CLOSED), 'no closed note for an Importer');
-  await a.selectOption('[data-change=me]', { label: 'Lea Brunner' });
+  await browserOf(a, LEA);
   assert.ok(!(await a.$('#drop')) && !(await a.$('#fileIn')), 'non-Importer (Lea): no drop zone, no file input');
   assert.ok((await text(a, '#view')).includes(CLOSED), 'non-Importer sees why');
   // Lea writes an import file anyway (members can write imports/); the flow stamps it with her sign-in
@@ -227,7 +241,7 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   await a.screenshot({ path: 'id-import-closed.png', fullPage: true });
 
   // ---- the send log (plan 5): a reminder_sent from the flow account shows in Activity and as Last reminded on the item
-  await a.selectOption('[data-change=me]', { label: 'Anna Keller' });
+  await browserOf(a, ANNA);
   await a.click('nav [data-tab=import]');
   await a.setInputFiles('#fileIn', { name: 'safes.csv', mimeType: 'text/csv', buffer: Buffer.from('Account;Platform;Last rotated;Safe\nvaultacc_one;Portal;2026-11-01;SAFE-ALPHA\nvaultacc_two;Portal;2026-11-02;SAFE-ALPHA\n') }); await a.waitForTimeout(300);
   // C1: count digest writes; the digest written right after the import still holds the unstamped state

@@ -54,7 +54,8 @@ This prototype becomes the first workflow of the **Approval Desk**, one approval
 
 Open `app/access-approvals.html` in Edge or Chrome and click **Open demo**. The demo uses invented data and nothing is saved. Good things to try:
 
-- In the top right, set **You are → Lea Brunner**. Go to **Approvals** and tick **Waiting for me**. Open a request, then approve it, add a note and assign it.
+- The demo opens on **Waiting for you**: the requests the chosen person may decide, oldest first, each with **Approve** and **Reject** on the card. In the top right, set **View as → Lea Brunner** (an approver) or **Anna Keller** (an admin, who also sees what the team has to look after). Approve one request (it can be taken back for five seconds), reject another (it asks for the reason), then open **Details** to add a note or assign it.
+- **Search** (Ctrl K) jumps to any request, account, person or page.
 - **Import:** drag a file from `samples/` onto the page. The import assistant recognises the columns.
 - **Settings:** roles (who may approve what), people, thresholds, aliases, and **Workflows** (stages, grants, required approvals, version history, "Who could approve?").
 
@@ -89,7 +90,9 @@ The lists mode has two advantages: changes arrive within 15 seconds without OneD
 
 ### Identity
 
-"You are" is not a login. It only labels entries. **What counts is the real sign-in**, matched to a person by e-mail (spec 5.6):
+**What counts is the real sign-in**, matched to a person by e-mail (spec 5.6). The tool also uses it to know who sits in front of it:
+
+- **Who you are, without a login.** The tool remembers the files this browser wrote. Once the identity stamp flow has stamped one of them, the stamp's sign-in is this browser's person: the header shows *Name · sign-in confirmed*, the home screen shows that person's queue, and there is nothing to choose. A browser that never wrote into the folder writes one small marker event (`sign_in_check`) so there is something to stamp; this takes the 5 to 8 minutes of one stamp, **once per browser and folder**. The result is kept in the browser's local storage, so after a restart the person is known at once. Until the first confirmation, a name can be chosen under "You are" as a preview; it only labels entries. If the confirmed address belongs to nobody in Settings › People, the tool says so. This only drives what is shown: every decision is still judged by its own stamp.
 
 - **Folder mode: the identity stamp flow.** A Power Automate flow (standard SharePoint connector) watches `events/` and `imports/` in the document library and writes, for every file, `stamps/<id>.json` with SharePoint's *Created By*, *Modified By*, times, version label and **a copy of the file's content** taken when the file was created (`power-automate/identity-stamp-flow.md`). A decision or configuration change counts only once its stamp exists and names a person in Settings. The tool takes the content from the stamp, so editing, replacing, copying or deleting a file in `events/` or `imports/` cannot undo it: a changed file is shown as *File changed after creation · original counts*, a copy under another name as invalid, a deleted file as missing while it still counts. Library versioning must be on. Expect 5 to 8 minutes (sync up, flow, sync down). Until then the tool shows the action as *Awaiting confirmation*.
 - **`stamps/` permissions.** The folder has its own permissions: members read, only the flow's account (and the site owner) write. A site owner sets this without IT. Without it, anyone could forge a stamp.
@@ -97,7 +100,7 @@ The lists mode has two advantages: changes arrive within 15 seconds without OneD
 - **Imports are stamped too.** Decisions are judged only against confirmed imports, and a member's decision on a request from their own import does not count (admins excepted). The lists, the digest and the metrics show only confirmed imports of people holding Importer: a fresh import appears there once its stamp arrives (5 to 8 minutes, as for decisions); meanwhile the import history shows it as *Awaiting confirmation*.
 - **Badges.** Every decision and every Activity row shows *Awaiting confirmation*, *Confirmed · e-mail*, *Name ≠ sign-in* (counted for the signed-in person, never the label), *Invalid: reason*, *File changed after creation · original counts*, or *Changed after creation* (a stamp without content: does not count). Deleted event files show up in Activity, since their stamps remain.
 - **Setup order:** 1. the site owner creates the shared folder with the empty subfolders `events`, `imports`, `stamps`, `state` by hand; 2. builds the stamp flow and its copy for `imports/`; 3. turns on library versioning; 4. protects `stamps/`; 5. writes `stamps/_bootstrap.json`; 6. connect the folder in the tool (it initialises it: a folder without event files counts as new); the first admin creates their own person with the roles Admin and Importer, then adds the team with their e-mail addresses (required for anyone holding a role); only people holding Importer can import (Admin does not imply it); 7. run the flow guide's test; 8. in Settings › Workflows, enter the flow accounts if approvals run via Power Automate. Events written before the flow existed are never stamped: they stay *Awaiting confirmation*; enter them again.
-- **Lists mode** has SharePoint's author on every item instead of a stamp and preselects "You are" from the signed-in e-mail. The demo has no sign-in: everything counts there.
+- **Lists mode** has SharePoint's author on every item instead of a stamp and takes the person from the signed-in e-mail. The demo has no sign-in: everything counts there, and "View as" switches between the invented people.
 
 ### Workflows (Settings › Workflows)
 
