@@ -1142,11 +1142,13 @@ function uniqueByEmail(rows) {
   return out;
 }
 
+const groupByName = (c, name) => Object.values((c && c.groups) || {}).find(g => norm(g.name) === norm(name));
 const accountPart = k => String(k || '').split('|')[0];
 
 // The list level only: the most specific level with rows (sourceRef, account(+platform), safe) counts.
-function listRecipientsFor(v, item) {
-  const rows = (v && v.recipients) || [];
+// A row without an e-mail counts only when its person names an existing group; otherwise it could shadow a broader level.
+function listRecipientsFor(c, v, item) {
+  const rows = ((v && v.recipients) || []).filter(r => r.email || groupByName(c, r.person));
   const ref = norm(item.sourceRef), safe = norm(item.safe);
   const byRef = ref ? rows.filter(r => norm(r.sourceRef) === ref) : [];
   const byAccount = rows.filter(r => r.accountKey && accountPart(r.accountKey) === accountPart(item.accountKey) && (!r.platform || r.accountKey === item.accountKey));
@@ -1188,10 +1190,9 @@ function expandEntries(c, entries) {
   }
   return { to: uniqueByEmail(rows), groups };
 }
-const groupByName = (c, name) => Object.values((c && c.groups) || {}).find(g => norm(g.name) === norm(name));
 
 function resolveRecipients(c, v, item) {
-  const list = listRecipientsFor(v, item);
+  const list = listRecipientsFor(c, v, item);
   const hand = c && c.recipientOverrides ? c.recipientOverrides[item.accountKey] : null;
   if (hand) {
     const r = expandEntries(c, hand.to);
@@ -2394,7 +2395,13 @@ function rcptSuggestHTML(pk) {
 }
 // The entries of the account panel: a hand-set list as stored (people and groups, so an edit keeps the groups);
 // anything else starts from the resolved people.
-const rcptEntries = (it, r) => (r.via === 'hand' && cfg.recipientOverrides[it.accountKey] ? cfg.recipientOverrides[it.accountKey].to : r.to);
+// In list or rule mode the groups stay groups ({ group } entries) and the people they do not cover follow,
+// so a first edit keeps the link to the group.
+const rcptEntries = (it, r) => {
+  if (r.via === 'hand' && cfg.recipientOverrides[it.accountKey]) return cfg.recipientOverrides[it.accountKey].to;
+  const covered = new Set(r.groups.flatMap(g => (cfg.groups[g.id] || { members: [] }).members.map(m => normEmail(m.email))));
+  return [...r.groups.map(g => ({ group: g.id })), ...r.to.filter(p => !covered.has(normEmail(p.email)))];
+};
 const groupChip = (id, x) => { const g = cfg.groups[id];
   return `<span class="chip grp" title="${esc(g ? (g.members.map(m => m.name || m.email).join('\n') || 'no members') : 'This group no longer exists')}">👥 ${esc(g ? g.name : id)}${g ? ` · ${g.members.length}` : ' (missing)'}${x ? `<span class="x" title="Remove" data-action="rcptRemove" data-group="${esc(id)}">×</span>` : ''}</span>`; };
 // "Reminder to" section of a rotation's account panel
@@ -2947,7 +2954,7 @@ function wizNormalize() {
   const headers = wizHeaders(), idx = {};
   headers.forEach((h, i) => idx[h] = i);
   const fields = KINDS[wiz.kind].fields;
-  const out = [], warn = { badDate: 0, missing: 0, filtered: 0, filterMissing: [], filterNoValue: 0 };
+  const out = [], warn = { badDate: 0, noEmail: 0, missing: 0, filtered: 0, filterMissing: [], filterNoValue: 0 };
   const flt = applyRowFilter(wiz.rowFilter, headers, wizRows().slice(wiz.headerRow + 1));
   warn.filtered = flt.dropped; warn.filterMissing = flt.missing; warn.filterNoValue = flt.noValue || 0;
   for (const row of flt.kept) {
@@ -2962,6 +2969,7 @@ function wizNormalize() {
     }
     const ok = REQUIRED[wiz.kind].every(group => group.some(f => r[f]));
     if (!ok) { warn.missing++; continue; }
+    if (wiz.kind === 'recipient' && !RCPT_RE.test(r.email || '')) warn.noEmail++;
     out.push(r);
   }
   return { records: out, warn };
@@ -3003,7 +3011,7 @@ function renderWizard() {
     ${rawStatuses.length ? `<div class="step"><div class="t">5 · What do the status values mean?</div><div class="form">${rawStatuses.map(rs => `<label>“${esc(rs)}”</label><select data-status="${esc(rs)}">${Object.entries(STATUS_LABEL).map(([k, l]) => `<option value="${k}" ${(wiz.statusMap[rs] || defaultStatus(rs)) === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`).join('')}</div></div>` : ''}
     <div class="step"><div class="t">Preview — saved exactly like this</div>
       ${missingReq.length ? `<div class="banner warn">Map the required fields: ${esc(missingReq.map(g => g.map(f => fields.find(x => x[0] === f)[1]).join(' or ')).join(', '))}.</div>` : `
-      <p class="small">${records.length} records will be imported.${wiz.rowFilter.length && !warn.filterMissing.length && !warn.filterNoValue ? ` ${records.length + warn.missing} rows kept, ${warn.filtered} filtered out.` : ''}${warn.missing ? ` ${warn.missing} rows skipped (required fields empty).` : ''}${warn.badDate ? ` <b>${warn.badDate} dates could not be read</b> — check the date format.` : ''}</p>
+      <p class="small">${records.length} records will be imported.${wiz.rowFilter.length && !warn.filterMissing.length && !warn.filterNoValue ? ` ${records.length + warn.missing} rows kept, ${warn.filtered} filtered out.` : ''}${warn.missing ? ` ${warn.missing} rows skipped (required fields empty).` : ''}${warn.noEmail ? ` ${warn.noEmail} rows without an e-mail address: used only if the person names a recipient group.` : ''}${warn.badDate ? ` <b>${warn.badDate} dates could not be read</b> — check the date format.` : ''}</p>
       <div class="scroll"><table><thead><tr>${prevCols.map(f => `<th>${esc(f[1])}</th>`).join('')}</tr></thead><tbody>${records.slice(0, 6).map(r => `<tr>${prevCols.map(f => `<td>${f[2] === 'date' ? fmtDate(r[f[0]]) : f[2] === 'status' ? statusPill(r.status) : esc(r[f[0]] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`}
     </div>
     <div class="actions"><button class="btn" data-action="wizCancel">Cancel</button><button class="btn primary" data-action="wizCommit" ${wizBlocked() ? 'disabled' : ''}>Import ${records.length} records</button></div>`);

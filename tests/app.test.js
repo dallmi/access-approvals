@@ -212,7 +212,7 @@ const log = (...a) => console.log(...a);
     const maps = await e.$$eval('#modal [data-map]', xs => Object.fromEntries(xs.map(s => [s.dataset.map, s.value])));
     must(maps.email === 'E-mail' && maps.account === 'Account' && maps.safe === 'Safe' && maps.person === 'Person' && maps.role === 'Role' && maps.sourceRef === 'Name', 'recipients: auto-mapping: ' + JSON.stringify(maps));
     const mt = await e.$eval('#modal', m => m.innerText);
-    must(/8 records will be imported/.test(mt) && !/rows skipped/.test(mt), 'recipients: preview reports 8 records, none skipped (a person without an e-mail may name a group): ' + mt.slice(-500));
+    must(/8 records will be imported/.test(mt) && !/rows skipped/.test(mt) && /2 rows without an e-mail address: used only if the person names a recipient group/.test(mt), 'recipients: preview reports 8 records, none skipped, 2 without an e-mail: ' + mt.slice(-500));
     await e.click('[data-action=wizCommit]'); await e.waitForTimeout(500);
     must(/Recipient list/.test(await e.$eval('main', m => m.innerText)), 'recipients: the source is on the Import tab');
     const imp = await e.evaluate(() => window.__aa.data.imports.filter(i => i.sourceName === 'Recipient list').map(i => ({ kind: i.kind, n: i.records.length })));
@@ -332,6 +332,15 @@ const log = (...a) => console.log(...a);
     await e.click('#rcpt-suggest [data-action=rcptPick]:has-text("Team Brand Channels")'); await e.waitForTimeout(300);
     const chip = await e.$eval('#drawer .field:not(.ro) .chip.grp', c => ({ t: c.innerText.replace(/×/, '').trim(), title: c.title }));
     must(/👥 Team Brand Channels · 2/.test(chip.t) && /Jonas Frei/.test(chip.title) && /Lena Brandt/.test(chip.title), 'groups: group chip with members on hover: ' + JSON.stringify(chip));
+    // a group reached through a list row stays a group on the first edit (clips: the safe-level row names it; the typo row Ben Kunz does not shadow it)
+    await e.click('nav [data-tab=rotations]');
+    await e.click('tbody tr:has(td b:text-is("demo.brand.clips"))'); await e.waitForTimeout(250);
+    must(/from list/.test(await e.$eval('#drawer', d => d.innerText)) && !!(await e.$('#drawer .field:not(.ro) .chip.grp')), 'groups: clips resolves to the group through the safe row: ' + await e.$eval('#drawer', d => d.innerText.slice(0, 600)));
+    await e.fill('#rcpt-input', 'mia'); await e.click('#rcpt-suggest [data-action=rcptPick]:has-text("Mia")'); await e.waitForTimeout(300);
+    const lto = await e.evaluate(() => window.__aa.data.events.filter(x => x.type === 'recipients_set').pop().payload.to);
+    must(lto.length === 2 && lto[0].group === 'team-brand-channels' && lto[1].email, 'groups: a list-sourced group stays a group entry on the first edit: ' + JSON.stringify(lto));
+    await e.click('[data-action=rcptReset]'); await e.waitForTimeout(300);
+    await e.click('tbody tr:has(td b:text-is("demo.brand.global"))'); await e.waitForTimeout(250);
     // an edit keeps the group: add a person next to it
     await e.fill('#rcpt-input', 'mia'); await e.click('#rcpt-suggest [data-action=rcptPick]:has-text("Mia")'); await e.waitForTimeout(300);
     const to = await e.evaluate(() => { const ev = window.__aa.data.events.filter(x => x.type === 'recipients_set').pop(); return ev.payload.to; });

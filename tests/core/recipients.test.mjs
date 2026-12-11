@@ -161,7 +161,7 @@ test('recipients: reset returns to the list', () => {
   assert.equal(c.recipientOverrides['svc-a|windows'], undefined);
   const r = resolveRecipients(c, view, itemOf(view));
   assert.equal(r.via, 'list');
-  assert.deepEqual(mails(listRecipientsFor(view, itemOf(view)).to), ['b@example.com']);
+  assert.deepEqual(mails(listRecipientsFor(c, view, itemOf(view)).to), ['b@example.com']);
 });
 
 test('recipients: only admins set recipients', () => {
@@ -545,4 +545,15 @@ test('groups: picker lists groups first', () => {
   assert.deepEqual(g, { group: 'brand', name: 'Ben Brand Team', count: 2, from: 'group' });
   assert.deepEqual(searchPeople(all, 'be').map(e => e.name), ['Ben Brand Team', 'Bea Roth', 'Ben Aebi']);
   assert.deepEqual(searchPeople(all, 'brand').map(e => e.name), ['Ben Brand Team']);
+});
+
+test('recipients: a row without e-mail that names no group does not shadow a broader level', () => {
+  const rows = [{ account: 'svc-a', platform: 'Windows', person: 'Typo Person', role: 'To' }, row({ safe: 'S1', email: 'safe@example.com' })];
+  const { c, view } = world([rot(), list('l1', L, rows)], [gEv('g1', team)]);
+  const r = resolveRecipients(c, view, itemOf(view));
+  assert.equal(r.via, 'list');
+  assert.deepEqual(mails(r.to), ['safe@example.com']);
+  // the same row naming a group does hold its level
+  const w = world([rot(), list('l1', L, [{ ...rows[0], person: 'Team Brand Channels' }, rows[1]])], [gEv('g1', team)]);
+  assert.deepEqual(mails(resolveRecipients(w.c, w.view, itemOf(w.view)).to), ['mia@example.com', 'tom@example.com']);
 });

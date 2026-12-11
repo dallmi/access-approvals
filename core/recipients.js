@@ -39,11 +39,13 @@ function uniqueByEmail(rows) {
   return out;
 }
 
+const groupByName = (c, name) => Object.values((c && c.groups) || {}).find(g => norm(g.name) === norm(name));
 const accountPart = k => String(k || '').split('|')[0];
 
 // The list level only: the most specific level with rows (sourceRef, account(+platform), safe) counts.
-export function listRecipientsFor(v, item) {
-  const rows = (v && v.recipients) || [];
+// A row without an e-mail counts only when its person names an existing group; otherwise it could shadow a broader level.
+export function listRecipientsFor(c, v, item) {
+  const rows = ((v && v.recipients) || []).filter(r => r.email || groupByName(c, r.person));
   const ref = norm(item.sourceRef), safe = norm(item.safe);
   const byRef = ref ? rows.filter(r => norm(r.sourceRef) === ref) : [];
   const byAccount = rows.filter(r => r.accountKey && accountPart(r.accountKey) === accountPart(item.accountKey) && (!r.platform || r.accountKey === item.accountKey));
@@ -85,10 +87,9 @@ function expandEntries(c, entries) {
   }
   return { to: uniqueByEmail(rows), groups };
 }
-const groupByName = (c, name) => Object.values((c && c.groups) || {}).find(g => norm(g.name) === norm(name));
 
 export function resolveRecipients(c, v, item) {
-  const list = listRecipientsFor(v, item);
+  const list = listRecipientsFor(c, v, item);
   const hand = c && c.recipientOverrides ? c.recipientOverrides[item.accountKey] : null;
   if (hand) {
     const r = expandEntries(c, hand.to);
