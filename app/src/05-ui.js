@@ -262,6 +262,7 @@ function rcptSuggestHTML(chosen) {
   const q = ui.rcpt.q.trim();
   ui.rcpt.hits = q.length >= 2 ? rcptHits(chosen) : [];
   if (q.length < 2) return '';
+  ui.rcpt.hl = Math.min(ui.rcpt.hl, Math.max(ui.rcpt.hits.length - 1, 0));
   if (!ui.rcpt.hits.length) return '<div class="suggest"><div class="sg muted">No match in the people lists. Type a full e-mail address.</div></div>';
   return `<div class="suggest">${ui.rcpt.hits.map((e, n) => `<div class="sg ${n === ui.rcpt.hl ? 'hl' : ''}" data-action="rcptPick" data-i="${n}">`
     + (e.from === 'typed' ? `<span class="av box">@</span><span><div class="n">Use “${esc(e.email)}”</div><div class="e">not in any list yet</div></span>`
@@ -288,6 +289,7 @@ function rcptSection(it) {
 }
 async function rcptSave(to) {
   const it = view.byKey.get(ui.drawer); if (!it) return;
+  ui.rcpt.q = ''; ui.rcpt.hl = 0;
   const r = await run({ type: 'recipients_set', accountKey: it.accountKey, to, label: it.accountName });
   if (!r.error) { toast('Recipients saved'); const el = $('#rcpt-input'); if (el) el.focus(); }
 }
@@ -718,7 +720,7 @@ function importNote(it) {
   if (!latest || !bs.length || (cfg.importTrust[latest.id] || {}).status === 'verified') return '';
   return `<div class="note">The import this request comes from: ${pills(bs)}<div class="meta">Decisions are judged only against confirmed imports.</div></div>`;
 }
-function closeDrawer() { ui.drawer = null; $('#drawer').classList.remove('open'); }
+function closeDrawer() { ui.drawer = null; ui.rcpt = null; $('#drawer').classList.remove('open'); }
 
 /* ---------- modal ---------- */
 let modalResolve = null;
