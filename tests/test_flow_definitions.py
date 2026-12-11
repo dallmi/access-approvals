@@ -40,7 +40,7 @@ def scopes(actions):
     """(scope dict) for every nesting level, to check runAfter within a scope."""
     yield actions
     for a in actions.values():
-        if a.get("type") == "If":
+        if a.get("type") in ("If", "Foreach"):
             yield from scopes(a.get("actions", {}))
             yield from scopes(a.get("else", {}).get("actions", {}))
 
@@ -155,8 +155,9 @@ ok("items('Groups')?['toName']" in gm["emailMessage/Body"] and "items('Groups')?
    and "body('Group_table')" in gm["emailMessage/Body"] and "outputs('R')?['leadDays']" in gm["emailMessage/Body"],
    "person mail body: greeting, test paragraph, lead days, table")
 ok(rr_acts["Group_all"]["inputs"]["from"] == "@items('Groups')?['accounts']"
-   and rr_acts["Group_all"]["inputs"]["select"]["Also reminded"] == "@join(item()?['alsoTo'], ', ')",
+   and rr_acts["Group_all"]["inputs"]["select"]["Also reminded"] == "@join(coalesce(item()?['alsoTo'], json('[]')), ', ')",
    "Group_all takes the group's accounts and adds 'Also reminded'")
+ok("coalesce(" in rr_acts["Group_all"]["inputs"]["select"]["Also reminded"], "'Also reminded' is null-safe (no-recipient accounts)")
 ok("lessOrEquals(item()?['Days left'], outputs('R')?['leadDays'])" in rr_acts["Group_due"]["inputs"]["where"], "Group_due filters by lead days")
 ok(set(rr_acts["Group_anything_due"]["actions"]) >= {"Group_table", "Group_keys", "Send_group_mail", "Group_result", "Create_Group_file"},
    "Group_anything_due holds table, keys, mail and the send-log event")

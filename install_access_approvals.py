@@ -1336,7 +1336,7 @@ function rotationReminders(c, v, now) {
 function personGroups(items, { team, teamMailbox, test, testTo }) {
   const people = new Map(), none = [];
   items.forEach(x => {
-    if (!x.r.to.length) { none.push(x.a); return; }
+    if (!x.r.to.length) { none.push({ ...x.a, alsoTo: [] }); return; }
     x.r.to.forEach(p => {
       const key = normEmail(p.email);
       const g = people.get(key) || { key, toName: \'', ccRows: [], accounts: [] };
@@ -9659,7 +9659,7 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
                           "Due": "@item()?['nextDue']",
                           "Days left": "@if(empty(item()?['nextDue']), 9999, div(sub(ticks(item()?['nextDue']), ticks(outputs('Today'))), 864000000000))",
                           "Status": "@item()?['status']",
-                          "Also reminded": "@join(item()?['alsoTo'], ', ')"
+                          "Also reminded": "@join(coalesce(item()?['alsoTo'], json('[]')), ', ')"
                         }
                       }
                     },
@@ -10283,7 +10283,7 @@ Digest `mode` is `person`: `groups` holds one entry per recipient (sorted by e-m
 | # | Action | Settings |
 |---|---|---|
 | 20 | **Apply to each**, rename to `Groups` | Select an output: `coalesce(outputs('R')?['groups'], json('[]'))`. Settings \u203a Concurrency control on, Degree of parallelism 1 |
-| 21 | **Select**, rename to `Group_all` (inside) | From `items('Groups')?['accounts']`. Map as step 12, plus Also reminded = `join(item()?['alsoTo'], ', ')` |
+| 21 | **Select**, rename to `Group_all` (inside) | From `items('Groups')?['accounts']`. Map as step 12, plus Also reminded = `join(coalesce(item()?['alsoTo'], json('[]')), ', ')` |
 | 22 | **Filter array**, rename to `Group_due` | From `body('Group_all')`. Condition: `@lessOrEquals(item()?['Days left'], outputs('R')?['leadDays'])` |
 | 23 | **Condition**, rename to `Group_anything_due` | `@greater(length(body('Group_due')), 0)`. If yes: |
 | 24 | **Create HTML table**, rename to `Group_table` | From `body('Group_due')`. Columns as step 15, plus Also reminded |

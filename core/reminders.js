@@ -61,7 +61,7 @@ export function rotationReminders(c, v, now) {
 function personGroups(items, { team, teamMailbox, test, testTo }) {
   const people = new Map(), none = [];
   items.forEach(x => {
-    if (!x.r.to.length) { none.push(x.a); return; }
+    if (!x.r.to.length) { none.push({ ...x.a, alsoTo: [] }); return; }
     x.r.to.forEach(p => {
       const key = normEmail(p.email);
       const g = people.get(key) || { key, toName: '', ccRows: [], accounts: [] };

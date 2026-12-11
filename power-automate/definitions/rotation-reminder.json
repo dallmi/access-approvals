@@ -296,7 +296,7 @@
                           "Due": "@item()?['nextDue']",
                           "Days left": "@if(empty(item()?['nextDue']), 9999, div(sub(ticks(item()?['nextDue']), ticks(outputs('Today'))), 864000000000))",
                           "Status": "@item()?['status']",
-                          "Also reminded": "@join(item()?['alsoTo'], ', ')"
+                          "Also reminded": "@join(coalesce(item()?['alsoTo'], json('[]')), ', ')"
                         }
                       }
                     },

@@ -289,6 +289,13 @@ test('reminders: a test value with several addresses mails nobody', () => {
   });
 });
 
+test('reminders: no-recipient accounts carry an empty alsoTo', () => {
+  const r = rem([vault(two), list('l1', L, rcp)], [PERSON, TEAM]);
+  const g = r.groups.find(x => x.noRecipient);
+  assert.ok(g && g.accounts.length > 0);
+  g.accounts.forEach(a => assert.deepEqual(a.alsoTo, []));
+});
+
 test('reminders: team mode unchanged', () => {
   const r = rem([vault(two), list('l1', L, rcp)], [TEAM]);
   assert.equal(r.mode, 'team');

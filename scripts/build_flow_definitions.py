@@ -386,7 +386,7 @@ def rotation_reminder():
                        "Account": "@item()?['account']", "Platform": "@item()?['platform']",
                        "Due": "@item()?['nextDue']", "Days left": days_left,
                        "Status": "@item()?['status']",
-                       "Also reminded": "@join(item()?['alsoTo'], ', ')"}}},
+                       "Also reminded": "@join(coalesce(item()?['alsoTo'], json('[]')), ', ')"}}},
         "Group_due": {"type": "Query", "runAfter": after("Group_all"),
                       "inputs": {"from": "@body('Group_all')",
                                  "where": "@lessOrEquals(item()?['Days left'], " + R("leadDays") + ")"}},
