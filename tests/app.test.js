@@ -367,6 +367,54 @@ const log = (...a) => console.log(...a);
     must(await e.evaluate(() => window.__aa.data.events.some(x => x.type === 'group_remove')), 'groups: group_remove written');
     await e.close();
   }
+  // ---- per-person mode end to end: three samples, rule Last modifier, test switch on and off ----
+  {
+    const e = await browser.newPage({ viewport: { width: 1360, height: 900 } }); watch(e, 'demo-person-e2e');
+    await e.goto('file://' + APP + '#golden'); await e.click('[data-action=demo]'); await e.waitForTimeout(300);
+    const imp = async (file, name, kind, map) => {
+      await e.click('nav [data-tab=import]'); await e.setInputFiles('#fileIn', S + file); await e.waitForTimeout(500);
+      await e.fill('[data-wiz=newName]', name);
+      if (kind) { await e.selectOption('[data-wiz=kind]', kind); await e.waitForTimeout(200); }
+      for (const [k, h] of Object.entries(map || {})) await e.selectOption('[data-map=' + k + ']', h);
+      await e.click('[data-action=wizCommit]'); await e.waitForTimeout(500);
+    };
+    await imp('sample-vault-rotations.csv', 'Vault export', null, { account: 'USERNAME', platform: 'ADDRESS', safe: 'SAFE', lastRotated: 'LASTMODIFIEDDATE', nextDue: 'RotationTargetDate', status: 'RotationComplianceStatus', sourceRef: 'NAME (Click to open in CyberArk)', lastModifiedBy: 'LASTMODIFIEDBY' });
+    await imp('sample-reminder-recipients.csv', 'Recipient list', 'recipient');
+    await imp('sample-directory.csv', 'HR directory', 'directory');
+    await e.click('nav [data-tab=settings]');
+    await e.fill('[data-setting=reminderTeamMailbox]', 'social-team@example.com');
+    await e.selectOption('[data-setting=reminderRecipients]', 'person');
+    await e.selectOption('[data-setting=reminderRule]', 'modifier');
+    await e.fill('[data-setting=reminderTestRecipient]', 'me@example.com');
+    await e.click('[data-action=saveSettings]'); await e.waitForTimeout(300);
+    // the digest is built by the function the folder store writes to state/digest.json
+    const dig = () => e.evaluate(() => JSON.parse(JSON.stringify(window.__aa.buildDigest().rotationReminders)));
+    const dated = await e.evaluate(() => window.__aa.view().rotations.filter(r => r.due).length);
+    let rr = await dig();
+    must(rr.mode === 'person' && rr.test === true && rr.testRecipient === 'me@example.com', 'person e2e: test digest: ' + JSON.stringify([rr.mode, rr.test, rr.testRecipient]));
+    must(rr.groups.length > 1 && rr.groups.every(g => g.to.length === 1 && g.to[0] === 'me@example.com' && g.cc.length === 0 && g.kind === 'test'), 'person e2e: every group goes to the test address only: ' + JSON.stringify(rr.groups.map(g => [g.key, g.to, g.cc, g.kind])));
+    const keys = rr.groups.map(g => g.key), people = keys.filter(k => k !== '__none__');
+    must(new Set(keys).size === keys.length && keys[keys.length - 1] === '__none__' && JSON.stringify(people) === JSON.stringify([...people].sort()), 'person e2e: one group per person, sorted, no-recipient last: ' + keys.join(','));
+    must(people.length >= 5 && people.every(k => /^[^@\s]+@example\.com$/.test(k)), 'person e2e: person groups are keyed by e-mail: ' + people.join(','));
+    must(rr.groups.every(g => g.wouldGoTo !== undefined) && rr.groups.filter(g => !g.noRecipient).every(g => g.wouldGoTo.startsWith(g.key)), 'person e2e: the real address is kept in wouldGoTo');
+    // demo.exec.two (last modified by svc-onboard, no list row, not a GPN) is the no-recipient account
+    const none = rr.groups.find(g => g.key === '__none__');
+    must(none && none.noRecipient && none.accounts.some(a => a.account === 'demo.exec.two'), 'person e2e: the svc-onboard account is in the no-recipient group: ' + JSON.stringify(none && none.accounts.map(a => a.account)));
+    must(!rr.groups.filter(g => !g.noRecipient).some(g => g.accounts.some(a => a.account === 'demo.exec.two')), 'person e2e: and in no person group');
+    const c = rr.coverage;
+    must(c.accounts === dated && c.byHand + c.byList + c.byRule + c.none === dated, 'person e2e: coverage sums to the dated accounts: ' + JSON.stringify(c) + ' vs ' + dated);
+    must(c.byList > 0 && c.byRule > 0 && c.none > 0, 'person e2e: list, rule and none all occur: ' + JSON.stringify(c));
+    // clear the test address: the groups go to the real people, the team mailbox in CC, the no-recipient group to the team
+    await e.fill('[data-setting=reminderTestRecipient]', '');
+    await e.click('[data-action=saveSettings]'); await e.waitForTimeout(300);
+    rr = await dig();
+    must(rr.test === false && rr.testRecipient === null, 'person e2e: test is off after clearing');
+    const real = rr.groups.filter(g => !g.noRecipient);
+    must(real.length === people.length && real.every(g => g.to.length === 1 && g.to[0] === g.key && g.kind === 'person' && g.cc.includes('social-team@example.com')), 'person e2e: real people in To, team in CC: ' + JSON.stringify(real.map(g => [g.to, g.cc, g.kind])));
+    const none2 = rr.groups.find(g => g.noRecipient);
+    must(none2 && JSON.stringify(none2.to) === '["social-team@example.com"]' && none2.kind === 'no-recipient', 'person e2e: no-recipient mail goes to the team mailbox: ' + JSON.stringify(none2 && [none2.to, none2.kind]));
+    await e.close();
+  }
   {
     const n = 100000, f = path.join(process.cwd(), 'directory-100k.csv');
     const lines = ['GPN,Name,E-mail,Line manager GPN,Line manager,Rank,Division'];

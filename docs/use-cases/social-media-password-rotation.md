@@ -99,7 +99,9 @@ We have exactly two files: the CyberArk Power BI download (A) and the AGNES enti
 **Stage 1: CyberArk download alone. Possible now.**
 Covers R1 (expiry), R3 (30 days, weekly, overdue, stop after rotation), R5 without the community, R8 (team view) and R7 as far as CyberArk's own `RotationComplianceStatus` goes. Recipient: the governance team's shared mailbox instead of the individual Access Admins, i.e. the team chases. One weekly mail with all accounts due within 30 days or overdue, grouped by `SAFE`. This needs only the row filter and the weekly run, and can be ready before the first due date in mid-December 2026.
 
-**Stage 2: plus the AGNES download.**
+**Stage 2 is now the per-person design (decided 2026-12-11).** The AGNES join below is no longer the route to recipients: the mail goes to the person the account resolves to, in this order: set by hand, recipient list, rule (last modifier and/or owner GPN looked up in the HR directory), else the team mailbox. Design: [`../superpowers/specs/2026-12-11-reminder-recipients-design.md`](../superpowers/specs/2026-12-11-reminder-recipients-design.md); plan: [`../superpowers/plans/2026-12-11-reminder-recipients.md`](../superpowers/plans/2026-12-11-reminder-recipients.md). Go-live: *Go-live checklist (per person)* below. The text that follows describes the earlier AGNES-based idea and is kept for the join check.
+
+**Stage 2 (earlier idea): plus the AGNES download.**
 Adds R2, R4 and R6 (mail to the community's Access Admins, following changes), **if the link between the files is in the data**. First check on the real files, a few minutes in Excel: filter `AccessRightName` in B for the safe id (`SM-<id>`), for the CyberArk group names from `USER`/`APPROVER` in A (`CYBERARK_SM-<id>_…`) and for `PWADM`.
 - Found, with one PWADM entitlement per safe → the join is deterministic, and stage 2 needs no manual upkeep.
 - Found, but only by community name → a small mapping table SAFE → community in the tool.
@@ -186,6 +188,26 @@ Real values never go into the repository. Each value is set in the tool or the f
 6. **Flow account and flow**: add the account the reminder flow runs under in Settings › Workflows › Flow accounts; without it the send log is ignored. Create the flow with the flow factory (`power-automate/FLOWS-AUS-DER-FABRIK.md`); to insert only this flow: `python power-automate/scripts/prepare_flows.py rotation-reminder`.
 7. **Everyone on the new build** before the flow is switched on: every team member reloads the tool with the current `access-approvals.html`, so the digest carries the reminder block.
 8. **Who exports weekly, before Monday**: name one person and a weekday; an export older than 14 days holds the reminders.
+
+### Go-live checklist (per person)
+
+Built on branch `reminder-recipients` (2026-12-11). Real values and HR files never go into the repository. Stage 1 (team mailbox) keeps working until step 8.
+
+1. **HR directory, after the data owner's OK.** The HR export was provided for search analytics: confirm with its owner that it may be used for reminders and may sit, including rank, in the team folder. Then `python scripts\make_directory_csv.py <HR parquet> <output.csv>` and import it as *People directory (HR)* (steps in `power-automate/EINRICHTEN.md`). Delete the CSV afterwards.
+2. **Recipient list, if there is one.** Import it as *Recipient list* (columns Account, Safe, Name, Person, E-mail, Role). Groups, if used, are built in Settings › People.
+3. **Choose the rule after the SME meeting** (Settings › Rotation reminders › Recipient rule: Off, Last modifier, Owner, Both). The coverage figures in the Overview support the choice.
+4. **Set the test address** (Send all reminders to (test)) to your own address, and Recipients to *Per person*.
+5. **Run the flow manually** once the change is *Confirmed* and the digest is written.
+6. **Check**: one mail per person, one mail for the accounts without a recipient, the send log (`kind: test`) in Activity. Every mail carries `[TEST]` and "Would go to: ...".
+7. **Clear the test address** and wait for *Confirmed*.
+8. **Switch the mode to *Per person*** (if not already) and the flow on, before the first Monday that should go to people.
+
+Open checks:
+
+- Is `USERNAME` unique in the scoped CyberArk download? The tool keys an account by `USERNAME` plus platform; a handle in two safes would merge two accounts (already so in stage 1). Recipient lists stay safe through `sourceRef`.
+- Send-As rights on the team mailbox (requested in parallel); until then mails come from the flow owner's mailbox.
+- Does *Send an email (V2)* accept an empty CC? First tenant test: watch that step; the person mails carry the team mailbox in CC, the test mails an empty CC.
+- Does the import-stamp flow cope with a full directory import (tens of thousands of rows)? Test with the first real import.
 
 ### Result of the personnel-number check (2026-12-10)
 
