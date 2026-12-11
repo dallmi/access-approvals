@@ -81,7 +81,7 @@ This prototype becomes the first workflow of the **Approval Desk**, one approval
 
 Open `app/access-approvals.html` in Edge or Chrome and click **Open demo**. The demo uses invented data and nothing is saved. Good things to try:
 
-- The demo opens on **Waiting for you**: the requests the chosen person may decide, oldest first, each with **Approve** and **Reject** on the card. In the top right, set **View as \u2192 Lea Brunner** (an approver) or **Anna Keller** (an admin, who also sees what the team has to look after). Approve one request (it can be taken back for five seconds), reject another (it asks for the reason), then open **Details** to add a note or assign it.
+- The demo opens on **Waiting for you**: the requests the chosen person may decide, oldest first, each with **Approve** and **Reject** on the card. In the top right, set **View as \u2192 Lea Brunner** (an approver) or **Anna Keller** (an admin, who also sees what the team has to look after: the passwords due for rotation with the person reminded and the last reminder, and a Team block). Approve one request (it can be taken back for five seconds), reject another (it asks for the reason), then open **Details** to add a note or assign it.
 - **Search** (Ctrl K) jumps to any request, account, person or page.
 - **Import:** drag a file from `samples/` onto the page. The import assistant recognises the columns.
 - **Settings:** roles (who may approve what), people, thresholds, aliases, and **Workflows** (stages, grants, required approvals, version history, "Who could approve?").
@@ -332,6 +332,13 @@ fieldset.plain{border:0;padding:0;margin:0;min-width:0;display:grid;gap:1rem}
 .rows button{display:block;width:100%;text-align:left;background:none;border:0;padding:.5rem .25rem;cursor:pointer;color:var(--grey-6);font-size:.82rem}
 .rows button:hover{background:var(--row-alt)}
 .rows .next{display:block;font-size:.74rem;color:var(--grey-4)}
+.due h3{margin:1rem 0 .15rem}
+.due h2+h3{margin-top:0}
+.due h3 .muted{font-weight:400}
+.due .rows button{display:grid;grid-template-columns:6.5rem minmax(0,1.2fr) minmax(0,1.4fr) 8.5rem;gap:.75rem;align-items:start;padding:.55rem .25rem}
+.due .rows b{font-weight:600;color:var(--black)}
+.due .rows span{min-width:0;overflow-wrap:anywhere}
+.due p{margin-top:.25rem}
 #drawer .ctx{margin-top:0}
 /* search (Ctrl K) */
 #palette{position:fixed;inset:0;background:rgba(64,64,64,.35);display:none;z-index:70;justify-content:center;align-items:flex-start;padding:12vh 1rem}
@@ -345,7 +352,7 @@ fieldset.plain{border:0;padding:0;margin:0;min-width:0;display:grid;gap:1rem}
 #pal-list li.none{cursor:default;color:var(--grey-4)}
 #pal-list small{color:var(--grey-4);white-space:nowrap}
 @media(max-width:900px){.home{grid-template-columns:1fr}.landing .opt{flex-direction:column;align-items:flex-start}}
-@media(max-width:600px){header,main{padding-left:1rem;padding-right:1rem}header h1{white-space:normal;font-size:1.05rem}nav{padding:0 .25rem}.req{padding:.85rem 1rem}.req-head{flex-direction:column;gap:.2rem}}
+@media(max-width:600px){header,main{padding-left:1rem;padding-right:1rem}.due .rows button{grid-template-columns:1fr;gap:.2rem}header h1{white-space:normal;font-size:1.05rem}nav{padding:0 .25rem}.req{padding:.85rem 1rem}.req-head{flex-direction:column;gap:.2rem}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.acts.done .bar{animation:none}}
 #toast{position:fixed;bottom:1rem;left:50%;transform:translateX(-50%);background:var(--grey-6);color:var(--white);padding:.5rem 1rem;font-size:.8rem;border-radius:var(--radius);opacity:0;transition:opacity .2s;z-index:60;pointer-events:none}
 #toast.on{opacity:1}
@@ -3811,21 +3818,66 @@ function teamRows(mine) {
   const rows = [], s = cfg.settings, skip = new Set(mine.map(i => i.key));
   openRequests().filter(r => isOld(r) && !skip.has(r.key) && ['none', 'partial', 'sent'].includes(r.local.state)).sort(byAge).slice(0, 5)
     .forEach(r => rows.push({ a: 'open', key: r.key, text: reqTitle(r), next: `${ageText(r)} \u00b7 ${r.local.state === 'sent' ? 'with the approvers in Teams/Outlook' : 'waits for ' + (r.roles.map(x => x.name).join(', ') || 'nobody: no role matches')}` }));
-  const over = view.rotations.filter(r => r.bucket === 'overdue').length, exp = view.access.filter(a => a.bucket === 'expired').length;
-  if (over) rows.push({ a: 'goto', tab: 'rotations', preset: 'b:overdue', text: `${plural(over, 'rotation')} overdue`, next: 'Credentials past their due date' });
+  const exp = view.access.filter(a => a.bucket === 'expired').length;
   if (exp) rows.push({ a: 'goto', tab: 'access', preset: 'b:expired', text: `${plural(exp, 'access entry', 'access entries')} expired`, next: 'People who still hold access past its end date' });
+  shrunkImports().forEach(x => rows.push({ a: 'tab', tab: 'import', text: `${x.name} lost ${x.removed} of ${plural(x.before, 'account')}`, next: 'Compared with the import before \u00b7 check that the export was complete' }));
   view.sources.filter(x => x.stale).forEach(x => rows.push({ a: 'tab', tab: 'import', text: `${x.src.name} needs a fresh export`, next: x.latest ? `Last import ${ago(x.latest.importedAt)} \u00b7 stale after ${plural(Number(x.src.staleAfterDays || s.staleAfterDays), 'day')}` : 'Never imported' }));
   return rows;
 }
 const rowButton = r => `<li><button data-action="${r.a}" ${r.key ? `data-key="${esc(r.key)}"` : \''} ${r.tab ? `data-tab="${r.tab}"` : \''} data-preset="${esc(r.preset || \'')}"><span>${esc(r.text)}</span><span class="next">${esc(r.next)}</span></button></li>`;
 
+/* ---------- rotations on the home screen: what is due, who answers for it, when it was last reminded ---------- */
+const DUE_SHOWN = 5, SHRUNK_SHARE = 0.2, SHRUNK_MIN = 3;
+const DUE_BUCKETS = ['overdue', 'week', 'month'];
+const dueLabel = b => b === 'overdue' ? 'Overdue' : `Due within ${plural(Number(cfg.settings[b === 'week' ? 'warnDays' : 'dueSoonDays']), 'day')}`;
+// Admins and Importers look after every account; everybody else sees the accounts assigned to them.
+function homeRotations(person) {
+  const team = coordinator();
+  const due = view.rotations.filter(r => DUE_BUCKETS.includes(r.bucket) && (team || (!!person && !!r.assigned && r.assigned.id === person.id)))
+    .sort((a, b) => a.daysLeft - b.daysLeft || String(a.accountName).localeCompare(String(b.accountName)));
+  return { team, due };
+}
+// A rotation export that lost a large share of its accounts against the import before: exports are capped at a row
+// limit, so an unscoped download comes in incomplete. Accounts do not leave the vault when their password is rotated.
+function shrunkImports() {
+  return view.sources.filter(x => x.src.kind === 'rotation' && x.prev && view.diffs[x.src.id]).map(x => ({ name: x.src.name, removed: view.diffs[x.src.id].removed, before: recordList(x.prev).length }))
+    .filter(x => x.removed >= SHRUNK_MIN && x.removed >= x.before * SHRUNK_SHARE);
+}
+// the account's owner: the person behind the personnel number in the vault object name, else the export's owner column
+const ownerName = it => { const p = directoryOf(view).get(ownerGpnOf(it.sourceRef)); return (p && p.name) || String(it.owner || \'').trim(); };
+function dueRow(it) {
+  const r = resolveRecipients(cfg, view, it), names = r.to.map(p => p.name || p.email), owner = ownerName(it), last = lastRemindedOf(it);
+  const who = names.length ? names.slice(0, 2).join(', ') + (names.length > 2 ? ` +${names.length - 2}` : \'') : 'Team mailbox';
+  const how = names.length ? { hand: 'set by hand', list: 'from the recipient list', rule: r.rule === 'owner' ? 'owner' : 'last modifier' }[r.via] : 'no person found';
+  const more = [how, owner && !names.includes(owner) ? `owner ${owner}` : \'', r.cc.length ? `copy to ${r.cc.map(p => p.name || p.email).join(', ')}` : \''].filter(Boolean).join(' \u00b7 ');
+  return `<li><button data-action="open" data-key="${esc(it.key)}">
+    <span data-col="due">${bucketPill(it.bucket, it.daysLeft)}</span>
+    <span data-col="account"><b>${esc(it.accountName)}</b><span class="next">${esc([it.platform, it.safe].filter(Boolean).join(' \u00b7 ') || '\u2014')}</span></span>
+    <span data-col="people">${esc(who)}<span class="next">${esc(more)}</span></span>
+    <span data-col="reminded">${last ? 'Reminded ' + fmtDate(last) : 'Not reminded yet'}</span>
+  </button></li>`;
+}
+function dueCard(rot) {
+  if (!rot.due.length) return \'';
+  const groups = DUE_BUCKETS.map(b => [b, rot.due.filter(r => r.bucket === b)]).filter(([, l]) => l.length);
+  const mode = cfg.settings.reminderRecipients === 'person' ? 'Reminders go to the people shown' : 'Reminders go to the team mailbox';
+  return `<section class="card due" aria-label="Passwords to rotate"><h2>Passwords to rotate <small>${rot.team ? esc(mode) : 'assigned to you'}</small></h2>
+    ${groups.map(([b, l]) => `<h3 data-bucket="${b}">${esc(dueLabel(b))} <span class="muted">\u00b7 ${l.length}</span></h3>
+      <ul class="rows">${l.slice(0, DUE_SHOWN).map(dueRow).join(\'')}</ul>
+      ${l.length > DUE_SHOWN ? `<p><button class="btn link" data-action="goto" data-tab="rotations" data-preset="b:${b}">Show all ${l.length} in Rotations</button></p>` : \''}`).join(\'')}
+  </section>`;
+}
+
 function vHome() {
   if (!view.sources.length) return `<div class="card"><h2>Welcome</h2><p>No data yet. Start in <button class="btn link" data-action="tab" data-tab="import">Import</button>: drop the export of a source tool. Then add your team and roles in <button class="btn link" data-action="tab" data-tab="settings">Settings</button>.</p></div>`;
   const w = whoState(), person = me(), queue = homeQueue(person), open = openRequests().length;
   const toSend = queue.filter(notSent).length, n = queue.length;
+  const rot = homeRotations(person), hasRequests = view.sources.some(x => x.src.kind === 'request');
   let title, lead = \'';
   if (n && toSend === n) title = `${plural(n, 'request')} ${n === 1 ? 'is' : 'are'} not with the approvers yet`;
   else if (n) title = `${plural(n, 'request')} ${n === 1 ? 'waits' : 'wait'} for ${toSend ? 'you' : 'your decision'}`;
+  else if (rot.due.length) title = `${plural(rot.due.length, 'password')} ${rot.due.length === 1 ? 'is' : 'are'} due for rotation`;
+  else if (rot.team && view.rotations.length && !hasRequests) title = `No password is due within ${plural(Number(cfg.settings.dueSoonDays), 'day')}`;
   else if (flowMode()) title = 'Every open request is with the approvers';
   else if (person) title = 'Nothing waits for your decision';
   else if (w.kind === 'unlisted') { title = 'You are not on the team list yet'; lead = `Your sign-in ${esc(w.email)} is confirmed, but no person carries this address. ${canConfigure() ? 'Add yourself in <button class="btn link" data-action="tab" data-tab="settings">Settings</button>.' : 'Ask an admin to add you in Settings \u203a People.'}`; }
@@ -3841,6 +3893,7 @@ function vHome() {
       <h1 class="page-title">${esc(title)}</h1>${lead ? `<p class="subtitle">${lead}</p>` : \''}
       ${shown.map(reqCard).join(\'')}
       ${queue.length > shown.length ? `<p><button class="btn link" data-action="tab" data-tab="requests">Show all ${queue.length} in Requests</button></p>` : \''}
+      ${dueCard(rot)}
     </section>
     ${side ? `<aside class="side" aria-label="Follow-ups">${side}</aside>` : \''}
   </div>`;
@@ -6789,6 +6842,7 @@ Stage 1 is built (Plan 5, Tasks 1-5, 2026-12-10). What the tool does with the Cy
 - **Digest key `rotationReminders`**: mode `team`, `teamMailbox`, `leadDays`, `freshUntil` (latest import date + 14 days, the oldest of all feeding sources), `feedingSources`, `groups` by safe in safe order, and the flat `accounts`.
 - **Weekly flow** `power-automate/rotation-reminder-flow.md` (definition `power-automate/definitions/rotation-reminder.json`): every Monday one mail to the team mailbox, grouped by safe, with safe, account, due date and days left or overdue, CyberArk's own `RotationComplianceStatus` shown as is. Without a team mailbox it falls back to the digest's `teamEmails`. From a stale import it sends a warning to the team instead of reminders.
 - **Send log**: the flow writes a `reminder_sent` event per mail; it shows in Activity and fills Last reminded. While reminders are on hold, the tool shows a banner on the home screen of admins and Importers.
+- **Home screen** (R8, the team's view): admins and Importers see *Passwords to rotate* on the home screen: the accounts that are overdue, due within 7 days and due within 30 days (the limits come from the settings), at most five per group with a link to the filtered Rotations tab. Each row shows the days left or overdue, account, platform and safe, the person the reminder resolves to and how (set by hand, recipient list, last modifier or owner; else the team mailbox), the owner (shown, not mailed unless the rule says so), copies, and the date of the last reminder. A row opens the account panel. Other people see only the accounts assigned to them. The Team block also warns when a rotation export lost a fifth or more of its accounts (at least three) against the import before, which is how an unscoped, capped download shows.
 - Reminder cadence and stop rule: first reminder at the lead time, then every Monday, also while overdue, until the next import shows a new due date.
 
 An invented sample with the 26 catalogue columns is in `samples/sample-vault-rotations.csv`. The browser test `stage 1 end to end with the sample` imports it with the filter `Team equals Social Media` (an example value; the real one comes from the export), `SAFE starts with SM-`, `Deleted is no / false / empty` and checks the digest.

@@ -121,21 +121,66 @@ function teamRows(mine) {
   const rows = [], s = cfg.settings, skip = new Set(mine.map(i => i.key));
   openRequests().filter(r => isOld(r) && !skip.has(r.key) && ['none', 'partial', 'sent'].includes(r.local.state)).sort(byAge).slice(0, 5)
     .forEach(r => rows.push({ a: 'open', key: r.key, text: reqTitle(r), next: `${ageText(r)} · ${r.local.state === 'sent' ? 'with the approvers in Teams/Outlook' : 'waits for ' + (r.roles.map(x => x.name).join(', ') || 'nobody: no role matches')}` }));
-  const over = view.rotations.filter(r => r.bucket === 'overdue').length, exp = view.access.filter(a => a.bucket === 'expired').length;
-  if (over) rows.push({ a: 'goto', tab: 'rotations', preset: 'b:overdue', text: `${plural(over, 'rotation')} overdue`, next: 'Credentials past their due date' });
+  const exp = view.access.filter(a => a.bucket === 'expired').length;
   if (exp) rows.push({ a: 'goto', tab: 'access', preset: 'b:expired', text: `${plural(exp, 'access entry', 'access entries')} expired`, next: 'People who still hold access past its end date' });
+  shrunkImports().forEach(x => rows.push({ a: 'tab', tab: 'import', text: `${x.name} lost ${x.removed} of ${plural(x.before, 'account')}`, next: 'Compared with the import before · check that the export was complete' }));
   view.sources.filter(x => x.stale).forEach(x => rows.push({ a: 'tab', tab: 'import', text: `${x.src.name} needs a fresh export`, next: x.latest ? `Last import ${ago(x.latest.importedAt)} · stale after ${plural(Number(x.src.staleAfterDays || s.staleAfterDays), 'day')}` : 'Never imported' }));
   return rows;
 }
 const rowButton = r => `<li><button data-action="${r.a}" ${r.key ? `data-key="${esc(r.key)}"` : ''} ${r.tab ? `data-tab="${r.tab}"` : ''} data-preset="${esc(r.preset || '')}"><span>${esc(r.text)}</span><span class="next">${esc(r.next)}</span></button></li>`;
 
+/* ---------- rotations on the home screen: what is due, who answers for it, when it was last reminded ---------- */
+const DUE_SHOWN = 5, SHRUNK_SHARE = 0.2, SHRUNK_MIN = 3;
+const DUE_BUCKETS = ['overdue', 'week', 'month'];
+const dueLabel = b => b === 'overdue' ? 'Overdue' : `Due within ${plural(Number(cfg.settings[b === 'week' ? 'warnDays' : 'dueSoonDays']), 'day')}`;
+// Admins and Importers look after every account; everybody else sees the accounts assigned to them.
+function homeRotations(person) {
+  const team = coordinator();
+  const due = view.rotations.filter(r => DUE_BUCKETS.includes(r.bucket) && (team || (!!person && !!r.assigned && r.assigned.id === person.id)))
+    .sort((a, b) => a.daysLeft - b.daysLeft || String(a.accountName).localeCompare(String(b.accountName)));
+  return { team, due };
+}
+// A rotation export that lost a large share of its accounts against the import before: exports are capped at a row
+// limit, so an unscoped download comes in incomplete. Accounts do not leave the vault when their password is rotated.
+function shrunkImports() {
+  return view.sources.filter(x => x.src.kind === 'rotation' && x.prev && view.diffs[x.src.id]).map(x => ({ name: x.src.name, removed: view.diffs[x.src.id].removed, before: recordList(x.prev).length }))
+    .filter(x => x.removed >= SHRUNK_MIN && x.removed >= x.before * SHRUNK_SHARE);
+}
+// the account's owner: the person behind the personnel number in the vault object name, else the export's owner column
+const ownerName = it => { const p = directoryOf(view).get(ownerGpnOf(it.sourceRef)); return (p && p.name) || String(it.owner || '').trim(); };
+function dueRow(it) {
+  const r = resolveRecipients(cfg, view, it), names = r.to.map(p => p.name || p.email), owner = ownerName(it), last = lastRemindedOf(it);
+  const who = names.length ? names.slice(0, 2).join(', ') + (names.length > 2 ? ` +${names.length - 2}` : '') : 'Team mailbox';
+  const how = names.length ? { hand: 'set by hand', list: 'from the recipient list', rule: r.rule === 'owner' ? 'owner' : 'last modifier' }[r.via] : 'no person found';
+  const more = [how, owner && !names.includes(owner) ? `owner ${owner}` : '', r.cc.length ? `copy to ${r.cc.map(p => p.name || p.email).join(', ')}` : ''].filter(Boolean).join(' · ');
+  return `<li><button data-action="open" data-key="${esc(it.key)}">
+    <span data-col="due">${bucketPill(it.bucket, it.daysLeft)}</span>
+    <span data-col="account"><b>${esc(it.accountName)}</b><span class="next">${esc([it.platform, it.safe].filter(Boolean).join(' · ') || '—')}</span></span>
+    <span data-col="people">${esc(who)}<span class="next">${esc(more)}</span></span>
+    <span data-col="reminded">${last ? 'Reminded ' + fmtDate(last) : 'Not reminded yet'}</span>
+  </button></li>`;
+}
+function dueCard(rot) {
+  if (!rot.due.length) return '';
+  const groups = DUE_BUCKETS.map(b => [b, rot.due.filter(r => r.bucket === b)]).filter(([, l]) => l.length);
+  const mode = cfg.settings.reminderRecipients === 'person' ? 'Reminders go to the people shown' : 'Reminders go to the team mailbox';
+  return `<section class="card due" aria-label="Passwords to rotate"><h2>Passwords to rotate <small>${rot.team ? esc(mode) : 'assigned to you'}</small></h2>
+    ${groups.map(([b, l]) => `<h3 data-bucket="${b}">${esc(dueLabel(b))} <span class="muted">· ${l.length}</span></h3>
+      <ul class="rows">${l.slice(0, DUE_SHOWN).map(dueRow).join('')}</ul>
+      ${l.length > DUE_SHOWN ? `<p><button class="btn link" data-action="goto" data-tab="rotations" data-preset="b:${b}">Show all ${l.length} in Rotations</button></p>` : ''}`).join('')}
+  </section>`;
+}
+
 function vHome() {
   if (!view.sources.length) return `<div class="card"><h2>Welcome</h2><p>No data yet. Start in <button class="btn link" data-action="tab" data-tab="import">Import</button>: drop the export of a source tool. Then add your team and roles in <button class="btn link" data-action="tab" data-tab="settings">Settings</button>.</p></div>`;
   const w = whoState(), person = me(), queue = homeQueue(person), open = openRequests().length;
   const toSend = queue.filter(notSent).length, n = queue.length;
+  const rot = homeRotations(person), hasRequests = view.sources.some(x => x.src.kind === 'request');
   let title, lead = '';
   if (n && toSend === n) title = `${plural(n, 'request')} ${n === 1 ? 'is' : 'are'} not with the approvers yet`;
   else if (n) title = `${plural(n, 'request')} ${n === 1 ? 'waits' : 'wait'} for ${toSend ? 'you' : 'your decision'}`;
+  else if (rot.due.length) title = `${plural(rot.due.length, 'password')} ${rot.due.length === 1 ? 'is' : 'are'} due for rotation`;
+  else if (rot.team && view.rotations.length && !hasRequests) title = `No password is due within ${plural(Number(cfg.settings.dueSoonDays), 'day')}`;
   else if (flowMode()) title = 'Every open request is with the approvers';
   else if (person) title = 'Nothing waits for your decision';
   else if (w.kind === 'unlisted') { title = 'You are not on the team list yet'; lead = `Your sign-in ${esc(w.email)} is confirmed, but no person carries this address. ${canConfigure() ? 'Add yourself in <button class="btn link" data-action="tab" data-tab="settings">Settings</button>.' : 'Ask an admin to add you in Settings › People.'}`; }
@@ -151,6 +196,7 @@ function vHome() {
       <h1 class="page-title">${esc(title)}</h1>${lead ? `<p class="subtitle">${lead}</p>` : ''}
       ${shown.map(reqCard).join('')}
       ${queue.length > shown.length ? `<p><button class="btn link" data-action="tab" data-tab="requests">Show all ${queue.length} in Requests</button></p>` : ''}
+      ${dueCard(rot)}
     </section>
     ${side ? `<aside class="side" aria-label="Follow-ups">${side}</aside>` : ''}
   </div>`;

@@ -189,6 +189,8 @@ For Access Approvals the same screen shows its one decide stage with the role ma
 
 **Who sits in front of the tool** (added 2026-12-09). The tool opens on the queue of the person using it ("Waiting for you"), so it has to know that person without a login. It takes the sign-in from the stamps of the files this browser wrote; a browser with no file of its own in the folder writes one marker event (`sign_in_check`, no effect on state) to get a stamp. The confirmed sign-in is remembered per browser and workspace, so the wait of one stamp happens once, not after every restart. This recognition only drives the display (queue, name in the header, read-only settings); it grants nothing, because every decision and configuration change is still judged by its own stamp. Before the first confirmation "You are" remains as a preview label. Details: `docs/data-model.md`.
 
+**Rotations on the home screen** (added 2026-12-11, for use case 1). Below the requests, admins and Importers see *Passwords to rotate*: due accounts by bucket (overdue, within the warning days, within the due-soon days), each with the person the reminder resolves to, the owner and the last reminder; everybody else sees only accounts assigned to them. Nothing is decided there: a row opens the account panel. When no request waits, the rotations are the page's headline. Details: `docs/use-cases/social-media-password-rotation.md`.
+
 **Residual risk.** Whoever owns the flow's account could write stamps. Acceptable and documented for the PoC; for operation the flow runs under a dedicated service account, or the check moves to the later server with its own sign-in.
 
 ### 5.7 Commands (shared by UI and MCP)

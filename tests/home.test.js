@@ -96,6 +96,49 @@ const FOLDER = 'hometest', ANNA = 'anna@example.com', LEA = 'lea@example.com';
   assert.ok((await text(d, '.side')).includes('Team'), 'team block for the admin');
   assert.ok((await text(d, '.side')).includes('needs a fresh export'), 'stale import in the team block');
   await d.screenshot({ path: 'h-home-admin.png', fullPage: true });
+
+  // ---- passwords to rotate (use case 1): due accounts by bucket, the people per account, the last reminder ----
+  {
+    const due = () => text(d, '.due');
+    assert.ok(await d.$('.queue .due'), 'an admin sees the passwords to rotate, below the requests');
+    assert.deepEqual(await d.$$eval('.due h3', h => h.map(x => x.dataset.bucket)), ['overdue', 'week', 'month'], 'most urgent bucket first');
+    assert.ok(/Overdue · \d+/.test(await due()) && /Due within 7 days · \d+/.test(await due()) && /Due within 30 days · \d+/.test(await due()), 'each bucket with its count');
+    assert.ok((await d.$$eval('.due ul', l => l.map(u => u.children.length))).every(n => n >= 1 && n <= 5), 'at most five accounts per bucket');
+    assert.ok((await due()).includes('Reminders go to the team mailbox'), 'how reminders travel is said once, not per row');
+    const cells = await d.$eval('.due li button', b => [...b.children].map(c => c.dataset.col + '=' + c.innerText.replace(/\s*\n\s*/g, ' / ')));
+    assert.equal(cells.length, 4, 'due, account, people, last reminder: ' + cells.join(' | '));
+    assert.ok(/^due=\d+ d overdue$/.test(cells[0]), cells[0]);
+    assert.ok(/^account=\S+ \/ \S+/.test(cells[1]), 'account with its platform: ' + cells[1]);
+    assert.ok(/^people=Team mailbox \/ no person found · owner \S+/.test(cells[2]), 'nobody found: the team mailbox, and the owner is shown: ' + cells[2]);
+    assert.equal(cells[3], 'reminded=Not reminded yet');
+    assert.ok(!/rotations? overdue/.test(await text(d, '.side')), 'overdue rotations are not repeated in the team block');
+    assert.ok(!/NaN|undefined|null/.test(await due()), 'no NaN/undefined/null');
+    // the row opens the account; a recipient set there shows on the home screen
+    const firstKey = await d.$eval('.due li button', b => b.dataset.key);
+    await d.click('.due li button');
+    assert.equal(await d.$eval('#drawer', e => e.dataset.key), firstKey, 'the row opens its account');
+    await d.fill('#rcpt-input', 'lena.brandt@example.com'); await d.waitForTimeout(150); await d.keyboard.press('Enter'); await d.waitForTimeout(300);
+    await d.click('[data-action=closeDrawer]');
+    const people = await text(d, `.due li button[data-key="${firstKey}"] [data-col=people]`);
+    assert.ok(people.includes('lena.brandt@example.com') && people.includes('set by hand') && people.includes('owner'), 'a person set by hand, and still the owner: ' + people);
+    // more than five in a bucket: one link to the Rotations tab, filtered to that bucket
+    await d.click('.due [data-action=goto][data-preset="b:month"]');
+    assert.equal(await d.$eval('nav button.active', e => e.dataset.tab), 'rotations');
+    assert.equal(await d.$eval('#f-rotations-b', e => e.value), 'month', 'the Rotations tab opens filtered to the bucket');
+    await d.click('nav [data-tab=home]');
+    // an approver without Admin or Importer is not shown the team's rotations …
+    await d.selectOption('[data-change=me]', 'p-lea');
+    assert.equal(await count(d, '.due'), 0, 'Lea: no rotations on her home screen');
+    // … only an account assigned to her
+    await d.selectOption('[data-change=me]', 'p-anna');
+    await d.click('.due li button'); await d.selectOption('[data-change=assign]', 'p-jon'); await d.waitForTimeout(300); await d.click('[data-action=closeDrawer]');
+    await d.selectOption('[data-change=me]', 'p-jon');
+    assert.equal(await count(d, '.due li'), 1, 'Jon sees the one account assigned to him');
+    assert.ok((await due()).includes('assigned to you'));
+    assert.equal(await text(d, '.page-title'), '1 password is due for rotation', 'no request waits for Jon: the rotation is the headline');
+    await d.selectOption('[data-change=me]', 'p-anna');
+    await d.click('.due li button'); await d.selectOption('[data-change=assign]', ''); await d.waitForTimeout(300); await d.click('[data-action=closeDrawer]');
+  }
   await d.selectOption('[data-change=me]', 'p-jon');
   assert.equal(await text(d, '.page-title'), 'Nothing waits for your decision');
   assert.equal(await count(d, '.req'), 0);
@@ -105,6 +148,36 @@ const FOLDER = 'hometest', ANNA = 'anna@example.com', LEA = 'lea@example.com';
   await d.setViewportSize({ width: 390, height: 844 });
   assert.ok(await d.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no horizontal overflow at 390 px');
   await d.screenshot({ path: 'h-home-390.png', fullPage: true });
+
+  // ---- a workspace with rotations only (the first use case), and an export that came in incomplete ----
+  {
+    const r = await browser.newPage({ viewport: { width: 1360, height: 900 } }); watch(r, 'demo-rotations');
+    await r.goto('file://' + APP + '#golden'); await r.click('[data-action=demo]'); await r.selectOption('[data-change=me]', 'p-anna');
+    // remove every source that is not a rotation export
+    await r.click('nav [data-tab=import]');
+    for (;;) {
+      const row = await r.$('#view tr:has([data-action=removeSource]):not(:has-text("Rotation"))');
+      if (!row) break;
+      await (await row.$('[data-action=removeSource]')).click(); await r.click('[data-action=modalYes]'); await r.waitForTimeout(200);
+    }
+    assert.ok(await r.evaluate(() => window.__aa.view().sources.every(x => x.src.kind === 'rotation')), 'only rotation sources are left');
+    await r.click('nav [data-tab=home]');
+    assert.ok(/^\d+ passwords are due for rotation$/.test(await text(r, '.page-title')), 'the rotations are the headline: ' + await text(r, '.page-title'));
+    assert.equal(await count(r, '.req'), 0);
+    await r.screenshot({ path: 'h-home-rotations.png', fullPage: true });
+    // nothing due: say so, with the horizon
+    await r.evaluate(() => { window.__aa.data.imports.forEach(i => (i.records || []).forEach(x => { x.nextDue = '2099-01-01'; })); window.__aa.refresh(); });
+    assert.equal(await text(r, '.page-title'), 'No password is due within 30 days');
+    assert.equal(await count(r, '.due'), 0);
+    // a new import with far fewer accounts than the one before: the team block says so
+    await r.evaluate(() => {
+      const last = window.__aa.data.imports.filter(i => i.kind === 'rotation').pop();
+      window.__aa.data.imports.push({ ...last, id: last.id + '-cut', importedAt: new Date().toISOString(), records: last.records.slice(0, Math.ceil(last.records.length / 2)), rowCount: Math.ceil(last.records.length / 2) });
+      window.__aa.refresh();
+    });
+    assert.ok(/lost \d+ of \d+ accounts/.test(await text(r, '.side')), 'an export that lost many accounts is flagged: ' + await text(r, '.side'));
+    await r.close();
+  }
 
   // ================= folder: who sits here =================
   const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });

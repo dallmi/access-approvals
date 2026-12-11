@@ -54,7 +54,7 @@ This prototype becomes the first workflow of the **Approval Desk**, one approval
 
 Open `app/access-approvals.html` in Edge or Chrome and click **Open demo**. The demo uses invented data and nothing is saved. Good things to try:
 
-- The demo opens on **Waiting for you**: the requests the chosen person may decide, oldest first, each with **Approve** and **Reject** on the card. In the top right, set **View as → Lea Brunner** (an approver) or **Anna Keller** (an admin, who also sees what the team has to look after). Approve one request (it can be taken back for five seconds), reject another (it asks for the reason), then open **Details** to add a note or assign it.
+- The demo opens on **Waiting for you**: the requests the chosen person may decide, oldest first, each with **Approve** and **Reject** on the card. In the top right, set **View as → Lea Brunner** (an approver) or **Anna Keller** (an admin, who also sees what the team has to look after: the passwords due for rotation with the person reminded and the last reminder, and a Team block). Approve one request (it can be taken back for five seconds), reject another (it asks for the reason), then open **Details** to add a note or assign it.
 - **Search** (Ctrl K) jumps to any request, account, person or page.
 - **Import:** drag a file from `samples/` onto the page. The import assistant recognises the columns.
 - **Settings:** roles (who may approve what), people, thresholds, aliases, and **Workflows** (stages, grants, required approvals, version history, "Who could approve?").

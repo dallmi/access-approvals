@@ -149,6 +149,13 @@ fieldset.plain{border:0;padding:0;margin:0;min-width:0;display:grid;gap:1rem}
 .rows button{display:block;width:100%;text-align:left;background:none;border:0;padding:.5rem .25rem;cursor:pointer;color:var(--grey-6);font-size:.82rem}
 .rows button:hover{background:var(--row-alt)}
 .rows .next{display:block;font-size:.74rem;color:var(--grey-4)}
+.due h3{margin:1rem 0 .15rem}
+.due h2+h3{margin-top:0}
+.due h3 .muted{font-weight:400}
+.due .rows button{display:grid;grid-template-columns:6.5rem minmax(0,1.2fr) minmax(0,1.4fr) 8.5rem;gap:.75rem;align-items:start;padding:.55rem .25rem}
+.due .rows b{font-weight:600;color:var(--black)}
+.due .rows span{min-width:0;overflow-wrap:anywhere}
+.due p{margin-top:.25rem}
 #drawer .ctx{margin-top:0}
 /* search (Ctrl K) */
 #palette{position:fixed;inset:0;background:rgba(64,64,64,.35);display:none;z-index:70;justify-content:center;align-items:flex-start;padding:12vh 1rem}
@@ -162,7 +169,7 @@ fieldset.plain{border:0;padding:0;margin:0;min-width:0;display:grid;gap:1rem}
 #pal-list li.none{cursor:default;color:var(--grey-4)}
 #pal-list small{color:var(--grey-4);white-space:nowrap}
 @media(max-width:900px){.home{grid-template-columns:1fr}.landing .opt{flex-direction:column;align-items:flex-start}}
-@media(max-width:600px){header,main{padding-left:1rem;padding-right:1rem}header h1{white-space:normal;font-size:1.05rem}nav{padding:0 .25rem}.req{padding:.85rem 1rem}.req-head{flex-direction:column;gap:.2rem}}
+@media(max-width:600px){header,main{padding-left:1rem;padding-right:1rem}.due .rows button{grid-template-columns:1fr;gap:.2rem}header h1{white-space:normal;font-size:1.05rem}nav{padding:0 .25rem}.req{padding:.85rem 1rem}.req-head{flex-direction:column;gap:.2rem}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.acts.done .bar{animation:none}}
 #toast{position:fixed;bottom:1rem;left:50%;transform:translateX(-50%);background:var(--grey-6);color:var(--white);padding:.5rem 1rem;font-size:.8rem;border-radius:var(--radius);opacity:0;transition:opacity .2s;z-index:60;pointer-events:none}
 #toast.on{opacity:1}
