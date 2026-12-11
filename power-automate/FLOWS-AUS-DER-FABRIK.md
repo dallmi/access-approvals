@@ -12,6 +12,8 @@ Statt jeden Flow nach den Anleitungen in diesem Ordner von Hand zu bauen, erzeug
 | Approval Desk - weekday reminder | werktags 8 Uhr eine E-Mail aus `state/digest.json` | SharePoint, Office 365 Outlook |
 | Approval Desk - weekly rotation reminder | montags 8 Uhr eine E-Mail an das Team-Postfach mit den fälligen Passwort-Rotationen (oder eine Warnung, wenn die Exporte zu alt sind); schreibt je Versand ein `reminder_sent`-Ereignis nach `events/` | SharePoint, Office 365 Outlook |
 
+**Erst ausprobieren, ob Erinnerungs-Mails überhaupt ankommen?** Der Wegwerf-Flow aus `TEST-ERINNERUNG.md` braucht weder Daten-Ordner noch Tool, nur die Outlook-Verbindung.
+
 Fachliche Regeln und was der Tool mit den Ergebnissen macht: `identity-stamp-flow.md`, `approval-flow.md`, `reminder-flow.md`, `rotation-reminder-flow.md`. Die Definitionen in `definitions/` entsprechen deren Bautabellen.
 
 ## Einmal vorher (etwa 15 Minuten)

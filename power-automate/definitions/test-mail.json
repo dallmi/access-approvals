@@ -1,0 +1,224 @@
+{
+  "displayName": "ZZ Test - reminder mail every 5 minutes",
+  "connectionReferences": [
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_office365",
+      "source": "Embedded"
+    }
+  ],
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+      "$connections": {
+        "defaultValue": {},
+        "type": "Object"
+      },
+      "$authentication": {
+        "defaultValue": {},
+        "type": "SecureObject"
+      }
+    },
+    "triggers": {
+      "Every_5_minutes": {
+        "type": "Recurrence",
+        "recurrence": {
+          "frequency": "Minute",
+          "interval": 5
+        }
+      }
+    },
+    "actions": {
+      "Before_stop_time": {
+        "type": "If",
+        "expression": "@less(ticks(utcNow()), ticks('__STOP_AT__'))",
+        "actions": {
+          "Today": {
+            "type": "Compose",
+            "inputs": "@utcNow('yyyy-MM-dd')",
+            "runAfter": {}
+          },
+          "R": {
+            "type": "Compose",
+            "inputs": {
+              "leadDays": 30,
+              "accounts": [
+                {
+                  "key": "demo-1",
+                  "safe": "SM-DEMO-01",
+                  "account": "demo_overdue",
+                  "platform": "LinkedIn",
+                  "nextDue": "@{addDays(utcNow(), -3, 'yyyy-MM-dd')}",
+                  "status": "Expired"
+                },
+                {
+                  "key": "demo-2",
+                  "safe": "SM-DEMO-02",
+                  "account": "demo_in_10_days",
+                  "platform": "Instagram",
+                  "nextDue": "@{addDays(utcNow(), 10, 'yyyy-MM-dd')}",
+                  "status": "Not Expiring Yet"
+                },
+                {
+                  "key": "demo-3",
+                  "safe": null,
+                  "account": "demo_in_30_days_no_safe",
+                  "platform": "X",
+                  "nextDue": "@{addDays(utcNow(), 30, 'yyyy-MM-dd')}",
+                  "status": "Not Expiring Yet"
+                },
+                {
+                  "key": "demo-4",
+                  "safe": "SM-DEMO-04",
+                  "account": "demo_in_31_days",
+                  "platform": "TikTok",
+                  "nextDue": "@{addDays(utcNow(), 31, 'yyyy-MM-dd')}",
+                  "status": "Not Expiring Yet"
+                },
+                {
+                  "key": "demo-5",
+                  "safe": "SM-DEMO-05",
+                  "account": "demo_without_date",
+                  "platform": "WeChat",
+                  "nextDue": null,
+                  "status": "Unknown"
+                }
+              ]
+            },
+            "runAfter": {
+              "Today": [
+                "Succeeded"
+              ]
+            }
+          },
+          "All": {
+            "type": "Select",
+            "runAfter": {
+              "R": [
+                "Succeeded"
+              ]
+            },
+            "inputs": {
+              "from": "@coalesce(outputs('R')?['accounts'], json('[]'))",
+              "select": {
+                "Key": "@item()?['key']",
+                "Safe": "@coalesce(item()?['safe'], 'No safe')",
+                "Account": "@item()?['account']",
+                "Platform": "@item()?['platform']",
+                "Due": "@item()?['nextDue']",
+                "Days left": "@if(empty(item()?['nextDue']), 9999, div(sub(ticks(item()?['nextDue']), ticks(outputs('Today'))), 864000000000))",
+                "Status": "@item()?['status']"
+              }
+            }
+          },
+          "Due": {
+            "type": "Query",
+            "runAfter": {
+              "All": [
+                "Succeeded"
+              ]
+            },
+            "inputs": {
+              "from": "@body('All')",
+              "where": "@lessOrEquals(item()?['Days left'], outputs('R')?['leadDays'])"
+            }
+          },
+          "Anything_due": {
+            "type": "If",
+            "expression": {
+              "and": [
+                {
+                  "greater": [
+                    "@length(body('Due'))",
+                    0
+                  ]
+                }
+              ]
+            },
+            "actions": {
+              "Table_due": {
+                "type": "Table",
+                "runAfter": {},
+                "inputs": {
+                  "from": "@body('Due')",
+                  "format": "HTML",
+                  "columns": [
+                    {
+                      "header": "Safe",
+                      "value": "@item()?['Safe']"
+                    },
+                    {
+                      "header": "Account",
+                      "value": "@item()?['Account']"
+                    },
+                    {
+                      "header": "Platform",
+                      "value": "@item()?['Platform']"
+                    },
+                    {
+                      "header": "Due",
+                      "value": "@item()?['Due']"
+                    },
+                    {
+                      "header": "Days left (negative = overdue)",
+                      "value": "@item()?['Days left']"
+                    },
+                    {
+                      "header": "Status",
+                      "value": "@item()?['Status']"
+                    }
+                  ]
+                }
+              },
+              "DueKeys": {
+                "type": "Select",
+                "runAfter": {
+                  "Table_due": [
+                    "Succeeded"
+                  ]
+                },
+                "inputs": {
+                  "from": "@body('Due')",
+                  "select": "@item()?['Key']"
+                }
+              },
+              "Send_test_mail": {
+                "type": "OpenApiConnection",
+                "inputs": {
+                  "host": {
+                    "connectionReferenceName": "shared_office365",
+                    "connectionName": "shared_office365",
+                    "operationId": "SendEmailV2",
+                    "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                  },
+                  "parameters": {
+                    "emailMessage/To": "__TEST_TO__",
+                    "emailMessage/Subject": "[TEST] Password rotations due: @{length(body('Due'))} account(s)",
+                    "emailMessage/Body": "<p><b>Test of the automatic reminder mail.</b> Power Automate sent this on its own, run @{workflow()?['run']?['name']} at @{utcNow()} (UTC). It repeats every 5 minutes until __STOP_AT__ (UTC) and then stops by itself; turn it off sooner under My flows.</p><p>Demo data, no real accounts. Expected: 3 rows (days left -3, 10 and 30; the one without a safe shows 'No safe'), not the 31-day one and not the one without a date.</p>@{body('Table_due')}"
+                  }
+                },
+                "runAfter": {
+                  "DueKeys": [
+                    "Succeeded"
+                  ]
+                }
+              }
+            },
+            "else": {
+              "actions": {}
+            },
+            "runAfter": {
+              "Due": [
+                "Succeeded"
+              ]
+            }
+          }
+        },
+        "else": {
+          "actions": {}
+        },
+        "runAfter": {}
+      }
+    }
+  }
+}

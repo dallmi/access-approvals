@@ -1,9 +1,10 @@
 """Write the flow definitions in power-automate/definitions/ for the flow factory.
 
 The definitions follow the build tables in power-automate/identity-stamp-flow.md,
-approval-flow.md, reminder-flow.md and rotation-reminder-flow.md. They hold the placeholders __SITE_URL__,
-__LIBRARY__ and __FOLDER__; power-automate/scripts/prepare_flows.py fills them on the
-work machine, so no address of the tenant is in the repository.
+approval-flow.md, reminder-flow.md and rotation-reminder-flow.md. They hold the placeholders
+__SITE_URL__, __LIBRARY__ and __FOLDER__; power-automate/scripts/prepare_flows.py fills them on
+the work machine, so no address of the tenant is in the repository. The throwaway test-mail flow
+(power-automate/TEST-ERINNERUNG.md) holds __TEST_TO__ and __STOP_AT__ instead.
 
 Rules for definitions the factory accepts (learned in the real environment, 2026-12-09):
 connector actions are OpenApiConnection (OpenApiConnectionWebhook for actions that
@@ -270,11 +271,44 @@ def reminder():
     return flow("Approval Desk - weekday reminder", ["shared_sharepointonline", "shared_office365"], trigger, actions)
 
 
+# ------------------------------------------------------------------ the "due" branch, shared with the test mail
+DAYS_LEFT = ("@if(empty(item()?['nextDue']), 9999, div(sub(ticks(item()?['nextDue']), "
+             "ticks(outputs('Today'))), 864000000000))")
+
+
+def due_branch(R, tail):
+    """All -> Due -> Anything_due{Table_due, DueKeys, *tail}. Reads R('accounts') and R('leadDays')
+    and needs a Compose 'Today'. tail(run_after) returns the actions after DueKeys (mail, send log)."""
+    send_due = {
+        "Table_due": {"type": "Table", "runAfter": {}, "inputs": {
+            "from": "@body('Due')", "format": "HTML", "columns": [
+                {"header": "Safe", "value": "@item()?['Safe']"},
+                {"header": "Account", "value": "@item()?['Account']"},
+                {"header": "Platform", "value": "@item()?['Platform']"},
+                {"header": "Due", "value": "@item()?['Due']"},
+                {"header": "Days left (negative = overdue)", "value": "@item()?['Days left']"},
+                {"header": "Status", "value": "@item()?['Status']"}]}},
+        "DueKeys": {"type": "Select", "runAfter": after("Table_due"),
+                    "inputs": {"from": "@body('Due')", "select": "@item()?['Key']"}},
+    }
+    send_due.update(tail(after("DueKeys")))
+    return {
+        "All": {"type": "Select", "runAfter": {}, "inputs": {
+            "from": "@coalesce(" + R("accounts") + ", json('[]'))",
+            "select": {"Key": "@item()?['key']", "Safe": "@coalesce(item()?['safe'], 'No safe')",
+                       "Account": "@item()?['account']", "Platform": "@item()?['platform']",
+                       "Due": "@item()?['nextDue']", "Days left": DAYS_LEFT,
+                       "Status": "@item()?['status']"}}},
+        "Due": {"type": "Query", "runAfter": after("All"),
+                "inputs": {"from": "@body('All')",
+                           "where": "@lessOrEquals(item()?['Days left'], " + R("leadDays") + ")"}},
+        "Anything_due": condition({"and": [{"greater": ["@length(body('Due'))", 0]}]}, send_due, {}, after("Due")),
+    }
+
+
 # ------------------------------------------------------------------ weekly rotation reminder (team mode)
 def rotation_reminder():
     R = "outputs('R')?['{0}']".format
-    days_left = ("@if(empty(item()?['nextDue']), 9999, div(sub(ticks(item()?['nextDue']), "
-                 "ticks(outputs('Today'))), 864000000000))")
     recipients = "join(outputs('Recipients'), ';')"
     result_name = ("@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', "
                    "substring(replace(guid(), '-', ''), 0, 8), '.json')}")
@@ -314,36 +348,15 @@ def rotation_reminder():
                  "Please make sure they are changed in the vault. This reminder repeats every Monday "
                  "until each password is rotated.</p>@{body('Table_due')}"
                  "<p style=\"color:#7A7870\">Data as of @{outputs('Digest')?['generatedAt']}.</p>")
-    send_due = {
-        "Table_due": {"type": "Table", "runAfter": {}, "inputs": {
-            "from": "@body('Due')", "format": "HTML", "columns": [
-                {"header": "Safe", "value": "@item()?['Safe']"},
-                {"header": "Account", "value": "@item()?['Account']"},
-                {"header": "Platform", "value": "@item()?['Platform']"},
-                {"header": "Due", "value": "@item()?['Due']"},
-                {"header": "Days left (negative = overdue)", "value": "@item()?['Days left']"},
-                {"header": "Status", "value": "@item()?['Status']"}]}},
-        "DueKeys": {"type": "Select", "runAfter": after("Table_due"),
-                    "inputs": {"from": "@body('Due')", "select": "@item()?['Key']"}},
-        "Send_team_mail": conn("shared_office365", "SendEmailV2", {
+    def team_tail(run_after):
+        tail = {"Send_team_mail": conn("shared_office365", "SendEmailV2", {
             "emailMessage/To": "@{" + recipients + "}",
             "emailMessage/Subject": "Password rotations due: @{length(body('Due'))} account(s)",
-            "emailMessage/Body": team_body}, after("DueKeys")),
-    }
-    send_due.update(sent_event("Team", "team", "@outputs('Recipients')", "@body('DueKeys')", after("Send_team_mail")))
+            "emailMessage/Body": team_body}, run_after)}
+        tail.update(sent_event("Team", "team", "@outputs('Recipients')", "@body('DueKeys')", after("Send_team_mail")))
+        return tail
 
-    team = {
-        "All": {"type": "Select", "runAfter": {}, "inputs": {
-            "from": "@coalesce(" + R("accounts") + ", json('[]'))",
-            "select": {"Key": "@item()?['key']", "Safe": "@coalesce(item()?['safe'], 'No safe')",
-                       "Account": "@item()?['account']", "Platform": "@item()?['platform']",
-                       "Due": "@item()?['nextDue']", "Days left": days_left,
-                       "Status": "@item()?['status']"}}},
-        "Due": {"type": "Query", "runAfter": after("All"),
-                "inputs": {"from": "@body('All')",
-                           "where": "@lessOrEquals(item()?['Days left'], " + R("leadDays") + ")"}},
-        "Anything_due": condition({"and": [{"greater": ["@length(body('Due'))", 0]}]}, send_due, {}, after("Due")),
-    }
+    team = due_branch(R, team_tail)
     fresh = {
         "Team_mode": condition({"and": [{"equals": ["@" + R("mode"), "team"]}]}, team, {}, {}),
     }
@@ -367,6 +380,47 @@ def rotation_reminder():
     return flow("Approval Desk - weekly rotation reminder", ["shared_sharepointonline", "shared_office365"], trigger, actions)
 
 
+# ------------------------------------------------------------------ test mail (smoke test, no SharePoint)
+def test_mail():
+    """Throwaway flow that proves scheduled reminder mails work: a 5-minute schedule, the Outlook
+    connection from the factory and the due branch of the rotation reminder, fed with demo
+    accounts dated relative to today. Placeholders __TEST_TO__ (the tester's address) and
+    __STOP_AT__ (UTC time after which it sends nothing) are filled by prepare_flows.py."""
+    R = "outputs('R')?['{0}']".format
+
+    def demo(key, safe, account, platform, days, status):
+        due = None if days is None else "@{addDays(utcNow(), " + str(days) + ", 'yyyy-MM-dd')}"
+        return {"key": key, "safe": safe, "account": account, "platform": platform, "nextDue": due, "status": status}
+
+    sample = {"leadDays": 30, "accounts": [
+        demo("demo-1", "SM-DEMO-01", "demo_overdue", "LinkedIn", -3, "Expired"),
+        demo("demo-2", "SM-DEMO-02", "demo_in_10_days", "Instagram", 10, "Not Expiring Yet"),
+        demo("demo-3", None, "demo_in_30_days_no_safe", "X", 30, "Not Expiring Yet"),
+        demo("demo-4", "SM-DEMO-04", "demo_in_31_days", "TikTok", 31, "Not Expiring Yet"),
+        demo("demo-5", "SM-DEMO-05", "demo_without_date", "WeChat", None, "Unknown")]}
+    body = ("<p><b>Test of the automatic reminder mail.</b> Power Automate sent this on its own, run "
+            "@{workflow()?['run']?['name']} at @{utcNow()} (UTC). It repeats every 5 minutes until "
+            "__STOP_AT__ (UTC) and then stops by itself; turn it off sooner under My flows.</p>"
+            "<p>Demo data, no real accounts. Expected: 3 rows (days left -3, 10 and 30; "
+            "the one without a safe shows 'No safe'), not the 31-day one and not the one without a date.</p>"
+            "@{body('Table_due')}")
+
+    def tail(run_after):
+        return {"Send_test_mail": conn("shared_office365", "SendEmailV2", {
+            "emailMessage/To": "__TEST_TO__",
+            "emailMessage/Subject": "[TEST] Password rotations due: @{length(body('Due'))} account(s)",
+            "emailMessage/Body": body}, run_after)}
+
+    on = {"Today": compose("@utcNow('yyyy-MM-dd')", {})}
+    on["R"] = compose(sample, after("Today"))
+    branch = due_branch(R, tail)
+    branch["All"]["runAfter"] = after("R")
+    on.update(branch)
+    actions = {"Before_stop_time": condition("@less(ticks(utcNow()), ticks('__STOP_AT__'))", on, {}, {})}
+    trigger = {"Every_5_minutes": {"type": "Recurrence", "recurrence": {"frequency": "Minute", "interval": 5}}}
+    return flow("ZZ Test - reminder mail every 5 minutes", ["shared_office365"], trigger, actions)
+
+
 def render():
     return {
         "identity-stamp-events": identity_stamp("events"),
@@ -374,6 +428,7 @@ def render():
         "approval": approval(),
         "reminder": reminder(),
         "rotation-reminder": rotation_reminder(),
+        "test-mail": test_mail(),
     }
 
 

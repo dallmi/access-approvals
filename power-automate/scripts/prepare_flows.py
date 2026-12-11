@@ -9,10 +9,12 @@ You paste each into the flow "ZZ Flow factory" (Ausfuehren -> definitionJson).
 Run in the Anaconda Prompt, from anywhere:
   python <install folder>\\power-automate\\scripts\\prepare_flows.py            all flows
   python <install folder>\\power-automate\\scripts\\prepare_flows.py approval   only these
+  python <install folder>\\power-automate\\scripts\\prepare_flows.py test-mail  the throwaway test flow
 
 The answers are kept only on this machine, in _diagnostics\\automation.local.json.
 The filled definitions are also written to _diagnostics\\flows\\ for reference.
 """
+import datetime as dt
 import json
 import os
 import re
@@ -33,6 +35,13 @@ FLOWS = [
     ("reminder", "Erinnerung per E-Mail (werktags 8 Uhr)"),
     ("rotation-reminder", "Passwort-Rotation: Erinnerung woechentlich (Montag 8 Uhr)"),
 ]
+# Only by name, never in "all flows": a throwaway flow that mails the tester every 5 minutes
+# until STOP_HOURS after it was prepared (power-automate/TEST-ERINNERUNG.md).
+TEST_FLOWS = [
+    ("test-mail", "Test: Erinnerungs-Mail alle 5 Minuten (Wegwerf-Flow)"),
+]
+STOP_HOURS = 3
+EMAIL = re.compile(r"^[^@\s;,]+@[^@\s;,]+\.[^@\s;,]+$")
 
 SITE_HOST = re.compile(r"^https://([A-Za-z0-9-]+\.sharepoint\.com)(/.*)?$", re.I)
 
@@ -96,6 +105,13 @@ def values_for(settings):
     return {"__SITE_URL__": settings["site"], "__FOLDER__": settings["folder"], "__LIBRARY__": settings["library"]}
 
 
+def test_values(email, now=None):
+    """Placeholders of the test flow: the address it mails, and the UTC time after which it sends nothing."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    stop = (now + dt.timedelta(hours=STOP_HOURS)).strftime("%Y-%m-%dT%H:%M:00Z")
+    return {"__TEST_TO__": email, "__STOP_AT__": stop}
+
+
 # ------------------------------------------------------------------ small helpers (replaced in tests)
 def ask(prompt):
     return input(prompt + " ").strip()
@@ -153,21 +169,47 @@ def get_settings(local_file):
     return flows
 
 
-def main(argv=None, root=None):
+def get_test_email(local_file):
+    data = load_settings(local_file)
+    saved = data.get("test_email") or ""
+    if EMAIL.match(saved):
+        print(f"   Gespeichert: Test-Mails gehen an {saved}")
+        if ask("   Weiter damit? [J/n]").lower() not in ("n", "nein"):
+            return saved
+    print("\n   An welche Adresse soll der Test-Flow schreiben? Deine eigene (wie in Outlook oben rechts).")
+    while True:
+        email = ask("   E-Mail:")
+        if EMAIL.match(email):
+            break
+        print("   Das ist keine gueltige E-Mail-Adresse (genau eine Adresse).")
+    data["test_email"] = email
+    local_file.parent.mkdir(exist_ok=True)
+    local_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return email
+
+
+def main(argv=None, root=None, now=None):
     root = Path(root or ROOT)
     wanted = [a for a in (argv if argv is not None else sys.argv[1:]) if not a.startswith("-")]
-    unknown = [w for w in wanted if w not in dict(FLOWS)]
+    unknown = [w for w in wanted if w not in dict(FLOWS + TEST_FLOWS)]
     if unknown:
-        print("Unbekannt: " + ", ".join(unknown) + ". Moeglich: " + ", ".join(k for k, _ in FLOWS))
+        print("Unbekannt: " + ", ".join(unknown) + ". Moeglich: " + ", ".join(k for k, _ in FLOWS + TEST_FLOWS))
         return 2
-    flows = [(k, t) for k, t in FLOWS if not wanted or k in wanted]
+    flows = [(k, t) for k, t in FLOWS if not wanted or k in wanted] + [(k, t) for k, t in TEST_FLOWS if k in wanted]
     diag = root / "_diagnostics"
+    local_file = diag / "automation.local.json"
     print("Flows fuer die Flow-Fabrik vorbereiten.")
-    settings = get_settings(diag / "automation.local.json")
+    values = {}
+    if any(k not in dict(TEST_FLOWS) for k, _ in flows):     # the test flow needs no SharePoint
+        values.update(values_for(get_settings(local_file)))
+    if any(k in dict(TEST_FLOWS) for k, _ in flows):
+        values.update(test_values(get_test_email(local_file), now))
+        print(f"   Der Test-Flow schickt bis {values['__STOP_AT__']} (UTC, also {STOP_HOURS} Stunden ab jetzt) Mails, danach nichts mehr.")
     out_dir = diag / "flows"
     out_dir.mkdir(parents=True, exist_ok=True)
     for i, (key, title) in enumerate(flows, 1):
-        definition = fill((DEFINITIONS / f"{key}.json").read_text(encoding="utf-8"), values_for(settings))
+        template = (DEFINITIONS / f"{key}.json").read_text(encoding="utf-8")
+        definition = fill(template, {k: v for k, v in values.items() if k in template})
         text = json.dumps(definition, separators=(",", ":"), ensure_ascii=True)
         (out_dir / f"{key}.json").write_text(json.dumps(definition, indent=2), encoding="utf-8")
         print(f"\n== Flow {i} von {len(flows)}: {title}  ({definition.get('displayName')})")
@@ -180,8 +222,11 @@ def main(argv=None, root=None):
             c = ask("   Danach Enter. (w = nochmal in die Zwischenablage, s = ueberspringen)").lower()
             if c != "w":
                 break
-    print("\nFertig. Die neuen Flows stehen unter 'Meine Flows', ausgeschaltet. Einschalten erst nach")
-    print("dem Test in power-automate\\FLOWS-AUS-DER-FABRIK.md.")
+    print("\nFertig. Die neuen Flows stehen unter 'Meine Flows', ausgeschaltet.")
+    if any(k in dict(TEST_FLOWS) for k, _ in flows):
+        print("Test-Flow: jetzt weiter mit Schritt 3 in power-automate\\TEST-ERINNERUNG.md (Einschalten).")
+    if any(k not in dict(TEST_FLOWS) for k, _ in flows):
+        print("Einschalten erst nach dem Test in power-automate\\FLOWS-AUS-DER-FABRIK.md.")
     return 0
 
 

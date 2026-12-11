@@ -55,7 +55,8 @@ for path in sorted(DEFS.glob("*.json")):
     ok(text.isascii(), f"{n}: ASCII only")
     ok(isinstance(d["connectionReferences"], list) and all(set(r) == {"id", "source"} for r in d["connectionReferences"]),
        f"{n}: connection references as a list of id/source")
-    ok(set(re.findall(r"__[A-Z_]+__", text)) <= {"__SITE_URL__", "__LIBRARY__", "__FOLDER__"}, f"{n}: only known placeholders")
+    known = {"__TEST_TO__", "__STOP_AT__"} if n == "test-mail" else {"__SITE_URL__", "__LIBRARY__", "__FOLDER__"}
+    ok(set(re.findall(r"__[A-Z_]+__", text)) <= known, f"{n}: only known placeholders")
     defn = d["definition"]
     acts = walk_actions(defn["actions"], {})
     ops = [a for a in list(acts.values()) + list(defn["triggers"].values()) if a.get("type") in ("OpenApiConnection", "OpenApiConnectionWebhook")]
@@ -134,6 +135,31 @@ ok([c["header"] for c in rr_acts["Table_due"]["inputs"]["columns"]]
    == ["Safe", "Account", "Platform", "Due", "Days left (negative = overdue)", "Status"],
    "mail table headers; days left says that negative means overdue")
 
+# throwaway test flow (power-automate/TEST-ERINNERUNG.md): schedule + Outlook + the same due branch
+tm = json.loads((DEFS / "test-mail.json").read_text())
+tm_text = json.dumps(tm)
+tm_acts = walk_actions(tm["definition"]["actions"], {})
+tm_rec = list(tm["definition"]["triggers"].values())[0]
+ok(tm_rec["type"] == "Recurrence" and tm_rec["recurrence"] == {"frequency": "Minute", "interval": 5}, "test mail runs every 5 minutes")
+ok([r["id"].split("/")[-1] for r in tm["connectionReferences"]] == ["shared_office365"] and "sharepoint" not in tm_text.lower(),
+   "test mail needs only the Outlook connection, no SharePoint")
+ok(tm_acts["Before_stop_time"]["expression"] == "@less(ticks(utcNow()), ticks('__STOP_AT__'))"
+   and list(tm["definition"]["actions"]) == ["Before_stop_time"] and tm_acts["Before_stop_time"]["else"]["actions"] == {},
+   "test mail sends nothing after the stop time")
+ok(all(tm_acts[k]["inputs"] == rr_acts[k]["inputs"] for k in ("All", "Due", "Table_due", "DueKeys"))
+   and tm_acts["Anything_due"]["expression"] == rr_acts["Anything_due"]["expression"],
+   "test mail uses the rotation reminder's due branch unchanged")
+tm_mail = tm_acts["Send_test_mail"]["inputs"]["parameters"]
+ok(tm_mail["emailMessage/To"] == "__TEST_TO__" and tm_mail["emailMessage/Subject"].startswith("[TEST] ")
+   and set(tm_mail) == set(mails[0]["inputs"]["parameters"]), "test mail goes to the tester, same Outlook fields as the real mail")
+demo = tm_acts["R"]["inputs"]
+offsets = [None if a["nextDue"] is None else int(re.search(r"addDays\(utcNow\(\), (-?\d+),", a["nextDue"]).group(1))
+           for a in demo["accounts"]]
+ok(len([o for o in offsets if o is not None and o <= demo["leadDays"]]) == 3 and "Expected: 3 rows" in tm_text,
+   "demo data: exactly 3 of 5 accounts are due (boundary 30 in, 31 out, no date out), as the mail says")
+ok(any(a["safe"] is None for a in demo["accounts"]) and all(a["account"].startswith("demo_") for a in demo["accounts"]),
+   "demo data only, one account without a safe")
+
 # the factory's filter (copy file) must compare connector ids with their closing quote:
 # shared_office365 is the start of shared_office365users (real failure, 2026-12-09)
 flt = (ROOT / "diagnostics/automation/flows/COPY-7-filter-one-per-connector-v2.txt").read_text()
@@ -157,10 +183,17 @@ for raw, want in cases:
 
 vals = pf.values_for({"site": host + "/teams/X", "folder": '/Shared Documents/A "q"/B', "library": "Dokumente"})
 for path in sorted(DEFS.glob("*.json")):
+    if path.stem == "test-mail":
+        continue
     d = pf.fill(path.read_text(), vals)
     t = json.dumps(d)
     ok("__" not in t.replace("__ORG__", ""), f"{path.stem}: filled completely")
     ok('/Shared Documents/A \\"q\\"/B' in t, f"{path.stem}: quotes in a folder name stay valid JSON")
+import datetime as dt  # noqa: E402
+tv = pf.test_values("tester@example.org", dt.datetime(2026, 12, 11, 14, 7, 33, tzinfo=dt.timezone.utc))
+ok(tv == {"__TEST_TO__": "tester@example.org", "__STOP_AT__": "2026-12-11T17:07:00Z"}, "test flow stops 3 hours after preparing")
+t = json.dumps(pf.fill((DEFS / "test-mail.json").read_text(), tv))
+ok("__" not in t and "tester@example.org" in t and "ticks('2026-12-11T17:07:00Z')" in t, "test-mail: filled completely")
 
 for raw, want in [("https://c.sharepoint.com/teams/X/_layouts/15/listedit.aspx?List=%7B1A2B3C4D-0000-4000-8000-1234567890AB%7D", "1a2b3c4d-0000-4000-8000-1234567890ab"),
                   ("{1a2b3c4d-0000-4000-8000-1234567890ab}", "1a2b3c4d-0000-4000-8000-1234567890ab"), ("1a2b3c4d-0000-4000-8000-1234567890ab", "1a2b3c4d-0000-4000-8000-1234567890ab"), ("Dokumente", None),
@@ -201,6 +234,26 @@ with tempfile.TemporaryDirectory() as d:
     with redirect_stdout(io.StringIO()):
         pf.main(["approval"], root=d)
     ok(len(clips) == 1 and "Approval Desk - approval" in clips[0], "single flow by name, saved settings reused")
+
+# the test flow by name: asks for an address, not for SharePoint; never part of "all flows"
+with tempfile.TemporaryDirectory() as d:
+    asked, clips = [], []
+    seq = iter(["not an address", "tester@example.org", ""])
+    pf.ask = lambda prompt: asked.append(prompt) or next(seq)
+    pf.clipboard_set = lambda text: clips.append(text) or True
+    with redirect_stdout(io.StringIO()):
+        code = pf.main(["test-mail"], root=d, now=dt.datetime(2026, 12, 11, 9, 0, tzinfo=dt.timezone.utc))
+    saved = json.loads(Path(d, "_diagnostics", "automation.local.json").read_text())
+    ok(code == 0 and len(clips) == 1 and json.loads(clips[0])["displayName"].startswith("ZZ Test")
+       and "tester@example.org" in clips[0] and "2026-12-11T12:00:00Z" in clips[0], "test flow by name, filled with address and stop time")
+    ok(not any("Adresse hier" in a for a in asked) and saved == {"test_email": "tester@example.org"},
+       "test flow asks no SharePoint address; the address stays on the machine")
+    seq = iter(["", ""])
+    clips.clear()
+    with redirect_stdout(io.StringIO()):
+        pf.main(["test-mail"], root=d)
+    ok(len(clips) == 1, "saved test address reused")
+ok("test-mail" not in dict(pf.FLOWS), "the test flow is not among all flows")
 
 fails = 0
 for good, msg in checks:

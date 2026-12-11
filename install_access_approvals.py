@@ -7903,6 +7903,8 @@ Statt jeden Flow nach den Anleitungen in diesem Ordner von Hand zu bauen, erzeug
 | Approval Desk - weekday reminder | werktags 8 Uhr eine E-Mail aus `state/digest.json` | SharePoint, Office 365 Outlook |
 | Approval Desk - weekly rotation reminder | montags 8 Uhr eine E-Mail an das Team-Postfach mit den f\u00e4lligen Passwort-Rotationen (oder eine Warnung, wenn die Exporte zu alt sind); schreibt je Versand ein `reminder_sent`-Ereignis nach `events/` | SharePoint, Office 365 Outlook |
 
+**Erst ausprobieren, ob Erinnerungs-Mails \u00fcberhaupt ankommen?** Der Wegwerf-Flow aus `TEST-ERINNERUNG.md` braucht weder Daten-Ordner noch Tool, nur die Outlook-Verbindung.
+
 Fachliche Regeln und was der Tool mit den Ergebnissen macht: `identity-stamp-flow.md`, `approval-flow.md`, `reminder-flow.md`, `rotation-reminder-flow.md`. Die Definitionen in `definitions/` entsprechen deren Bautabellen.
 
 ## Einmal vorher (etwa 15 Minuten)
@@ -7942,6 +7944,59 @@ Diese Punkte stehen nicht auf Microsofts Connector-Seiten; die Definitionen nehm
 - Ob der Trigger f\u00fcr `imports/` auch Dateien in Unterordnern meldet (`identity-stamp-flow.md`, Test Schritt 6).
 
 Schl\u00e4gt ein Lauf der Fabrik mit einer Meldung fehl: Foto der Meldung; die Definition wird im Generator (`scripts/build_flow_definitions.py`) korrigiert, nicht von Hand.
+'''
+
+FILES['power-automate/TEST-ERINNERUNG.md'] = '''# Test: Kommen automatische Erinnerungs-Mails an?
+
+Stand: 11.12.2026. Ein Wegwerf-Flow, unabh\u00e4ngig vom Daten-Ordner und vom Tool.
+
+**Dauer:** etwa 10 Minuten Arbeit, dazu 5\u201310 Minuten Warten. Vier Handgriffe: Installer aktualisieren, Skript starten, einmal in die Fabrik einf\u00fcgen, Flow ein- und wieder ausschalten.
+
+**Was der Test zeigt:** Die Fabrik erzeugt einen Flow mit Outlook-Verbindung, der Zeitplan startet ihn ohne dich, und die Mail kommt an. Darin steht dieselbe Tabelle wie in der echten Rotations-Erinnerung, mit Demo-Daten und denselben Formeln (Resttage, Grenze 30 Tage, \u201eNo safe\u201c).
+
+**Was er nicht zeigt:** Lesen von `state/digest.json` aus SharePoint, das Versandprotokoll in `events/` und Mails an andere Personen. Das kommt mit dem Test der echten Rotations-Erinnerung (`EINRICHTEN.md`).
+
+## 1. Installer aktualisieren (2 Minuten)
+
+Wie gewohnt: `install_access_approvals.py` von GitHub kopieren (**Copy raw file**), \u00fcber die alte Datei speichern, ausf\u00fchren.
+
+## 2. Flow aus der Fabrik erzeugen (3 Minuten)
+
+1. Anaconda Prompt, im Installationsordner:
+   ```
+   python power-automate\\scripts\\prepare_flows.py test-mail
+   ```
+2. Das Skript fragt einmal nach **deiner E-Mail-Adresse** (wie in Outlook oben rechts) \u2192 **Enter**. Sie bleibt nur auf diesem Rechner.
+3. Der Flow liegt in der Zwischenablage. In Power Automate: **\u201eZZ Flow factory\u201c** \u2192 **Ausf\u00fchren** \u2192 Feld **definitionJson** \u2192 **Strg+V** \u2192 **Flow ausf\u00fchren** \u2192 im Skript **Enter**.
+
+Das Skript nennt die **Stoppzeit**: 3 Stunden ab jetzt (in UTC, also eine Stunde fr\u00fcher als die Uhr bei dir). Danach schickt der Flow nichts mehr, auch wenn er an bleibt.
+
+## 3. Einschalten (1 Minute)
+
+**Meine Flows** \u2192 bei **\u201eZZ Test - reminder mail every 5 minutes\u201c** **\u201e\u22ee\u201c** \u2192 **Einschalten**.
+
+## 4. Warten und pr\u00fcfen (5\u201310 Minuten)
+
+- **Mail 1** kommt meist gleich nach dem Einschalten, **Mail 2** etwa 5 Minuten sp\u00e4ter. Mail 2 ist der eigentliche Nachweis: Die hat niemand angesto\u00dfen.
+- Betreff: **`[TEST] Password rotations due: 3 account(s)`**
+- Tabelle mit **3 Zeilen**: Resttage **-3**, **10** und **30**. Bei der Zeile mit 30 steht unter *Safe* **No safe**.
+
+## 5. Ausschalten (1 Minute)
+
+**Meine Flows** \u2192 **\u201e\u22ee\u201c** \u2192 **Ausschalten**. Er kann aus bleiben; l\u00f6schen ist nicht n\u00f6tig.
+
+Danach: kurz Bescheid geben, was ankam (ein Foto der Mail reicht).
+
+## Falls etwas nicht klappt
+
+| Was du siehst | Woran es liegt |
+|---|---|
+| Fabrik: \u201eF\u00fcr den Flow fehlt eine Verbindung f\u00fcr die API \u2026 office365\u201c | Verbindung fehlt: links **Verbindungen** \u2192 **+ Neue Verbindung** \u2192 **Office 365 Outlook** \u2192 **Erstellen**. Dann Schritt 2 noch einmal |
+| Einschalten geht nicht, Meldung mit **Datenrichtlinie** oder **DLP** | Outlook ist in dieser Umgebung gesperrt. Das ist ein wichtiges Ergebnis: Foto der Meldung |
+| Meldung zum **Intervall** oder zur **H\u00e4ufigkeit** | 5 Minuten sind f\u00fcr deine Lizenz zu h\u00e4ufig: Foto, dann stelle ich es um |
+| Nach 10 Minuten keine Mail | Flow \u00f6ffnen \u2192 **Ausf\u00fchrungsverlauf**. Kein Lauf: Flow ist aus oder die Stoppzeit ist vorbei. Lauf mit Status *Erfolgreich*, aber die Bedingung *Before_stop_time* ging in **Nein**: Stoppzeit vorbei, Schritt 2 wiederholen. Roter Lauf: auf den Lauf klicken, Foto des roten Schritts |
+| Mail kommt, aber nicht 3 Zeilen oder falsche Resttage | Foto der Mail. Dann stimmt eine Formel nicht, und die echte Rotations-Erinnerung h\u00e4tte denselben Fehler |
+| Mail nicht im Posteingang | In Outlook unter **Gesendete Elemente** nachsehen: dort liegt sie, wenn der Flow sie verschickt hat |
 '''
 
 FILES['power-automate/approval-flow.md'] = '''# Approval flow (Power Automate) for the HTML tool
@@ -9593,6 +9648,232 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
 }
 '''
 
+FILES['power-automate/definitions/test-mail.json'] = '''{
+  "displayName": "ZZ Test - reminder mail every 5 minutes",
+  "connectionReferences": [
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_office365",
+      "source": "Embedded"
+    }
+  ],
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+      "$connections": {
+        "defaultValue": {},
+        "type": "Object"
+      },
+      "$authentication": {
+        "defaultValue": {},
+        "type": "SecureObject"
+      }
+    },
+    "triggers": {
+      "Every_5_minutes": {
+        "type": "Recurrence",
+        "recurrence": {
+          "frequency": "Minute",
+          "interval": 5
+        }
+      }
+    },
+    "actions": {
+      "Before_stop_time": {
+        "type": "If",
+        "expression": "@less(ticks(utcNow()), ticks('__STOP_AT__'))",
+        "actions": {
+          "Today": {
+            "type": "Compose",
+            "inputs": "@utcNow('yyyy-MM-dd')",
+            "runAfter": {}
+          },
+          "R": {
+            "type": "Compose",
+            "inputs": {
+              "leadDays": 30,
+              "accounts": [
+                {
+                  "key": "demo-1",
+                  "safe": "SM-DEMO-01",
+                  "account": "demo_overdue",
+                  "platform": "LinkedIn",
+                  "nextDue": "@{addDays(utcNow(), -3, 'yyyy-MM-dd')}",
+                  "status": "Expired"
+                },
+                {
+                  "key": "demo-2",
+                  "safe": "SM-DEMO-02",
+                  "account": "demo_in_10_days",
+                  "platform": "Instagram",
+                  "nextDue": "@{addDays(utcNow(), 10, 'yyyy-MM-dd')}",
+                  "status": "Not Expiring Yet"
+                },
+                {
+                  "key": "demo-3",
+                  "safe": null,
+                  "account": "demo_in_30_days_no_safe",
+                  "platform": "X",
+                  "nextDue": "@{addDays(utcNow(), 30, 'yyyy-MM-dd')}",
+                  "status": "Not Expiring Yet"
+                },
+                {
+                  "key": "demo-4",
+                  "safe": "SM-DEMO-04",
+                  "account": "demo_in_31_days",
+                  "platform": "TikTok",
+                  "nextDue": "@{addDays(utcNow(), 31, 'yyyy-MM-dd')}",
+                  "status": "Not Expiring Yet"
+                },
+                {
+                  "key": "demo-5",
+                  "safe": "SM-DEMO-05",
+                  "account": "demo_without_date",
+                  "platform": "WeChat",
+                  "nextDue": null,
+                  "status": "Unknown"
+                }
+              ]
+            },
+            "runAfter": {
+              "Today": [
+                "Succeeded"
+              ]
+            }
+          },
+          "All": {
+            "type": "Select",
+            "runAfter": {
+              "R": [
+                "Succeeded"
+              ]
+            },
+            "inputs": {
+              "from": "@coalesce(outputs('R')?['accounts'], json('[]'))",
+              "select": {
+                "Key": "@item()?['key']",
+                "Safe": "@coalesce(item()?['safe'], 'No safe')",
+                "Account": "@item()?['account']",
+                "Platform": "@item()?['platform']",
+                "Due": "@item()?['nextDue']",
+                "Days left": "@if(empty(item()?['nextDue']), 9999, div(sub(ticks(item()?['nextDue']), ticks(outputs('Today'))), 864000000000))",
+                "Status": "@item()?['status']"
+              }
+            }
+          },
+          "Due": {
+            "type": "Query",
+            "runAfter": {
+              "All": [
+                "Succeeded"
+              ]
+            },
+            "inputs": {
+              "from": "@body('All')",
+              "where": "@lessOrEquals(item()?['Days left'], outputs('R')?['leadDays'])"
+            }
+          },
+          "Anything_due": {
+            "type": "If",
+            "expression": {
+              "and": [
+                {
+                  "greater": [
+                    "@length(body('Due'))",
+                    0
+                  ]
+                }
+              ]
+            },
+            "actions": {
+              "Table_due": {
+                "type": "Table",
+                "runAfter": {},
+                "inputs": {
+                  "from": "@body('Due')",
+                  "format": "HTML",
+                  "columns": [
+                    {
+                      "header": "Safe",
+                      "value": "@item()?['Safe']"
+                    },
+                    {
+                      "header": "Account",
+                      "value": "@item()?['Account']"
+                    },
+                    {
+                      "header": "Platform",
+                      "value": "@item()?['Platform']"
+                    },
+                    {
+                      "header": "Due",
+                      "value": "@item()?['Due']"
+                    },
+                    {
+                      "header": "Days left (negative = overdue)",
+                      "value": "@item()?['Days left']"
+                    },
+                    {
+                      "header": "Status",
+                      "value": "@item()?['Status']"
+                    }
+                  ]
+                }
+              },
+              "DueKeys": {
+                "type": "Select",
+                "runAfter": {
+                  "Table_due": [
+                    "Succeeded"
+                  ]
+                },
+                "inputs": {
+                  "from": "@body('Due')",
+                  "select": "@item()?['Key']"
+                }
+              },
+              "Send_test_mail": {
+                "type": "OpenApiConnection",
+                "inputs": {
+                  "host": {
+                    "connectionReferenceName": "shared_office365",
+                    "connectionName": "shared_office365",
+                    "operationId": "SendEmailV2",
+                    "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                  },
+                  "parameters": {
+                    "emailMessage/To": "__TEST_TO__",
+                    "emailMessage/Subject": "[TEST] Password rotations due: @{length(body('Due'))} account(s)",
+                    "emailMessage/Body": "<p><b>Test of the automatic reminder mail.</b> Power Automate sent this on its own, run @{workflow()?['run']?['name']} at @{utcNow()} (UTC). It repeats every 5 minutes until __STOP_AT__ (UTC) and then stops by itself; turn it off sooner under My flows.</p><p>Demo data, no real accounts. Expected: 3 rows (days left -3, 10 and 30; the one without a safe shows 'No safe'), not the 31-day one and not the one without a date.</p>@{body('Table_due')}"
+                  }
+                },
+                "runAfter": {
+                  "DueKeys": [
+                    "Succeeded"
+                  ]
+                }
+              }
+            },
+            "else": {
+              "actions": {}
+            },
+            "runAfter": {
+              "Due": [
+                "Succeeded"
+              ]
+            }
+          }
+        },
+        "else": {
+          "actions": {}
+        },
+        "runAfter": {}
+      }
+    }
+  }
+}
+'''
+
 FILES['power-automate/identity-stamp-flow.md'] = '''# Identity stamp flow (Power Automate)
 
 Status: draft, 2026-12-09 (revised the same day: the stamp carries the content, ruling R13) \u2014 not yet tested in the real tenant. Specified in the design, section 5.6.
@@ -9959,10 +10240,12 @@ You paste each into the flow "ZZ Flow factory" (Ausfuehren -> definitionJson).
 Run in the Anaconda Prompt, from anywhere:
   python <install folder>\\\\power-automate\\\\scripts\\\\prepare_flows.py            all flows
   python <install folder>\\\\power-automate\\\\scripts\\\\prepare_flows.py approval   only these
+  python <install folder>\\\\power-automate\\\\scripts\\\\prepare_flows.py test-mail  the throwaway test flow
 
 The answers are kept only on this machine, in _diagnostics\\\\automation.local.json.
 The filled definitions are also written to _diagnostics\\\\flows\\\\ for reference.
 """
+import datetime as dt
 import json
 import os
 import re
@@ -9983,6 +10266,13 @@ FLOWS = [
     ("reminder", "Erinnerung per E-Mail (werktags 8 Uhr)"),
     ("rotation-reminder", "Passwort-Rotation: Erinnerung woechentlich (Montag 8 Uhr)"),
 ]
+# Only by name, never in "all flows": a throwaway flow that mails the tester every 5 minutes
+# until STOP_HOURS after it was prepared (power-automate/TEST-ERINNERUNG.md).
+TEST_FLOWS = [
+    ("test-mail", "Test: Erinnerungs-Mail alle 5 Minuten (Wegwerf-Flow)"),
+]
+STOP_HOURS = 3
+EMAIL = re.compile(r"^[^@\\s;,]+@[^@\\s;,]+\\.[^@\\s;,]+$")
 
 SITE_HOST = re.compile(r"^https://([A-Za-z0-9-]+\\.sharepoint\\.com)(/.*)?$", re.I)
 
@@ -10046,6 +10336,13 @@ def values_for(settings):
     return {"__SITE_URL__": settings["site"], "__FOLDER__": settings["folder"], "__LIBRARY__": settings["library"]}
 
 
+def test_values(email, now=None):
+    """Placeholders of the test flow: the address it mails, and the UTC time after which it sends nothing."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    stop = (now + dt.timedelta(hours=STOP_HOURS)).strftime("%Y-%m-%dT%H:%M:00Z")
+    return {"__TEST_TO__": email, "__STOP_AT__": stop}
+
+
 # ------------------------------------------------------------------ small helpers (replaced in tests)
 def ask(prompt):
     return input(prompt + " ").strip()
@@ -10103,21 +10400,47 @@ def get_settings(local_file):
     return flows
 
 
-def main(argv=None, root=None):
+def get_test_email(local_file):
+    data = load_settings(local_file)
+    saved = data.get("test_email") or ""
+    if EMAIL.match(saved):
+        print(f"   Gespeichert: Test-Mails gehen an {saved}")
+        if ask("   Weiter damit? [J/n]").lower() not in ("n", "nein"):
+            return saved
+    print("\\n   An welche Adresse soll der Test-Flow schreiben? Deine eigene (wie in Outlook oben rechts).")
+    while True:
+        email = ask("   E-Mail:")
+        if EMAIL.match(email):
+            break
+        print("   Das ist keine gueltige E-Mail-Adresse (genau eine Adresse).")
+    data["test_email"] = email
+    local_file.parent.mkdir(exist_ok=True)
+    local_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return email
+
+
+def main(argv=None, root=None, now=None):
     root = Path(root or ROOT)
     wanted = [a for a in (argv if argv is not None else sys.argv[1:]) if not a.startswith("-")]
-    unknown = [w for w in wanted if w not in dict(FLOWS)]
+    unknown = [w for w in wanted if w not in dict(FLOWS + TEST_FLOWS)]
     if unknown:
-        print("Unbekannt: " + ", ".join(unknown) + ". Moeglich: " + ", ".join(k for k, _ in FLOWS))
+        print("Unbekannt: " + ", ".join(unknown) + ". Moeglich: " + ", ".join(k for k, _ in FLOWS + TEST_FLOWS))
         return 2
-    flows = [(k, t) for k, t in FLOWS if not wanted or k in wanted]
+    flows = [(k, t) for k, t in FLOWS if not wanted or k in wanted] + [(k, t) for k, t in TEST_FLOWS if k in wanted]
     diag = root / "_diagnostics"
+    local_file = diag / "automation.local.json"
     print("Flows fuer die Flow-Fabrik vorbereiten.")
-    settings = get_settings(diag / "automation.local.json")
+    values = {}
+    if any(k not in dict(TEST_FLOWS) for k, _ in flows):     # the test flow needs no SharePoint
+        values.update(values_for(get_settings(local_file)))
+    if any(k in dict(TEST_FLOWS) for k, _ in flows):
+        values.update(test_values(get_test_email(local_file), now))
+        print(f"   Der Test-Flow schickt bis {values['__STOP_AT__']} (UTC, also {STOP_HOURS} Stunden ab jetzt) Mails, danach nichts mehr.")
     out_dir = diag / "flows"
     out_dir.mkdir(parents=True, exist_ok=True)
     for i, (key, title) in enumerate(flows, 1):
-        definition = fill((DEFINITIONS / f"{key}.json").read_text(encoding="utf-8"), values_for(settings))
+        template = (DEFINITIONS / f"{key}.json").read_text(encoding="utf-8")
+        definition = fill(template, {k: v for k, v in values.items() if k in template})
         text = json.dumps(definition, separators=(",", ":"), ensure_ascii=True)
         (out_dir / f"{key}.json").write_text(json.dumps(definition, indent=2), encoding="utf-8")
         print(f"\\n== Flow {i} von {len(flows)}: {title}  ({definition.get('displayName')})")
@@ -10130,8 +10453,11 @@ def main(argv=None, root=None):
             c = ask("   Danach Enter. (w = nochmal in die Zwischenablage, s = ueberspringen)").lower()
             if c != "w":
                 break
-    print("\\nFertig. Die neuen Flows stehen unter 'Meine Flows', ausgeschaltet. Einschalten erst nach")
-    print("dem Test in power-automate\\\\FLOWS-AUS-DER-FABRIK.md.")
+    print("\\nFertig. Die neuen Flows stehen unter 'Meine Flows', ausgeschaltet.")
+    if any(k in dict(TEST_FLOWS) for k, _ in flows):
+        print("Test-Flow: jetzt weiter mit Schritt 3 in power-automate\\\\TEST-ERINNERUNG.md (Einschalten).")
+    if any(k not in dict(TEST_FLOWS) for k, _ in flows):
+        print("Einschalten erst nach dem Test in power-automate\\\\FLOWS-AUS-DER-FABRIK.md.")
     return 0
 
 
