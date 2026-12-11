@@ -39,6 +39,7 @@ function reduceView(view) {
 // golden digest gained, added to demo.json from core/metrics.js on the golden events; every earlier field is unchanged.
 // `rotationReminders` (plan 5, task 2) is the second: added to demo.json from core/reminders.js on the golden events
 // (the demo has no safe column, so one group with safe null); every earlier field, `metrics` included, is unchanged.
+// Its recipients task added `test`, `testRecipient`, `team`, `coverage` and `to`/`via` on each account (regenerated from core/reminders.js).
 function reduceDigest(digest) { return JSON.parse(JSON.stringify(digest)); }
 
 module.exports = { reduceView, reduceDigest, reduceItem };

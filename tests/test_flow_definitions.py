@@ -30,7 +30,7 @@ def ok(cond, msg):
 def walk_actions(actions, out):
     for name, a in actions.items():
         out[name] = a
-        if a.get("type") == "If":
+        if a.get("type") in ("If", "Foreach"):
             walk_actions(a.get("actions", {}), out)
             walk_actions(a.get("else", {}).get("actions", {}), out)
     return out
@@ -40,7 +40,7 @@ def scopes(actions):
     """(scope dict) for every nesting level, to check runAfter within a scope."""
     yield actions
     for a in actions.values():
-        if a.get("type") == "If":
+        if a.get("type") in ("If", "Foreach"):
             yield from scopes(a.get("actions", {}))
             yield from scopes(a.get("else", {}).get("actions", {}))
 
@@ -114,16 +114,21 @@ team_files = sent_files(rr_acts["Team_mode"]["actions"])
 ok(len(held_files) == 1 and len(team_files) >= 1, "rotation reminder: held and team branch each write an event file")
 held_ev = result_of(held_files[0], rr_acts) if held_files else None
 team_ev = result_of(team_files[0], rr_acts) if team_files else None
-ok(held_ev and held_ev["type"] == "reminder_sent" and held_ev["payload"]["kind"] == "held" and held_ev["payload"]["reason"] == "stale-import"
+ok(held_ev and held_ev["type"] == "reminder_sent" and "'held'" in held_ev["payload"]["kind"] and held_ev["payload"]["reason"] == "stale-import"
    and held_ev["payload"]["group"] is None and held_ev["by"] == "Power Automate", "held branch writes reminder_sent kind held, reason stale-import")
-ok(team_ev and team_ev["type"] == "reminder_sent" and team_ev["payload"]["kind"] == "team" and team_ev["by"] == "Power Automate",
+ok(team_ev and team_ev["type"] == "reminder_sent" and "'team'" in team_ev["payload"]["kind"] and team_ev["by"] == "Power Automate",
    "team branch writes reminder_sent kind team")
 ok(all(a["inputs"]["parameters"]["name"] == ap_acts["Create_result_file"]["inputs"]["parameters"]["name"] for a in held_files + team_files),
    "event files are named like the approval result file")
-rec_expr = "@if(empty(outputs('R')?['teamMailbox']), outputs('Digest')?['teamEmails'], outputs('R')?['teamMailbox'])"
-ok(rr_acts["Recipients"]["inputs"] == rec_expr, "recipients fall back to teamEmails when teamMailbox is empty")
+rec_expr = "if(empty(outputs('R')?['teamMailbox']), outputs('Digest')?['teamEmails'], outputs('R')?['teamMailbox'])"
+rec_in = rr_acts["Recipients"]["inputs"]
+ok(rec_expr in rec_in, "recipients fall back to teamEmails when teamMailbox is empty (stage-1 expression kept)")
+ok("empty(outputs('R')?['team']?['to'])" in rec_in and rec_in.endswith(", outputs('R')?['team']?['to']))"),
+   "recipients use team.to, falling back to the stage-1 expression for an older digest")
+ok("equals(outputs('R')?['test'], true)" in rec_in, "in test mode team.to is used even when empty (fail closed, no fallback to real people)")
 mails = [a for a in rr_acts.values() if a.get("type") == "OpenApiConnection" and a["inputs"]["host"]["operationId"] == "SendEmailV2"]
-ok(len(mails) == 2 and all("join(outputs('Recipients'), ';')" in m["inputs"]["parameters"]["emailMessage/To"] for m in mails),
+ok(len(mails) == 3, "rotation reminder: held, team and person mail")
+ok(all("join(outputs('Recipients'), ';')" in rr_acts[n]["inputs"]["parameters"]["emailMessage/To"] for n in ("Send_held_mail", "Send_team_mail")),
    "held and team mail both go to the recipients (with the fallback)")
 ok(rr_acts["Fresh"]["expression"] == "@and(not(empty(outputs('R')?['freshUntil'])), lessOrEquals(outputs('Today'), outputs('R')?['freshUntil']))",
    "freshness is checked against today")
@@ -135,12 +140,53 @@ ok([c["header"] for c in rr_acts["Table_due"]["inputs"]["columns"]]
    == ["Safe", "Account", "Platform", "Due", "Days left (negative = overdue)", "Status"],
    "mail table headers; days left says that negative means overdue")
 
+# person branch and test switch
+tmode = rr_acts["Team_mode"]
+groups = tmode["else"]["actions"].get("Groups")
+ok(groups and groups["type"] == "Foreach" and groups["foreach"] == "@coalesce(outputs('R')?['groups'], json('[]'))",
+   "Team_mode No branch: Foreach over R.groups (empty for an older digest)")
+ok(groups and groups["runtimeConfiguration"]["concurrency"]["repetitions"] == 1, "Groups runs one group at a time")
+gm = rr_acts["Send_group_mail"]["inputs"]["parameters"]
+ok(gm["emailMessage/To"] == "@{join(items('Groups')?['to'], ';')}", "person mail: To from the group")
+# an empty CC list must not become '' (Send an email (V2) may reject an empty CC): a non-interpolated expression gives null
+ok(gm["emailMessage/Cc"] == "@if(empty(items('Groups')?['cc']), null, join(items('Groups')?['cc'], ';'))",
+   "person mail: CC from the group, null when the group has none: " + gm["emailMessage/Cc"])
+ok(not gm["emailMessage/Cc"].startswith("@{"), "person mail: CC is not string interpolation (that would turn null into '')")
+ok(gm["emailMessage/Subject"].startswith("@{items('Groups')?['subjectPrefix']}") and "items('Groups')?['noRecipient']" in gm["emailMessage/Subject"]
+   and "Password rotations due, no person found: " in gm["emailMessage/Subject"] and "length(body('Group_due'))" in gm["emailMessage/Subject"],
+   "person mail subject: test prefix, no-recipient wording, count")
+ok("items('Groups')?['toName']" in gm["emailMessage/Body"] and "items('Groups')?['wouldGoTo']" in gm["emailMessage/Body"]
+   and "body('Group_table')" in gm["emailMessage/Body"] and "outputs('R')?['leadDays']" in gm["emailMessage/Body"],
+   "person mail body: greeting, test paragraph, lead days, table")
+ok(rr_acts["Group_all"]["inputs"]["from"] == "@items('Groups')?['accounts']"
+   and rr_acts["Group_all"]["inputs"]["select"]["Also reminded"] == "@join(coalesce(item()?['alsoTo'], json('[]')), ', ')",
+   "Group_all takes the group's accounts and adds 'Also reminded'")
+ok("coalesce(" in rr_acts["Group_all"]["inputs"]["select"]["Also reminded"], "'Also reminded' is null-safe (no-recipient accounts)")
+ok("lessOrEquals(item()?['Days left'], outputs('R')?['leadDays'])" in rr_acts["Group_due"]["inputs"]["where"], "Group_due filters by lead days")
+ok(set(rr_acts["Group_anything_due"]["actions"]) >= {"Group_table", "Group_keys", "Send_group_mail", "Group_result", "Create_Group_file"},
+   "Group_anything_due holds table, keys, mail and the send-log event")
+gev = result_of(sent_files(tmode["else"]["actions"])[0], rr_acts)
+ok(gev["payload"]["kind"] == "@items('Groups')?['kind']" and gev["payload"]["group"] == "@items('Groups')?['key']"
+   and gev["payload"]["to"] == "@items('Groups')?['to']" and gev["payload"]["cc"] == "@items('Groups')?['cc']"
+   and gev["payload"]["itemKeys"] == "@body('Group_keys')", "person event: kind, group, to, cc, itemKeys from the group")
+all_events = [a["inputs"] for a in rr_acts.values() if a["type"] == "Compose" and isinstance(a["inputs"], dict) and a["inputs"].get("type") == "reminder_sent"]
+ok(len(all_events) == 3 and all(("outputs('R')?['test']" in e["payload"]["kind"]) or e["payload"]["kind"] == "@items('Groups')?['kind']" for e in all_events)
+   and not any(e["payload"]["kind"] in ("team", "held") for e in all_events),
+   "every reminder_sent kind comes from the test switch or the group, none is a fixed string")
+ok("equals(outputs('R')?['test'], true)" in held_ev["payload"]["kind"] and "equals(outputs('R')?['test'], true)" in team_ev["payload"]["kind"],
+   "test check is null-safe (equals ... true) for an older digest")
+for n in ("Send_held_mail", "Send_team_mail"):
+    pm = rr_acts[n]["inputs"]["parameters"]
+    ok(pm["emailMessage/Subject"].startswith("@{outputs('R')?['team']?['subjectPrefix']}")
+       and "outputs('R')?['team']?['wouldGoTo']" in pm["emailMessage/Body"], n + ": test prefix and 'would go to' paragraph")
+ok(gm.get("emailMessage/Sensitivity") == "__LABEL_ID__", "person mail carries the sensitivity label")
+
 # every mail carries the sensitivity label: unlabelled mails from Power Platform are rejected (2026-12-11)
 all_mails = [(path.stem, a) for path in sorted(DEFS.glob("*.json"))
              for a in walk_actions(json.loads(path.read_text())["definition"]["actions"], {}).values()
              if a.get("type") == "OpenApiConnection" and a["inputs"]["host"]["operationId"] == "SendEmailV2"]
-ok(len(all_mails) == 4 and all(a["inputs"]["parameters"].get("emailMessage/Sensitivity") == "__LABEL_ID__" for _, a in all_mails),
-   "every mail (reminder, held, team, test) carries the sensitivity label")
+ok(len(all_mails) == 5 and all(a["inputs"]["parameters"].get("emailMessage/Sensitivity") == "__LABEL_ID__" for _, a in all_mails),
+   "every mail (reminder, held, team, per person, test) carries the sensitivity label")
 
 # throwaway test flow (power-automate/TEST-ERINNERUNG.md): schedule + Outlook + the same due branch
 tm = json.loads((DEFS / "test-mail.json").read_text())

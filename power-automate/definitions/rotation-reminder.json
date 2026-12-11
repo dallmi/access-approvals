@@ -91,7 +91,7 @@
       },
       "Recipients": {
         "type": "Compose",
-        "inputs": "@if(empty(outputs('R')?['teamMailbox']), outputs('Digest')?['teamEmails'], outputs('R')?['teamMailbox'])",
+        "inputs": "@if(equals(outputs('R')?['test'], true), outputs('R')?['team']?['to'], if(empty(outputs('R')?['team']?['to']), if(empty(outputs('R')?['teamMailbox']), outputs('Digest')?['teamEmails'], outputs('R')?['teamMailbox']), outputs('R')?['team']?['to']))",
         "runAfter": {
           "R": [
             "Succeeded"
@@ -213,8 +213,8 @@
                       },
                       "parameters": {
                         "emailMessage/To": "@{join(outputs('Recipients'), ';')}",
-                        "emailMessage/Subject": "Password rotations due: @{length(body('Due'))} account(s)",
-                        "emailMessage/Body": "<p>These social-media passwords are due within @{outputs('R')?['leadDays']} days or overdue. Please make sure they are changed in the vault. This reminder repeats every Monday until each password is rotated.</p>@{body('Table_due')}<p style=\"color:#7A7870\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
+                        "emailMessage/Subject": "@{outputs('R')?['team']?['subjectPrefix']}Password rotations due: @{length(body('Due'))} account(s)",
+                        "emailMessage/Body": "@{if(empty(outputs('R')?['team']?['wouldGoTo']), '', concat('<p><b>Test.</b> Would go to: ', outputs('R')?['team']?['wouldGoTo'], '</p>'))}<p>These social-media passwords are due within @{outputs('R')?['leadDays']} days or overdue. Please make sure they are changed in the vault. This reminder repeats every Monday until each password is rotated.</p>@{body('Table_due')}<p style=\"color:#7A7870\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
                         "emailMessage/Sensitivity": "__LABEL_ID__"
                       }
                     },
@@ -232,7 +232,7 @@
                       "at": "@{utcNow()}",
                       "by": "Power Automate",
                       "payload": {
-                        "kind": "team",
+                        "kind": "@if(equals(outputs('R')?['test'], true), 'test', 'team')",
                         "group": null,
                         "to": "@outputs('Recipients')",
                         "cc": [],
@@ -279,7 +279,188 @@
               }
             },
             "else": {
-              "actions": {}
+              "actions": {
+                "Groups": {
+                  "type": "Foreach",
+                  "foreach": "@coalesce(outputs('R')?['groups'], json('[]'))",
+                  "actions": {
+                    "Group_all": {
+                      "type": "Select",
+                      "runAfter": {},
+                      "inputs": {
+                        "from": "@items('Groups')?['accounts']",
+                        "select": {
+                          "Key": "@item()?['key']",
+                          "Safe": "@coalesce(item()?['safe'], 'No safe')",
+                          "Account": "@item()?['account']",
+                          "Platform": "@item()?['platform']",
+                          "Due": "@item()?['nextDue']",
+                          "Days left": "@if(empty(item()?['nextDue']), 9999, div(sub(ticks(item()?['nextDue']), ticks(outputs('Today'))), 864000000000))",
+                          "Status": "@item()?['status']",
+                          "Also reminded": "@join(coalesce(item()?['alsoTo'], json('[]')), ', ')"
+                        }
+                      }
+                    },
+                    "Group_due": {
+                      "type": "Query",
+                      "runAfter": {
+                        "Group_all": [
+                          "Succeeded"
+                        ]
+                      },
+                      "inputs": {
+                        "from": "@body('Group_all')",
+                        "where": "@lessOrEquals(item()?['Days left'], outputs('R')?['leadDays'])"
+                      }
+                    },
+                    "Group_anything_due": {
+                      "type": "If",
+                      "expression": {
+                        "and": [
+                          {
+                            "greater": [
+                              "@length(body('Group_due'))",
+                              0
+                            ]
+                          }
+                        ]
+                      },
+                      "actions": {
+                        "Group_table": {
+                          "type": "Table",
+                          "runAfter": {},
+                          "inputs": {
+                            "from": "@body('Group_due')",
+                            "format": "HTML",
+                            "columns": [
+                              {
+                                "header": "Safe",
+                                "value": "@item()?['Safe']"
+                              },
+                              {
+                                "header": "Account",
+                                "value": "@item()?['Account']"
+                              },
+                              {
+                                "header": "Platform",
+                                "value": "@item()?['Platform']"
+                              },
+                              {
+                                "header": "Due",
+                                "value": "@item()?['Due']"
+                              },
+                              {
+                                "header": "Days left (negative = overdue)",
+                                "value": "@item()?['Days left']"
+                              },
+                              {
+                                "header": "Status",
+                                "value": "@item()?['Status']"
+                              },
+                              {
+                                "header": "Also reminded",
+                                "value": "@item()?['Also reminded']"
+                              }
+                            ]
+                          }
+                        },
+                        "Group_keys": {
+                          "type": "Select",
+                          "runAfter": {
+                            "Group_table": [
+                              "Succeeded"
+                            ]
+                          },
+                          "inputs": {
+                            "from": "@body('Group_due')",
+                            "select": "@item()?['Key']"
+                          }
+                        },
+                        "Send_group_mail": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connectionReferenceName": "shared_office365",
+                              "connectionName": "shared_office365",
+                              "operationId": "SendEmailV2",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                            },
+                            "parameters": {
+                              "emailMessage/To": "@{join(items('Groups')?['to'], ';')}",
+                              "emailMessage/Cc": "@if(empty(items('Groups')?['cc']), null, join(items('Groups')?['cc'], ';'))",
+                              "emailMessage/Subject": "@{items('Groups')?['subjectPrefix']}@{if(items('Groups')?['noRecipient'], 'Password rotations due, no person found: ', 'Password rotation due: ')}@{length(body('Group_due'))} account(s)",
+                              "emailMessage/Body": "@{if(items('Groups')?['noRecipient'], '', concat('<p>Hello ', items('Groups')?['toName'], ',</p>'))}@{if(empty(items('Groups')?['wouldGoTo']), '', concat('<p><b>Test.</b> Would go to: ', items('Groups')?['wouldGoTo'], '</p>'))}<p>These passwords of social-media accounts you look after are due within @{outputs('R')?['leadDays']} days or overdue. Please change them in the vault. This reminder repeats every Monday until each password is rotated.</p>@{body('Group_table')}<p style=\"color:#7A7870\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
+                              "emailMessage/Sensitivity": "__LABEL_ID__"
+                            }
+                          },
+                          "runAfter": {
+                            "Group_keys": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Group_result": {
+                          "type": "Compose",
+                          "inputs": {
+                            "id": "@{substring(replace(guid(), '-', ''), 0, 8)}",
+                            "type": "reminder_sent",
+                            "at": "@{utcNow()}",
+                            "by": "Power Automate",
+                            "payload": {
+                              "kind": "@items('Groups')?['kind']",
+                              "group": "@items('Groups')?['key']",
+                              "to": "@items('Groups')?['to']",
+                              "cc": "@items('Groups')?['cc']",
+                              "itemKeys": "@body('Group_keys')"
+                            }
+                          },
+                          "runAfter": {
+                            "Send_group_mail": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Create_Group_file": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connectionReferenceName": "shared_sharepointonline",
+                              "connectionName": "shared_sharepointonline",
+                              "operationId": "CreateFile",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                            },
+                            "parameters": {
+                              "dataset": "__SITE_URL__",
+                              "folderPath": "__FOLDER__/events",
+                              "name": "@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', substring(replace(guid(), '-', ''), 0, 8), '.json')}",
+                              "body": "@string(outputs('Group_result'))"
+                            }
+                          },
+                          "runAfter": {
+                            "Group_result": [
+                              "Succeeded"
+                            ]
+                          }
+                        }
+                      },
+                      "else": {
+                        "actions": {}
+                      },
+                      "runAfter": {
+                        "Group_due": [
+                          "Succeeded"
+                        ]
+                      }
+                    }
+                  },
+                  "runAfter": {},
+                  "runtimeConfiguration": {
+                    "concurrency": {
+                      "repetitions": 1
+                    }
+                  }
+                }
+              }
             },
             "runAfter": {}
           }
@@ -323,8 +504,8 @@
                 },
                 "parameters": {
                   "emailMessage/To": "@{join(outputs('Recipients'), ';')}",
-                  "emailMessage/Subject": "Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days",
-                  "emailMessage/Body": "<p>No rotation reminders were sent this week: the newest export of at least one source feeding them is older than @{outputs('R')?['maxImportAgeDays']} days. Please import fresh exports in the tool; the reminders resume on the next Monday after that.</p>@{body('Table_sources')}<p style=\"color:#7A7870\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
+                  "emailMessage/Subject": "@{outputs('R')?['team']?['subjectPrefix']}Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days",
+                  "emailMessage/Body": "@{if(empty(outputs('R')?['team']?['wouldGoTo']), '', concat('<p><b>Test.</b> Would go to: ', outputs('R')?['team']?['wouldGoTo'], '</p>'))}<p>No rotation reminders were sent this week: the newest export of at least one source feeding them is older than @{outputs('R')?['maxImportAgeDays']} days. Please import fresh exports in the tool; the reminders resume on the next Monday after that.</p>@{body('Table_sources')}<p style=\"color:#7A7870\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
                   "emailMessage/Sensitivity": "__LABEL_ID__"
                 }
               },
@@ -342,7 +523,7 @@
                 "at": "@{utcNow()}",
                 "by": "Power Automate",
                 "payload": {
-                  "kind": "held",
+                  "kind": "@if(equals(outputs('R')?['test'], true), 'test', 'held')",
                   "group": null,
                   "to": "@outputs('Recipients')",
                   "cc": [],

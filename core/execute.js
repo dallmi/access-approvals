@@ -1,7 +1,7 @@
 import { defineWorkflow, approvalModeOf, requiredOf } from './workflows.js';
 import { canDecide, isAdmin, isImporter, bootstrapAdminsAt, ADMIN_ROLE, IMPORTER_ROLE } from './rules.js';
 import { approverEmailsFor } from './digest.js';
-import { list } from './util.js';
+import { list, EMAIL_RE } from './util.js';
 
 // The command layer (spec 5.7): every write goes through execute(). The browser uses it now, an MCP server later.
 // Pure: it returns what should be written and never writes. Replay stays the authority on what counts; execute is
@@ -36,7 +36,8 @@ const builtIn = id => ([ADMIN_ROLE, IMPORTER_ROLE].includes(id) ? `the ${id} rol
 // Validation of the configuration commands (light: replay re-checks everything). Returns an error string or null.
 const CONFIG_COMMANDS = {
   workspace_initialized: () => null,
-  settings_set: (p) => (!p.key ? 'settings key is required' : null),
+  settings_set: (p) => (!p.key ? 'settings key is required'
+    : p.key === 'reminderTestRecipient' && String(p.value == null ? '' : p.value).trim() && !EMAIL_RE.test(String(p.value).trim()) ? 'the test address must be one e-mail address' : null),
   workflow_upsert: (p) => { const r = defineWorkflow(p); return r.ok ? null : r.errors.join('; '); },
   source_upsert: (p) => (!p.id || !p.name ? 'source needs an id and a name' : null),
   source_remove: (p) => (!p.id ? 'source id is required' : null),
@@ -46,7 +47,18 @@ const CONFIG_COMMANDS = {
   role_upsert: (p) => (builtIn(p.id) ? builtIn(p.id) : !p.id || !String(p.name || '').trim() ? 'role needs an id and a name' : null),
   role_remove: (p) => (builtIn(p.id) ? builtIn(p.id) : !p.id ? 'role id is required' : null),
   alias_set: (p) => (!p.alias || !p.canonical ? 'alias and canonical name are required' : null),
-  alias_remove: (p) => (!p.alias ? 'alias is required' : null)
+  alias_remove: (p) => (!p.alias ? 'alias is required' : null),
+  recipients_set: (p) => (!p.accountKey ? 'account key is required' : !Array.isArray(p.to) || p.to.some(x => !x || !(String(x.group || '').trim() || EMAIL_RE.test(lower(x.email)))) ? 'each recipient needs an e-mail address or a group' : null),
+  recipients_reset: (p) => (!p.accountKey ? 'account key is required' : null),
+  group_upsert: (p, c) => (!/^[a-z0-9-]+$/.test(String(p.id || '')) ? 'group needs an id (lower-case letters, digits, hyphens)'
+    : !String(p.name || '').trim() ? 'group needs a name'
+    : !Array.isArray(p.members) || p.members.some(x => !x || !EMAIL_RE.test(lower(x.email))) ? 'each member needs an e-mail address'
+    : Object.values((c && c.groups) || {}).some(g => g.id !== p.id && lower(g.name) === lower(p.name)) ? 'a group with this name exists' : null),
+  group_remove: (p, c) => {
+    if (!p.id) return 'group id is required';
+    const used = Object.values((c && c.recipientOverrides) || {}).filter(o => (o.to || []).some(x => x.group === p.id));
+    return used.length ? 'group is used by: ' + used.map(o => o.label || 'an account').join(', ') : null;
+  }
 };
 
 // May this actor write configuration? Mirrors replay's rule at `now`: admin role, bootstrap e-mail, or the

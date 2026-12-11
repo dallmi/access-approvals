@@ -20,7 +20,8 @@ const KINDS = {
     ['nextDue', 'Next due', 'date', ['nextdue', 'nextrotation', 'rotationdue', 'duedate', 'due', 'nachsterotation', 'naechsterotation', 'faellig', 'falligkeit', 'expires', 'expiry']],
     ['status', 'Status', 'text', ['status', 'state', 'zustand']],
     ['sourceRef', 'Source ID', 'text', ['objectid', 'id', 'ref', 'reference', 'key']],
-    ['safe', 'Safe', 'text', ['safe', 'vault', 'folder', 'container']]
+    ['safe', 'Safe', 'text', ['safe', 'vault', 'folder', 'container']],
+    ['lastModifiedBy', 'Last modified by', 'text', ['lastmodifiedby', 'modifiedby']]
   ]},
   request: { label: 'Requests', single: 'Request', fields: [
     ['requestId', 'Request ID', 'text', ['requestid', 'request', 'requestno', 'ticket', 'ticketid', 'number', 'id', 'antrag']],
@@ -42,9 +43,27 @@ const KINDS = {
     ['grantedAt', 'Granted on', 'date', ['grantedat', 'grantedon', 'granted', 'since', 'startdate', 'from', 'vergeben']],
     ['expiresAt', 'Expires on', 'date', ['expiresat', 'expireson', 'validuntil', 'expires', 'expiry', 'enddate', 'until', 'gultigbis', 'ablauf']],
     ['grantedBy', 'Granted by', 'text', ['grantedby', 'approvedby', 'approver']]
+  ]},
+  recipient: { label: 'Reminder recipients', single: 'Recipient', fields: [
+    ['sourceRef', 'Vault object name', 'text', ['name', 'objectname', 'sourceref']],
+    ['account', 'Account', 'text', ['account', 'username', 'handle']],
+    ['safe', 'Safe', 'text', ['safe']],
+    ['platform', 'Platform', 'text', ['platform', 'address', 'network']],
+    ['person', 'Person', 'text', ['person', 'name', 'fullname']],
+    ['email', 'E-mail', 'text', ['email', 'mail', 'emailaddress']],
+    ['role', 'To or CC', 'text', ['role', 'type', 'tocc']]
+  ]},
+  directory: { label: 'People directory (HR)', single: 'Person', fields: [
+    ['gpn', 'Personnel number', 'text', ['gpn', 'personnelnumber', 'employeeid']],
+    ['name', 'Name', 'text', ['name', 'businessname', 'fullname']],
+    ['email', 'E-mail', 'text', ['email', 'emailaddress', 'mail']],
+    ['lineManagerGpn', 'Line manager number', 'text', ['linemanagergpn', 'supervisorgpn']],
+    ['lineManagerName', 'Line manager', 'text', ['linemanagername', 'linemanager', 'supervisorname']],
+    ['rank', 'Rank', 'text', ['rank', 'corporatetitle']],
+    ['division', 'Division', 'text', ['division', 'divisiondesc']]
   ]}
 };
-const REQUIRED = { rotation: [['account'], ['lastRotated', 'nextDue']], request: [['account'], ['status']], access: [['person'], ['account']] };
+const REQUIRED = { rotation: [['account'], ['lastRotated', 'nextDue']], request: [['account'], ['status']], access: [['person'], ['account']], recipient: [['sourceRef', 'account', 'safe'], ['email', 'person']], directory: [['gpn'], ['email']] };
 const STATUS_LABEL = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', done: 'Done', other: 'Other' };
 
 const $ = s => document.querySelector(s);

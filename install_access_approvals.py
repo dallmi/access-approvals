@@ -303,6 +303,25 @@ fieldset.plain{border:0;padding:0;margin:0;min-width:0;display:grid;gap:1rem}
 .landing .opt{display:flex;justify-content:space-between;gap:1rem;align-items:center}
 #toast{position:fixed;bottom:1rem;left:50%;transform:translateX(-50%);background:var(--grey-6);color:var(--white);padding:.5rem 1rem;font-size:.8rem;border-radius:var(--radius);opacity:0;transition:opacity .2s;z-index:60;pointer-events:none}
 #toast.on{opacity:1}
+.av{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:var(--surface);color:var(--grey-6);font-size:.66rem;font-weight:600;border:1px solid var(--grey-1);flex:none;vertical-align:middle}
+.av.box{background:var(--white);border:1px dashed var(--grey-3);color:var(--grey-5)}
+.av-stack{display:inline-flex;vertical-align:middle}.av-stack .av{margin-left:-6px;box-shadow:0 0 0 2px var(--white)}.av-stack .av:first-child{margin-left:0}
+.src{font-size:.68rem;font-weight:400;color:var(--grey-4)}.src.hand{color:var(--bronze-1);font-weight:600}
+.chip{display:inline-flex;align-items:center;gap:.35rem;padding:.12rem .5rem .12rem .15rem;border:1px solid var(--grey-1);border-radius:14px;background:var(--white);font-size:.76rem;margin:.1rem .25rem .1rem 0;white-space:nowrap}
+.chip .av{width:20px;height:20px;font-size:.58rem}
+.chip.grp{padding-left:.5rem}
+.chip.cc{background:var(--bg);color:var(--grey-4);padding-left:.5rem}
+.chip .x{color:var(--grey-3);cursor:pointer;margin-left:.15rem;font-size:.85rem;line-height:1}.chip .x:hover{color:var(--primary)}
+.field{border:1px solid var(--grey-3);border-radius:var(--radius);padding:.25rem .35rem;display:flex;flex-wrap:wrap;align-items:center;min-height:36px;position:relative;background:var(--white)}
+.field:focus-within{border-color:var(--black)}.field.ro{border-style:dashed;background:var(--bg)}
+.field input{border:none;outline:none;flex:1;min-width:120px;padding:.2rem}.field input:focus{outline:none}
+#rcpt-suggest,#grp-suggest{position:absolute;left:-1px;right:-1px;top:calc(100% + 2px);z-index:5}
+.suggest{background:var(--white);border:1px solid var(--grey-2);box-shadow:0 4px 14px rgba(0,0,0,.12)}
+.sg{display:flex;align-items:center;gap:.6rem;padding:.4rem .6rem;cursor:pointer}.sg.muted{cursor:default}
+.sgh{padding:.3rem .6rem 0;font-size:.62rem;text-transform:uppercase;letter-spacing:.05em;color:var(--grey-4)}
+.sg:hover,.sg.hl{background:var(--surface-alt)}
+.sg .n{font-size:.8rem;color:var(--black)}.sg .e{font-size:.72rem;color:var(--grey-4)}
+.sg .why{margin-left:auto;font-size:.66rem;color:var(--grey-4);text-align:right}
 code{font-family:ui-monospace,Consolas,monospace;font-size:.76rem;background:var(--surface);padding:0 .25rem}
 </style>
 </head>
@@ -321,7 +340,7 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.76rem;background:var
 'use strict';
 // Pure helpers: no DOM, no clock. Time comes in as `now: Date`.
 const DAY = 864e5;
-const DEFAULT_SETTINGS = { defaultRotationDays: 90, platformRotationDays: {}, dueSoonDays: 30, warnDays: 7, staleAfterDays: 7, requiredApprovals: 1, oldRequestDays: 7, approvalMode: 'tool', baselineDaysToDecision: null, reminderLeadDays: 30, reminderMaxImportAgeDays: 14, reminderTeamMailbox: \'', reminderRecipients: 'team' };
+const DEFAULT_SETTINGS = { defaultRotationDays: 90, platformRotationDays: {}, dueSoonDays: 30, warnDays: 7, staleAfterDays: 7, requiredApprovals: 1, oldRequestDays: 7, approvalMode: 'tool', baselineDaysToDecision: null, reminderLeadDays: 30, reminderMaxImportAgeDays: 14, reminderTeamMailbox: \'', reminderRecipients: 'team', reminderTestRecipient: \'', reminderRule: 'off' };
 // Checked in this order: "awaiting approval" must count as pending, not approved.
 const STATUS_RULES = [
   ['pending', /\\b(pending|awaiting|waiting|wartet|in (progress|review|bearbeitung|pr\u00fcfung)|open|offen|requested|submitted|new|neu|draft|on hold)\\b/],
@@ -344,6 +363,13 @@ const daysSince = (isoTs, now) => Math.floor((now.getTime() - Date.parse(isoTs))
 const isoTime = s => { const t = Date.parse(s); return isNaN(t) ? String(s == null ? \'' : s) : new Date(t).toISOString(); };
 // Code-point order for strings (ids, ISO times): the same on every machine, unlike localeCompare.
 const codeOrder = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const normEmail = s => String(s == null ? \'' : s).trim().toLowerCase();
+// Exactly one e-mail address: no spaces, no second @, and none of the separators or wrappers of an address list
+// (; , < > quotes), so `me@example.com;anna` or `<me@example.com>` never pass as one address.
+// one address: no separators or wrappers; an apostrophe is allowed before the @ (o'brien@...)
+const EMAIL_RE = /^[^@\\s;,<>"]+@[^@\\s;,<>"']+\\.[^@\\s;,<>"']+$/;
+// Role column of a recipient list: cc / copy / kopie (any case) = CC, everything else = To.
+const roleOf = raw => (/^(cc|copy|kopie)$/i.test(String(raw == null ? \'' : raw).trim()) ? 'CC' : 'To');
 const list = v => Array.isArray(v) ? v : String(v || \'').split(',').map(x => x.trim()).filter(Boolean);
 
 function parseDate(raw, fmt) {
@@ -561,12 +587,38 @@ function resolveIdentity(state, event, stamp, mode, bodied = false) {
   if (person) { const named = namedPerson(state, event); out.labelMismatch = !named || named.id !== person.id; }
   return out;
 }
+// People directory (source kind `directory`, the monthly HR export). Pure: no DOM, no I/O, no clock.
+// A GPN (personnel number) is digits only; the leading zeros are not significant.
+
+// Trimmed, a trailing `.0` (spreadsheet number) removed, digits only, leading zeros stripped; anything else is \''.
+function gpnKey(v) {
+  const s = String(v == null ? \'' : v).trim().replace(/\\.0$/, \'');
+  return /^\\d+$/.test(s) ? s.replace(/^0+/, \'') : \'';
+}
+
+const directoryCache = new WeakMap();
+// gpnKey -> person, from view.people. Of several sources the later import wins per GPN.
+function directoryOf(view) {
+  if (!view || typeof view !== 'object') return new Map();
+  let m = directoryCache.get(view);
+  if (!m) {
+    m = new Map();
+    for (const p of view.people || []) {
+      const cur = m.get(p.gpnKey);
+      if (!cur || isoTime(p.importedAt) >= isoTime(cur.importedAt)) m.set(p.gpnKey, p);
+    }
+    directoryCache.set(view, m);
+  }
+  return m;
+}
 
 const canonical = (c, account) => { const a = String(account || \'').trim(); const al = c.aliases[norm(a)]; return al ? al.canonical : a; };
 const accountKey = (c, account, platform) => norm(canonical(c, account)).replace(/^@/, \'') + '|' + norm(platform);
 function itemKey(c, src, r) {
   if (src.kind === 'rotation') return `rot:${src.id}:${accountKey(c, r.account, r.platform)}`;
   if (src.kind === 'request') return `req:${src.id}:${r.requestId || hash([r.account, r.platform, r.requestType, r.requestedFor, r.requestedAt].join('|'))}`;
+  if (src.kind === 'recipient') return `rcp:${src.id}:${norm(r.sourceRef || r.account || r.safe)}|${norm(r.platform)}|${normEmail(r.email)}|${roleOf(r.role)}`;
+  if (src.kind === 'directory') return `dir:${src.id}:${gpnKey(r.gpn)}`;
   return `acc:${src.id}:${norm(r.person)}|${accountKey(c, r.account, r.platform)}|${norm(r.accessRole)}`;
 }
 const rotationDays = (c, platform) => Number(c.settings.platformRotationDays?.[norm(platform)] || c.settings.defaultRotationDays || 90);
@@ -591,7 +643,7 @@ const recordList = i => (i && Array.isArray(i.records) ? i.records.filter(r => r
 const sourceWorkflow = src => (src && src.workflow) || 'access-approvals';
 
 function deriveAccess(c, imports, now) {
-  const out = { rotations: [], requests: [], access: [], sources: [], diffs: {}, byKey: new Map() };
+  const out = { rotations: [], requests: [], access: [], recipients: [], people: [], sources: [], diffs: {}, byKey: new Map() };
   const bySource = {};
   imports.forEach(i => (bySource[i.sourceId] = bySource[i.sourceId] || []).push(i));
   Object.values(bySource).forEach(a => a.sort(importOrder));
@@ -608,6 +660,25 @@ function deriveAccess(c, imports, now) {
     const ageDays = latest ? daysSince(latest.importedAt, now) : null;
     out.sources.push({ src, latest, prev, imports: imps, ageDays, stale: latest ? ageDays > Number(src.staleAfterDays || c.settings.staleAfterDays) : true });
     if (!latest) continue;
+    if (src.kind === 'recipient') {
+      recordList(latest).forEach(r => {
+        const email = normEmail(r.email);
+        const person = String(r.person || \'').trim();
+        // a row without a valid e-mail stays when it names a person: it may name a group (resolved with the groups)
+        if (!EMAIL_RE.test(email) && !person) return;
+        out.recipients.push({ key: itemKey(c, src, r), sourceId: src.id, importedAt: latest.importedAt, sourceRef: String(r.sourceRef || \'').trim(), account: String(r.account || \'').trim(), accountKey: r.account ? accountKey(c, r.account, r.platform) : \'', platform: String(r.platform || \'').trim(), safe: String(r.safe || \'').trim(), person, email: EMAIL_RE.test(email) ? email : \'', role: roleOf(r.role) });
+      });
+      continue;
+    }
+    if (src.kind === 'directory') {
+      recordList(latest).forEach(r => {
+        const email = normEmail(r.email), key = gpnKey(r.gpn);
+        if (!key || !EMAIL_RE.test(email)) return;
+        const t = v => String(v == null ? \'' : v).trim();
+        out.people.push({ gpn: t(r.gpn), gpnKey: key, name: t(r.name), email, lineManagerGpn: t(r.lineManagerGpn), lineManagerName: t(r.lineManagerName), rank: t(r.rank), division: t(r.division), sourceId: src.id, importedAt: latest.importedAt });
+      });
+      continue;
+    }
     const items = recordList(latest).map(r => {
       const key = itemKey(c, src, r), it = common(src, r, key, latest);
       if (src.kind === 'rotation') {
@@ -717,8 +788,161 @@ function adminCount(c, at) {
   const unrecorded = [...new Set(bootstrapAdminsAt(c, at))].filter(em => !people.some(p => lowerMail(p.email) === em)).length;
   return holders + unrecorded + (c.admin && c.admin.email && !c.admin.bound ? 1 : 0);
 }
+// Reminder recipients per account. Pure: no DOM, no I/O, no clock.
+// Precedence, first level that yields a To recipient wins (the levels never merge):
+// set by hand -> recipient list -> rule (HR directory) -> nobody (the digest routes to the team mailbox).
 
-const CONFIG_TYPES = ['workspace_initialized', 'settings_set', 'workflow_upsert', 'source_upsert', 'source_remove', 'person_upsert', 'person_remove', 'role_upsert', 'role_remove', 'alias_set', 'alias_remove'];
+const emailOk = e => EMAIL_RE.test(e);
+// Stored overrides keep valid addresses (normalised) and groups; anything else is dropped.
+function cleanRecipientEntries(to) {
+  const out = [];
+  for (const x of Array.isArray(to) ? to : []) {
+    if (x && typeof x.group === 'string' && x.group.trim()) out.push({ group: x.group.trim() });
+    else if (x && emailOk(normEmail(x.email))) out.push({ name: String(x.name || \'').trim(), email: normEmail(x.email) });
+  }
+  return out;
+}
+
+// Group members: valid addresses (normalised), de-duplicated by e-mail; the GPN is kept when given.
+function cleanGroupMembers(members) {
+  const seen = new Set(), out = [];
+  for (const x of Array.isArray(members) ? members : []) {
+    const email = normEmail(x && x.email);
+    if (!emailOk(email) || seen.has(email)) continue;
+    seen.add(email);
+    const gpn = String(x.gpn == null ? \'' : x.gpn).trim();
+    out.push({ name: String(x.name || \'').trim(), email, ...(gpn ? { gpn } : {}) });
+  }
+  return out;
+}
+
+// De-duplicated by e-mail, first name kept.
+function uniqueByEmail(rows) {
+  const seen = new Set(), out = [];
+  for (const r of rows) {
+    const email = normEmail(r.email);
+    if (!email || seen.has(email)) continue;
+    seen.add(email); out.push({ name: r.name || \'', email });
+  }
+  return out;
+}
+
+const groupByName = (c, name) => Object.values((c && c.groups) || {}).find(g => norm(g.name) === norm(name));
+const accountPart = k => String(k || \'').split('|')[0];
+
+// The list level only: the most specific level with rows (sourceRef, account(+platform), safe) counts.
+// A row without an e-mail counts only when it is a To row whose person names an existing group; otherwise it could
+// shadow a broader level (a CC row adds nobody, so it never holds a level).
+function listRecipientsFor(c, v, item) {
+  const rows = ((v && v.recipients) || []).filter(r => r.email || (r.role === 'To' && groupByName(c, r.person)));
+  const ref = norm(item.sourceRef), safe = norm(item.safe);
+  const byRef = ref ? rows.filter(r => norm(r.sourceRef) === ref) : [];
+  const byAccount = rows.filter(r => r.accountKey && accountPart(r.accountKey) === accountPart(item.accountKey) && (!r.platform || r.accountKey === item.accountKey));
+  const bySafe = safe ? rows.filter(r => norm(r.safe) === safe) : [];
+  const hit = byRef.length ? byRef : byAccount.length ? byAccount : bySafe;
+  const pick = role => uniqueByEmail(hit.filter(r => r.role === role).map(r => ({ name: r.person, email: r.email })));
+  // To rows without an e-mail whose person may name a group (resolved in resolveRecipients, which knows the groups)
+  const groupNames = [...new Set(hit.filter(r => r.role === 'To' && !r.email && r.person).map(r => r.person))];
+  return { to: pick('To'), cc: pick('CC'), groupNames };
+}
+
+// Owner GPN: trailing digits after '-' or '_' at the end of the vault object name (the key form comes from gpnKey).
+function ownerGpnOf(sourceRef) {
+  const m = /[-_](\\d{6,10})$/.exec(String(sourceRef == null ? \'' : sourceRef).trim());
+  return m ? gpnKey(m[1]) : \'';
+}
+
+// Rule level: the last modifier and/or the owner of the account, looked up in the HR directory.
+// `rule` is the kind of the first person found; `both` lists the modifier first, then the owner.
+function ruleRecipients(c, v, item) {
+  const mode = c && c.settings ? c.settings.reminderRule : 'off';
+  if (!['modifier', 'owner', 'both'].includes(mode)) return { to: [], via: 'none' };
+  const dir = directoryOf(v), found = [];
+  const add = (kind, key) => { const p = key && dir.get(key); if (p) found.push({ kind, name: p.name, email: p.email }); };
+  if (mode !== 'owner') add('modifier', gpnKey(item.lastModifiedBy));
+  if (mode !== 'modifier') add('owner', ownerGpnOf(item.sourceRef));
+  const to = uniqueByEmail(found);
+  return to.length ? { to, via: 'rule', rule: found[0].kind } : { to: [], via: 'none' };
+}
+// Groups: { group: id } entries become the members of the group (a missing group adds nothing); the result is
+// de-duplicated by e-mail and `groups` lists the groups that were found.
+function expandEntries(c, entries) {
+  const groups = [], rows = [], known = (c && c.groups) || {};
+  for (const x of entries) {
+    if (x.group) {
+      const g = known[x.group];
+      if (g && !groups.some(y => y.id === g.id)) { groups.push({ id: g.id, name: g.name }); rows.push(...(g.members || [])); }
+    } else if (x.email) rows.push(x);
+  }
+  return { to: uniqueByEmail(rows), groups };
+}
+
+function resolveRecipients(c, v, item) {
+  const list = listRecipientsFor(c, v, item);
+  const hand = c && c.recipientOverrides ? c.recipientOverrides[item.accountKey] : null;
+  if (hand) {
+    const r = expandEntries(c, hand.to);
+    // a hand-set empty list is deliberate (nobody); entries that expand to nobody (a missing group) fall through
+    if (r.to.length || !hand.to.length) return { to: r.to, cc: list.cc, via: 'hand', groups: r.groups, setBy: hand.by, setAt: hand.at };
+  }
+  const fromList = expandEntries(c, [...list.to, ...list.groupNames.map(n => groupByName(c, n)).filter(Boolean).map(g => ({ group: g.id }))]);
+  if (fromList.to.length) return { to: fromList.to, cc: list.cc, via: 'list', groups: fromList.groups };
+  const rule = ruleRecipients(c, v, item);
+  if (rule.to.length) return { to: rule.to, cc: list.cc, via: 'rule', rule: rule.rule, groups: [] };
+  return { to: [], cc: [], via: 'none', groups: [] };
+}
+
+// ---- people picker (account panel) ----
+const pickerCache = new WeakMap();
+// One entry per normalised e-mail: directory first, then list rows (count = accounts), then tool people.
+// Name: directory, else the most frequent list name, else the tool person.
+function pickerPeople(c, v) {
+  if (!v || typeof v !== 'object') return [];
+  const hit = pickerCache.get(v);
+  if (hit && hit.c === c) return hit.out;
+  const byEmail = new Map(), out = [];
+  const add = e => { byEmail.set(e.email, e); out.push(e); };
+  for (const p of directoryOf(v).values()) {
+    const email = normEmail(p.email);
+    if (!emailOk(email) || byEmail.has(email)) continue;
+    add({ email, name: p.name || email, gpn: p.gpn, rank: p.rank, division: p.division, from: 'directory' });
+  }
+  const lists = new Map();
+  for (const r of v.recipients || []) {
+    const email = normEmail(r.email);
+    if (!emailOk(email)) continue;
+    const l = lists.get(email) || { accounts: new Set(), names: new Map() };
+    l.accounts.add(r.accountKey);
+    if (r.person) l.names.set(r.person, (l.names.get(r.person) || 0) + 1);
+    lists.set(email, l);
+  }
+  for (const [email, l] of lists) {
+    const top = [...l.names.entries()].sort((a, b) => b[1] - a[1])[0];
+    const cur = byEmail.get(email);
+    if (cur) { cur.count = l.accounts.size; continue; }
+    add({ email, name: top ? top[0] : email, from: 'list', count: l.accounts.size });
+  }
+  for (const p of Object.values((c && c.people) || {})) {
+    const email = normEmail(p.email);
+    if (emailOk(email) && !byEmail.has(email)) add({ email, name: p.name || email, from: 'person' });
+  }
+  for (const g of Object.values((c && c.groups) || {})) out.push({ group: g.id, name: g.name, count: (g.members || []).length, from: 'group' });
+  pickerCache.set(v, { c, out });
+  return out;
+}
+
+// Case-insensitive substring on name, e-mail and GPN; groups first, then name-prefix matches, then by name (code-point order).
+function searchPeople(entries, query, limit = 8) {
+  const q = String(query == null ? \'' : query).trim().toLowerCase();
+  if (q.length < 2) return [];
+  const hits = (entries || []).filter(e => [e.name, e.email, e.gpn].some(f => String(f == null ? \'' : f).toLowerCase().includes(q)));
+  const pre = e => (String(e.name || \'').toLowerCase().startsWith(q) ? 0 : 1);
+  const grp = e => (e.group ? 0 : 1);
+  hits.sort((a, b) => grp(a) - grp(b) || pre(a) - pre(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return hits.slice(0, limit);
+}
+
+const CONFIG_TYPES = ['workspace_initialized', 'settings_set', 'workflow_upsert', 'source_upsert', 'source_remove', 'person_upsert', 'person_remove', 'role_upsert', 'role_remove', 'alias_set', 'alias_remove', 'recipients_set', 'recipients_reset', 'group_upsert', 'group_remove'];
 
 const lowerFlowMail = s => String(s == null ? \'' : s).trim().toLowerCase();
 // Event and import ids: the flow stamps only these, and a stamp file is named after them (I2)
@@ -800,7 +1024,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   mode = mode || 'stamp';
   stamps = stamps || {};
   const enforced = mode !== 'demo';
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, reminders: [], lastReminded: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, touch: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, recipientOverrides: {}, groups: {}, notes: {}, assign: {}, decisions: {}, flow: {}, reminders: [], lastReminded: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, touch: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
   const addVersion = (def, e, at) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
   (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { by: 'bundled', id: null }, \''); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
   function badDefinition(e, errors) { mark(e, { status: 'invalid', reason: 'bad-definition' }, errors); }
@@ -1047,6 +1271,14 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
       case 'role_remove': delete c.roles[p.id]; break;
       // replaced, not mutated: recordsOf notices the change by identity
       case 'alias_set': c.aliases = { ...c.aliases, [norm(p.alias)]: { alias: p.alias, canonical: p.canonical } }; break;
+      case 'recipients_set': c.recipientOverrides = { ...c.recipientOverrides, [p.accountKey]: { to: cleanRecipientEntries(p.to), label: String(p.label || \''), by: e.by, at: e.at, eventId: e.id } }; break;
+      case 'recipients_reset': { const o = { ...c.recipientOverrides }; delete o[p.accountKey]; c.recipientOverrides = o; break; }
+      case 'group_upsert': c.groups = { ...c.groups, [p.id]: { id: p.id, name: String(p.name || \'').trim(), description: String(p.description || \'').trim(), members: cleanGroupMembers(p.members), by: e.by, at: e.at } }; break;
+      case 'group_remove': {
+        // a group that an account still uses stays (a racing remove from another admin)
+        if (Object.values(c.recipientOverrides).some(o => (o.to || []).some(x => x.group === p.id))) { mark(e, { status: 'invalid', reason: 'group-in-use' }); break; }
+        const g = { ...c.groups }; delete g[p.id]; c.groups = g; break;
+      }
       case 'alias_remove': { const a = { ...c.aliases }; delete a[norm(p.alias)]; c.aliases = a; break; }
       case 'note_added': (c.notes[p.itemKey] = c.notes[p.itemKey] || []).push({ text: p.text, by: e.by, at: e.at }); if (!signinValidity(id)) touch(p.itemKey, actorOf(e, id, p), t); break;
       case 'item_assigned': c.assign[p.itemKey] = { personId: p.personId, by: e.by, at: e.at }; if (!signinValidity(id)) touch(p.itemKey, actorOf(e, id, p), t); break;
@@ -1103,7 +1335,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
         if (v) break;
         const keys = list(p.itemKeys).map(String);
         c.reminders.push({ at: t, kind: p.kind, group: p.group == null ? null : p.group, to: list(p.to), cc: list(p.cc), itemKeys: keys, eventId: e.id });
-        keys.forEach(k => { c.lastReminded[k] = t; });
+        if (p.kind !== 'test') keys.forEach(k => { c.lastReminded[k] = t; });  // a test mail reached nobody real
         break;
       }
     }
@@ -1208,12 +1440,17 @@ function metrics(c, view, now, { days = 90, months = 6 } = {}) {
   };
 }
 // Password-rotation reminders (plan 5, stage 1): the block the weekly flow reads from the digest.
-// Team mode: one mail to the team's shared mailbox, grouped by vault safe. Pure: time comes in as `now`.
+// Team mode: one mail to the team's shared mailbox, grouped by vault safe.
+// Person mode: one mail per person (resolved recipients), team mailbox in CC; accounts nobody owns go to the team.
+// Test switch (reminderTestRecipient, fail closed): any non-empty value redirects every mail to that address only.
+// Pure: time comes in as `now`.
 
 const reminderAccount = it => ({
   key: it.key, account: it.accountName, platform: it.platform || \'', safe: String(it.safe || \'').trim() || null,
   nextDue: it.due, daysLeft: it.daysLeft, status: String(it.status == null ? \'' : it.status).trim(), statusRaw: String(it.status == null ? \'' : it.status)
 });
+const who = r => r.name || r.email;
+const uniqueEmails = emails => { const seen = new Set(); return emails.filter(e => e && !seen.has(e) && seen.add(e)); };
 const byDue = (a, b) => codeOrder(a.nextDue, b.nextDue) || codeOrder(a.account, b.account);
 
 function rotationReminders(c, v, now) {
@@ -1228,20 +1465,65 @@ function rotationReminders(c, v, now) {
   });
   const fresh = feedingSources.map(x => x.freshUntil);
   const freshUntil = feedingSources.length && fresh.every(Boolean) ? fresh.reduce((a, b) => (b < a ? b : a)) : null;
-  const items = v.rotations.filter(it => it.due).map(it => ({ safe: String(it.safe || \'').trim() || null, a: reminderAccount(it) }));
-  const safes = [...new Set(items.map(x => x.safe).filter(Boolean))].sort(codeOrder);
-  if (items.some(x => !x.safe)) safes.push(null);
-  const groups = safes.map(safe => ({
-    safe, community: null, to: [], noAdmins: false,
-    accounts: items.filter(x => x.safe === safe).map(x => x.a).sort(byDue)
-  }));
+  const testRecipient = String(s.reminderTestRecipient == null ? \'' : s.reminderTestRecipient).trim() || null;
+  const test = testRecipient !== null;
+  const teamMailbox = list(s.reminderTeamMailbox);
+  const realTeamTo = teamMailbox.length ? teamMailbox : Object.values(c.people || {}).map(p => p.email).filter(Boolean);
+  // fail closed: a test value that is not exactly one e-mail address mails nobody (the flow run fails at the mail action)
+  const testTo = test && EMAIL_RE.test(testRecipient) ? [testRecipient] : [];
+  const team = { to: test ? testTo : realTeamTo, cc: [], subjectPrefix: test ? '[TEST] ' : \'', wouldGoTo: test ? realTeamTo.join(', ') : \'' };
+
+  const items = v.rotations.filter(it => it.due).map(it => {
+    const r = resolveRecipients(c, v, it);
+    return { safe: String(it.safe || \'').trim() || null, r, a: { ...reminderAccount(it), to: r.to.map(who), via: r.via } };
+  });
+  const coverage = { accounts: items.length, byHand: 0, byList: 0, byRule: 0, none: 0 };
+  items.forEach(x => { const lvl = x.r.via === 'none' || !x.r.to.length ? 'none' : { hand: 'byHand', list: 'byList', rule: 'byRule' }[x.r.via]; coverage[lvl]++; });
+
+  const mode = s.reminderRecipients === 'person' ? 'person' : 'team';
+  let groups;
+  if (mode === 'person') groups = personGroups(items, { team, teamMailbox, test, testTo });
+  else {
+    const safes = [...new Set(items.map(x => x.safe).filter(Boolean))].sort(codeOrder);
+    if (items.some(x => !x.safe)) safes.push(null);
+    groups = safes.map(safe => ({ safe, community: null, to: [], noAdmins: false, accounts: items.filter(x => x.safe === safe).map(x => x.a).sort(byDue) }));
+  }
   return {
-    mode: s.reminderRecipients === 'community' ? 'community' : 'team',
-    leadDays: Number.isFinite(leadDays) ? leadDays : 30, maxImportAgeDays,
-    teamMailbox: list(s.reminderTeamMailbox),
+    mode, leadDays: Number.isFinite(leadDays) ? leadDays : 30, maxImportAgeDays,
+    teamMailbox, test, testRecipient, team, coverage,
     freshUntil, feedingSources, groups,
     accounts: groups.flatMap(g => g.accounts)
   };
+}
+
+// One group per To e-mail (sorted), then the no-recipient group for the team. An account with two people is in both groups.
+function personGroups(items, { team, teamMailbox, test, testTo }) {
+  const people = new Map(), none = [];
+  items.forEach(x => {
+    if (!x.r.to.length) { none.push({ ...x.a, alsoTo: [] }); return; }
+    x.r.to.forEach(p => {
+      const key = normEmail(p.email);
+      const g = people.get(key) || { key, toName: \'', ccRows: [], accounts: [] };
+      if (!g.toName && p.name) g.toName = p.name;
+      g.ccRows.push(...x.r.cc.map(r => r.email));
+      g.accounts.push({ ...x.a, alsoTo: x.r.to.filter(o => normEmail(o.email) !== key).map(who) });
+      people.set(key, g);
+    });
+  });
+  const wouldGo = (to, cc) => to.join(', ') + (cc.length ? ' \u00b7 cc ' + cc.join(', ') : \'');
+  const out = [...people.values()].sort((a, b) => codeOrder(a.key, b.key)).map(g => {
+    const cc = uniqueEmails([...teamMailbox.map(normEmail), ...g.ccRows.map(normEmail)]).filter(e => e !== g.key);
+    return {
+      key: g.key, toName: g.toName || g.key, to: test ? testTo : [g.key], cc: test ? [] : cc,
+      kind: test ? 'test' : 'person', noRecipient: false, subjectPrefix: team.subjectPrefix,
+      wouldGoTo: test ? wouldGo([g.key], cc) : \'', accounts: g.accounts.sort(byDue)
+    };
+  });
+  if (none.length) out.push({
+    key: '__none__', toName: \'', to: team.to, cc: [], kind: test ? 'test' : 'no-recipient', noRecipient: true,
+    subjectPrefix: team.subjectPrefix, wouldGoTo: team.wouldGoTo, accounts: none.sort(byDue)
+  });
+  return out;
 }
 
 function approverEmailsFor(c, req) {
@@ -1302,7 +1584,8 @@ const builtIn = id => ([ADMIN_ROLE, IMPORTER_ROLE].includes(id) ? `the ${id} rol
 // Validation of the configuration commands (light: replay re-checks everything). Returns an error string or null.
 const CONFIG_COMMANDS = {
   workspace_initialized: () => null,
-  settings_set: (p) => (!p.key ? 'settings key is required' : null),
+  settings_set: (p) => (!p.key ? 'settings key is required'
+    : p.key === 'reminderTestRecipient' && String(p.value == null ? \'' : p.value).trim() && !EMAIL_RE.test(String(p.value).trim()) ? 'the test address must be one e-mail address' : null),
   workflow_upsert: (p) => { const r = defineWorkflow(p); return r.ok ? null : r.errors.join('; '); },
   source_upsert: (p) => (!p.id || !p.name ? 'source needs an id and a name' : null),
   source_remove: (p) => (!p.id ? 'source id is required' : null),
@@ -1312,7 +1595,18 @@ const CONFIG_COMMANDS = {
   role_upsert: (p) => (builtIn(p.id) ? builtIn(p.id) : !p.id || !String(p.name || \'').trim() ? 'role needs an id and a name' : null),
   role_remove: (p) => (builtIn(p.id) ? builtIn(p.id) : !p.id ? 'role id is required' : null),
   alias_set: (p) => (!p.alias || !p.canonical ? 'alias and canonical name are required' : null),
-  alias_remove: (p) => (!p.alias ? 'alias is required' : null)
+  alias_remove: (p) => (!p.alias ? 'alias is required' : null),
+  recipients_set: (p) => (!p.accountKey ? 'account key is required' : !Array.isArray(p.to) || p.to.some(x => !x || !(String(x.group || \'').trim() || EMAIL_RE.test(lower(x.email)))) ? 'each recipient needs an e-mail address or a group' : null),
+  recipients_reset: (p) => (!p.accountKey ? 'account key is required' : null),
+  group_upsert: (p, c) => (!/^[a-z0-9-]+$/.test(String(p.id || \'')) ? 'group needs an id (lower-case letters, digits, hyphens)'
+    : !String(p.name || \'').trim() ? 'group needs a name'
+    : !Array.isArray(p.members) || p.members.some(x => !x || !EMAIL_RE.test(lower(x.email))) ? 'each member needs an e-mail address'
+    : Object.values((c && c.groups) || {}).some(g => g.id !== p.id && lower(g.name) === lower(p.name)) ? 'a group with this name exists' : null),
+  group_remove: (p, c) => {
+    if (!p.id) return 'group id is required';
+    const used = Object.values((c && c.recipientOverrides) || {}).filter(o => (o.to || []).some(x => x.group === p.id));
+    return used.length ? 'group is used by: ' + used.map(o => o.label || 'an account').join(', ') : null;
+  }
 };
 
 // May this actor write configuration? Mirrors replay's rule at `now`: admin role, bootstrap e-mail, or the
@@ -1449,7 +1743,8 @@ const KINDS = {
     ['nextDue', 'Next due', 'date', ['nextdue', 'nextrotation', 'rotationdue', 'duedate', 'due', 'nachsterotation', 'naechsterotation', 'faellig', 'falligkeit', 'expires', 'expiry']],
     ['status', 'Status', 'text', ['status', 'state', 'zustand']],
     ['sourceRef', 'Source ID', 'text', ['objectid', 'id', 'ref', 'reference', 'key']],
-    ['safe', 'Safe', 'text', ['safe', 'vault', 'folder', 'container']]
+    ['safe', 'Safe', 'text', ['safe', 'vault', 'folder', 'container']],
+    ['lastModifiedBy', 'Last modified by', 'text', ['lastmodifiedby', 'modifiedby']]
   ]},
   request: { label: 'Requests', single: 'Request', fields: [
     ['requestId', 'Request ID', 'text', ['requestid', 'request', 'requestno', 'ticket', 'ticketid', 'number', 'id', 'antrag']],
@@ -1471,9 +1766,27 @@ const KINDS = {
     ['grantedAt', 'Granted on', 'date', ['grantedat', 'grantedon', 'granted', 'since', 'startdate', 'from', 'vergeben']],
     ['expiresAt', 'Expires on', 'date', ['expiresat', 'expireson', 'validuntil', 'expires', 'expiry', 'enddate', 'until', 'gultigbis', 'ablauf']],
     ['grantedBy', 'Granted by', 'text', ['grantedby', 'approvedby', 'approver']]
+  ]},
+  recipient: { label: 'Reminder recipients', single: 'Recipient', fields: [
+    ['sourceRef', 'Vault object name', 'text', ['name', 'objectname', 'sourceref']],
+    ['account', 'Account', 'text', ['account', 'username', 'handle']],
+    ['safe', 'Safe', 'text', ['safe']],
+    ['platform', 'Platform', 'text', ['platform', 'address', 'network']],
+    ['person', 'Person', 'text', ['person', 'name', 'fullname']],
+    ['email', 'E-mail', 'text', ['email', 'mail', 'emailaddress']],
+    ['role', 'To or CC', 'text', ['role', 'type', 'tocc']]
+  ]},
+  directory: { label: 'People directory (HR)', single: 'Person', fields: [
+    ['gpn', 'Personnel number', 'text', ['gpn', 'personnelnumber', 'employeeid']],
+    ['name', 'Name', 'text', ['name', 'businessname', 'fullname']],
+    ['email', 'E-mail', 'text', ['email', 'emailaddress', 'mail']],
+    ['lineManagerGpn', 'Line manager number', 'text', ['linemanagergpn', 'supervisorgpn']],
+    ['lineManagerName', 'Line manager', 'text', ['linemanagername', 'linemanager', 'supervisorname']],
+    ['rank', 'Rank', 'text', ['rank', 'corporatetitle']],
+    ['division', 'Division', 'text', ['division', 'divisiondesc']]
   ]}
 };
-const REQUIRED = { rotation: [['account'], ['lastRotated', 'nextDue']], request: [['account'], ['status']], access: [['person'], ['account']] };
+const REQUIRED = { rotation: [['account'], ['lastRotated', 'nextDue']], request: [['account'], ['status']], access: [['person'], ['account']], recipient: [['sourceRef', 'account', 'safe'], ['email', 'person']], directory: [['gpn'], ['email']] };
 const STATUS_LABEL = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', done: 'Done', other: 'Other' };
 
 const $ = s => document.querySelector(s);
@@ -1894,7 +2207,9 @@ const BUNDLED_WORKFLOWS = [
     "kinds": [
       "rotation",
       "request",
-      "access"
+      "access",
+      "recipient",
+      "directory"
     ],
     "stages": [
       {
@@ -2157,7 +2472,7 @@ function sortItems(tab, items, cols) {
 function tableHTML(tab, cols, items, empty) {
   if (!items.length) return `<div class="empty">${empty || 'Nothing to show.'}</div>`;
   const s = ui.sort[tab];
-  return `<div class="scroll"><table><thead><tr>${cols.map(c => `<th ${c.nosort ? \'' : `data-sort="${tab}:${c.k}"`} class="${c.num ? 'num' : \''}">${esc(c.l)}${s && s.k === c.k ? `<span class="arr">${s.d > 0 ? '\u25b2' : '\u25bc'}</span>` : \''}</th>`).join(\'')}</tr></thead>
+  return `<div class="scroll"><table><thead><tr>${cols.map(c => `<th ${c.nosort ? \'' : `data-sort="${tab}:${c.k}"`} ${c.title && c.title() ? `title="${esc(c.title())}"` : \''} class="${c.num ? 'num' : \''}">${esc(c.l)}${s && s.k === c.k ? `<span class="arr">${s.d > 0 ? '\u25b2' : '\u25bc'}</span>` : \''}</th>`).join(\'')}</tr></thead>
     <tbody>${items.map(i => `<tr class="click" data-action="open" data-key="${esc(i.key)}">${cols.map(c => `<td class="${c.num ? 'num' : \''}">${c.r ? c.r(i) : esc(i[c.k] == null || i[c.k] === \'' ? '\u2014' : i[c.k])}</td>`).join(\'')}</tr>`).join(\'')}</tbody></table></div>`;
 }
 const assignedCell = i => i.assigned ? esc(i.assigned.name) : '<span class="muted">\u2014</span>';
@@ -2166,11 +2481,12 @@ const notesCell = i => i.notes.length ? `<span class="tag">${i.notes.length} not
 /* ---------- overview ---------- */
 // Reminders hold when the rotation exports are too old (core/reminders.js freshUntil); say so and name the sources
 function holdBanner() {
-  if (!view.rotations.length) return \'';
   const rr = rotationReminders(cfg, view, new Date()), today = isoDate(new Date());
-  if (rr.freshUntil && rr.freshUntil >= today) return \'';
+  const testBanner = rr.test ? `<div class="banner warn">Reminders go to ${esc(rr.testRecipient)} only (test)</div>` : \'';
+  if (!view.rotations.length) return testBanner;
+  if (rr.freshUntil && rr.freshUntil >= today) return testBanner;
   const names = rr.feedingSources.filter(x => !x.freshUntil || x.freshUntil < today).map(x => x.name).filter(Boolean);
-  return `<div class="banner warn">Rotation reminders are on hold: import a fresh export${names.length ? ` (${esc(names.join(', '))})` : \''}</div>`;
+  return testBanner + `<div class="banner warn">Rotation reminders are on hold: import a fresh export${names.length ? ` (${esc(names.join(', '))})` : \''}</div>`;
 }
 function vOverview() {
   const v = view, s = cfg.settings, person = me();
@@ -2223,12 +2539,170 @@ function vMetricsCard(m) {
     <p><b>Rotations on time</b> <span class="muted">${pctOf(m.rotations.onTimeShare)}</span></p></div>`;
 }
 
+/* ---------- reminder recipients: initials, column, account-panel picker ---------- */
+const initialsOf = n => { const w = String(n || \'').trim().split(/[\\s.@_-]+/).filter(Boolean); return ((w[0] || '?')[0] + (w.length > 1 ? w[1][0] : \'')).toUpperCase(); };
+const personLabel = p => (p.name && p.name !== p.email ? p.name + ' <' + p.email + '>' : p.email);
+const avatar = p => `<span class="av" title="${esc(personLabel(p))}">${esc(initialsOf(p.name || p.email))}</span>`;
+// "Reminder to" cell of the Rotations list: up to three initials circles, +N, \u270e when set by hand, dashed TM when nobody is found.
+const recipientsCell = i => {
+  const r = resolveRecipients(cfg, view, i), hand = r.via === 'hand' ? ' <span class="src hand" title="Set by hand">\u270e</span>' : \'';
+  if (!r.to.length) return `<span class="av box" title="Team mailbox (no person found)">TM</span>${hand}`;
+  return `<span class="av-stack">${r.to.slice(0, 3).map(avatar).join(\'')}</span>${r.to.length > 3 ? ` <span class="muted small" title="${esc(r.to.slice(3).map(personLabel).join(', '))}">+${r.to.length - 3}</span>` : \''}${hand}`;
+};
+const rcptMeta = e => e.group ? `${e.count} member${e.count === 1 ? \'' : 's'}` : e.from === 'directory' && (e.rank || e.division) ? [e.rank, e.division].filter(Boolean).join(' \u00b7 ') : e.from === 'person' ? 'Tool person' : e.count ? `List: ${e.count} account${e.count > 1 ? 's' : \''}` : \'';
+// one picker, two homes: the account panel (people and groups, state ui.rcpt) and the group editor (people only, state ui.grp)
+const PICKERS = {
+  'rcpt-input': { st: () => ui.rcpt, box: '#rcpt-suggest', groups: true, chosen: () => rcptChosen(rcptCurrent()), add: e => rcptAdd(e), last: async () => { const to = rcptCurrent(); if (to.length) await rcptSave(to.slice(0, -1)); } },
+  'grp-input': { st: () => ui.grp, box: '#grp-suggest', groups: false, chosen: () => rcptChosen(ui.grp.members), add: async e => grpAdd(e), last: async () => { if (ui.grp.members.length) { ui.grp.members.pop(); grpDraw(); } } }
+};
+const rcptChosen = es => new Set(es.map(x => (x.group ? 'g:' + x.group : x.email)));
+// suggestions for the typed text (people not yet chosen), plus "Use \u2039address\u203a" for a full unknown e-mail
+function rcptHits(pk) {
+  const q = pk.st().q.trim(), all = pickerPeople(cfg, view), chosen = pk.chosen();
+  const hits = searchPeople(all.filter(e => (pk.groups || !e.group) && !chosen.has(e.group ? 'g:' + e.group : e.email)), q);
+  const mail = normEmail(q);
+  if (EMAIL_RE.test(q) && !chosen.has(mail) && !all.some(e => e.email === mail)) hits.push({ email: mail, name: mail, from: 'typed' });
+  return hits;
+}
+function rcptSuggestHTML(pk) {
+  const st = pk.st(), q = st.q.trim();
+  st.hits = q.length >= 2 ? rcptHits(pk) : [];
+  if (q.length < 2) return \'';
+  st.hl = Math.min(st.hl, Math.max(st.hits.length - 1, 0));
+  if (!st.hits.length) return '<div class="suggest"><div class="sg muted">No match in the people lists. Type a full e-mail address.</div></div>';
+  const anyGroup = st.hits.some(e => e.group);
+  return `<div class="suggest">${st.hits.map((e, n) => (anyGroup && n === 0 ? '<div class="sgh">Groups</div>' : anyGroup && !e.group && st.hits[n - 1].group ? '<div class="sgh">People</div>' : \'') + `<div class="sg ${n === st.hl ? 'hl' : \''}" data-action="${pk.groups ? 'rcptPick' : 'grpPick'}" data-i="${n}">`
+    + (e.from === 'typed' ? `<span class="av box">@</span><span><div class="n">Use \u201c${esc(e.email)}\u201d</div><div class="e">not in any list yet</div></span>`
+      : e.group ? `<span class="av">\U0001f465</span><span><div class="n">${esc(e.name)}</div></span><span class="why">${esc(rcptMeta(e))}</span>`
+      : `${avatar(e)}<span><div class="n">${esc(e.name)}</div><div class="e">${esc(e.email)}</div></span><span class="why">${esc(rcptMeta(e))}</span>`) + '</div>').join(\'')}</div>`;
+}
+// The entries of the account panel: a hand-set list as stored (people and groups, so an edit keeps the groups);
+// anything else starts from the resolved people.
+// In list or rule mode the groups stay groups ({ group } entries) and the people they do not cover follow,
+// so a first edit keeps the link to the group.
+const rcptEntries = (c, it, r) => {
+  if (r.via === 'hand' && c.recipientOverrides[it.accountKey]) return c.recipientOverrides[it.accountKey].to;
+  const covered = new Set(r.groups.flatMap(g => (c.groups[g.id] || { members: [] }).members.map(m => normEmail(m.email))));
+  return [...r.groups.map(g => ({ group: g.id })), ...r.to.filter(p => !covered.has(normEmail(p.email)))];
+};
+// Folder mode: a configuration event counts only once its stamp arrives (minutes), so replay still shows the old
+// state. The next edit must start from this person's own newest pending event, or it would overwrite the first.
+// Returns that event when it is newer than every applied event of the same kind (`types`, `match` on the payload).
+function pendingEdit(types, match) {
+  const by = configActor().name, st = e => (cfg.validity[e.id] || {}).status;
+  const xs = data.events.filter(e => types.includes(e.type) && match(e.payload || {}) && (st(e) === 'valid' || (st(e) === 'pending' && e.by === by)));
+  const last = xs.sort((a, b) => codeOrder(isoTime(a.at), isoTime(b.at))).pop();
+  return last && st(last) === 'pending' ? last : null;
+}
+const AWAITING = '<span class="pill p-amber">Awaiting confirmation</span>';
+// The account panel's state: the resolved recipients, the entries an edit starts from, and the own pending edit.
+// A pending reset shows (and edits) what the list or the rule would give; a pending set shows its entries.
+function rcptState(it) {
+  const pending = pendingEdit(['recipients_set', 'recipients_reset'], p => p.accountKey === it.accountKey);
+  const c = pending && pending.type === 'recipients_reset' ? { ...cfg, recipientOverrides: Object.fromEntries(Object.entries(cfg.recipientOverrides).filter(([k]) => k !== it.accountKey)) } : cfg;
+  const r = resolveRecipients(c, view, it);
+  return { r, pending, entries: pending && pending.type === 'recipients_set' ? cleanRecipientEntries(pending.payload.to) : rcptEntries(c, it, r) };
+}
+const groupChip = (id, x) => { const g = cfg.groups[id];
+  return `<span class="chip grp" title="${esc(g ? (g.members.map(m => m.name || m.email).join('\\n') || 'no members') : 'This group no longer exists')}">\U0001f465 ${esc(g ? g.name : id)}${g ? ` \u00b7 ${g.members.length}` : ' (missing)'}${x ? `<span class="x" title="Remove" data-action="rcptRemove" data-group="${esc(id)}">\u00d7</span>` : \''}</span>`; };
+// "Reminder to" section of a rotation's account panel
+function rcptSection(it) {
+  if (!ui.rcpt || ui.rcpt.key !== it.key) ui.rcpt = { key: it.key, q: \'', hl: 0, hits: [] };
+  const { r, entries, pending } = rcptState(it), admin = canConfigure(), chosen = new Set(r.to.map(x => x.email));
+  const chip = (p, x) => p.group ? groupChip(p.group, x) : `<span class="chip">${avatar(p)}${esc(p.name || p.email)}${x ? `<span class="x" title="Remove" data-action="rcptRemove" data-email="${esc(p.email)}">\u00d7</span>` : \''}</span>`;
+  const row = r.to.find(x => x.email) && view.recipients.find(x => x.role === 'To' && chosen.has(normEmail(x.email)));
+  const src = row && (view.sources.find(x => x.src.id === row.sourceId) || {}).src;
+  const hand = pending ? pending.type === 'recipients_set' : r.via === 'hand';
+  const line = (hand ? `<span class="src hand">\u270e set by hand by ${esc((pending ? pending.by : r.setBy) || 'unknown')}, ${fmtTs(pending ? pending.at : r.setAt)}</span>${admin ? ' <button class="btn link" data-action="rcptReset">Back to list</button>' : \''}`
+    : r.via === 'list' ? `<span class="src">from list ${esc(src ? src.name : 'Recipient list')}, imported ${fmtDate(row ? row.importedAt : (view.recipients[0] || {}).importedAt)}</span>`
+    : r.via === 'rule' ? `<span class="src">via rule: ${r.rule === 'owner' ? 'owner' : 'last modifier'}</span>`
+    : '<span class="src">no person found: goes to the team mailbox</span>') + (pending ? ' ' + AWAITING : \'');
+  const ccs = [cfg.settings.reminderTeamMailbox, ...r.cc.map(x => x.email)].filter(Boolean);
+  const last = [...cfg.reminders].reverse().find(x => x.kind !== 'test' && (x.itemKeys || []).includes(it.key));
+  return `<h4>Reminder to ${line}</h4>
+    <div class="field">${entries.map(p => chip(p, admin)).join(\'')}${entries.length || !admin ? \'' : '<span class="muted small">nobody yet</span>'}
+      ${admin ? `<input id="rcpt-input" type="text" value="${esc(ui.rcpt.q)}" placeholder="Add a name, group or e-mail" autocomplete="off"><div id="rcpt-suggest">${rcptSuggestHTML(PICKERS['rcpt-input'])}</div>` : \''}</div>
+    <h4>Copy (CC)</h4><div class="field ro">${ccs.length ? ccs.map(m => `<span class="chip cc">${esc(m)}</span>`).join(\'') : '<span class="muted small">none</span>'}</div>
+    <h4>Last reminded</h4><div class="muted small">${last ? `${fmtTs(last.at)} \u00b7 to ${esc(list(last.to).join(', ') || '\u2014')}${list(last.cc).length ? ' \u00b7 cc ' + esc(list(last.cc).join(', ')) : \''}` : 'not yet'}</div>`;
+}
+async function rcptSave(to) {
+  const it = view.byKey.get(ui.drawer); if (!it) return;
+  ui.rcpt.q = \''; ui.rcpt.hl = 0;
+  const r = await run({ type: 'recipients_set', accountKey: it.accountKey, to, label: it.accountName });
+  if (!r.error) { toast('Recipients saved'); const el = $('#rcpt-input'); if (el) el.focus(); }
+}
+const rcptCurrent = () => { const it = view.byKey.get(ui.drawer); return it ? rcptState(it).entries : []; };
+const rcptAdd = e => rcptSave([...rcptCurrent(), e.group ? { group: e.group } : { name: e.name, email: e.email }]);
+
+/* ---------- recipient groups (Settings \u203a People): named sets of people, built from the HR directory ---------- */
+const groupUse = id => Object.values(cfg.recipientOverrides).filter(o => (o.to || []).some(x => x.group === id)).length;
+// A group as this person last saved it: the own pending group_upsert (folder mode, see pendingEdit), else the applied one.
+function groupOf(id) {
+  const p = pendingEdit(['group_upsert', 'group_remove'], x => x.id === id);
+  if (p && p.type === 'group_upsert') return { g: { id, name: String(p.payload.name || \'').trim(), description: String(p.payload.description || \'').trim(), members: cleanGroupMembers(p.payload.members) }, pending: true };
+  return { g: cfg.groups[id] || null, pending: !!p };
+}
+// applied groups and the own pending new ones
+const groupIds = () => [...new Set([...Object.keys(cfg.groups), ...data.events.filter(e => e.type === 'group_upsert' && (cfg.validity[e.id] || {}).status === 'pending' && e.by === configActor().name).map(e => String((e.payload || {}).id || \''))])].filter(Boolean);
+// members that left: a directory exists and neither the GPN nor the e-mail is in it
+function leftMembers(members) {
+  const dir = directoryOf(view); if (!dir.size) return [];
+  const mails = new Set([...dir.values()].map(p => normEmail(p.email)));
+  return members.filter(m => !(gpnKey(m.gpn) && dir.has(gpnKey(m.gpn))) && !mails.has(normEmail(m.email)));
+}
+function vGroups() {
+  const gv = groupIds().map(groupOf).filter(x => x.g), gs = gv.map(x => x.g).sort(byName), pend = new Set(gv.filter(x => x.pending).map(x => x.g.id));
+  const rows = gs.map(g => {
+    const used = groupUse(g.id), left = leftMembers(g.members).length, fresh = !cfg.groups[g.id];
+    return `<tr><td><b>${esc(g.name)}</b>${pend.has(g.id) ? ' ' + AWAITING : \''}${g.description ? `<br><span class="muted small">${esc(g.description)}</span>` : \''}${left ? `<br><span class="src hand">${left} member${left === 1 ? \'' : 's'} not in the HR directory any more</span>` : \''}</td>
+      <td><span class="av-stack">${g.members.slice(0, 5).map(avatar).join(\'')}</span>${g.members.length > 5 ? ` <span class="muted small">+${g.members.length - 5}</span>` : \''}</td>
+      <td>${g.members.length} member${g.members.length === 1 ? \'' : 's'}</td><td>used by ${used} account${used === 1 ? \'' : 's'}</td>
+      <td style="white-space:nowrap"><button class="btn sm" data-action="editGroup" data-id="${esc(g.id)}">Edit</button> <span ${used ? `title="Used by ${used} account${used === 1 ? \'' : 's'}"` : \''}><button class="btn sm" data-action="removeGroup" data-id="${esc(g.id)}" ${used || fresh ? 'disabled' : \''}>Remove</button></span></td></tr>`;
+  }).join(\'');
+  return `<div class="card"><h2>Recipient groups <button class="btn sm primary" data-action="editGroup">New group</button></h2>
+    ${gs.length ? `<table><thead><tr><th>Group</th><th></th><th>Members</th><th>Use</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted small">No groups yet. A group is a named set of people from the HR directory that can be picked as a reminder recipient.</p>'}
+    <p class="hint" style="margin-top:.5rem">Changing a group changes the reminders of every account that uses it, from the next digest on. Groups are edited here; on an account you only pick them.</p></div>`;
+}
+function editGroup(id) {
+  const g = id ? groupOf(id).g : null;
+  ui.grp = { id: id || \'', name: g ? g.name : \'', description: g ? g.description : \'', members: g ? g.members.map(m => ({ ...m })) : [], q: \'', hl: 0, hits: [] };
+  openModal(`<h3>${id ? 'Edit group' : 'New group'}</h3><div class="form">
+    <label for="gr-n">Name</label><input id="gr-n" type="text" value="${esc(ui.grp.name)}">
+    <label for="gr-d">Description</label><input id="gr-d" type="text" value="${esc(ui.grp.description)}">
+    <label>Members</label><div class="field" id="grp-field"></div>
+  </div><div class="actions"><button class="btn" data-action="modalNo">Cancel</button><button class="btn primary" data-action="saveGroup">Save</button></div>`);
+  grpDraw();
+}
+// the member chips and the input; the input keeps its focus because only the chips are redrawn
+function grpDraw() {
+  const f = $('#grp-field'); if (!f) return;
+  const q = ui.grp.q, had = !!$('#grp-input');
+  const chips = ui.grp.members.map(m => `<span class="chip">${avatar(m)}${esc(m.name || m.email)}<span class="x" title="Remove" data-action="grpRemove" data-email="${esc(m.email)}">\u00d7</span></span>`).join(\'') || '<span class="muted small">nobody yet</span>';
+  if (!had) f.innerHTML = `<span id="grp-chips"></span><input id="grp-input" type="text" value="${esc(q)}" placeholder="Add a name or e-mail" autocomplete="off"><div id="grp-suggest"></div>`;
+  $('#grp-chips').innerHTML = chips;
+  $('#grp-suggest').innerHTML = rcptSuggestHTML(PICKERS['grp-input']);
+  const el = $('#grp-input'); if (el) { if (el.value !== q) el.value = q; el.focus(); }
+}
+function grpAdd(e) {
+  const dir = directoryOf(view), hit = e.gpn ? e : [...dir.values()].find(p => normEmail(p.email) === e.email);
+  ui.grp.members.push({ name: e.from === 'typed' ? \'' : e.name, email: e.email, ...(hit && hit.gpn ? { gpn: String(hit.gpn) } : {}) });
+  ui.grp.q = \''; ui.grp.hl = 0; grpDraw();
+}
+async function saveGroup() {
+  const g = ui.grp, name = $('#gr-n').value.trim();
+  if (!name) { toast('Name is required'); return; }
+  const id = g.id || (() => { const base = slug(name); return groupIds().includes(base) ? base + '-' + uid().slice(0, 4) : base; })();
+  const r = await run({ type: 'group_upsert', id, name, description: $('#gr-d').value.trim(), members: g.members });
+  if (!r.error) { closeModal(); ui.grp = null; toast('Group saved'); }
+}
+
 /* ---------- rotations ---------- */
 const ROT_COLS = [
   { k: 'accountName', l: 'Account', r: i => `<b>${esc(i.accountName)}</b>` },
   { k: 'platform', l: 'Platform' }, { k: 'safe', l: 'Safe', r: i => i.safe ? esc(i.safe) : '<span class="pill">No safe</span>' }, { k: 'spokesperson', l: 'Spokesperson' }, { k: 'owner', l: 'Owner' },
   { k: 'lastRotated', l: 'Last rotated', r: i => fmtDate(i.lastRotated) },
   { k: 'due', l: 'Next due', r: i => fmtDate(i.due) + (i.computedDue ? ' <span class="muted small" title="Computed from last rotation + interval">calc.</span>' : \'') },
+  { k: 'recipients', l: 'Reminder to', r: recipientsCell, nosort: true, title: () => cfg.settings.reminderRecipients === 'team' ? 'What per-person mode would send' : \'' },
   { k: 'daysLeft', l: 'Status', r: i => bucketPill(i.bucket, i.daysLeft) },
   { k: 'lastReminded', l: 'Last reminded', r: i => fmtDate(lastRemindedOf(i)), sv: i => lastRemindedOf(i) },
   { k: 'assigned', l: 'Assigned', r: assignedCell, sv: i => i.assigned && i.assigned.name },
@@ -2240,8 +2714,10 @@ function vRotations() {
   const t = 'rotations', q = fval(t, 'q'), b = fval(t, 'b'), pl = fval(t, 'platform'), sf = fval(t, 'safe');
   if (!ui.sort[t]) ui.sort[t] = { k: 'daysLeft', d: 1 };
   const items = sortItems(t, view.rotations.filter(i => textMatch(q, i.accountName, i.spokesperson, i.owner, i.platform, i.safe) && (!b || i.bucket === b) && (!pl || i.platform === pl) && (!sf || i.safe === sf)), ROT_COLS);
+  const cov = rotationReminders(cfg, view, new Date()).coverage;
+  const covLine = cov.accounts ? `<p class="hint" id="coverage">Person found for ${cov.byHand + cov.byList + cov.byRule} of ${cov.accounts} accounts (${cov.byHand} by hand, ${cov.byList} list, ${cov.byRule} rule) \u00b7 ${cov.none} go to the team mailbox</p>` : \'';
   return `<div class="card"><h2>Credential rotations <small>${items.length} of ${view.rotations.length}</small></h2>
-    <div class="toolbar">${searchBox(t, 'Account, spokesperson, owner\u2026')}
+    ${covLine}<div class="toolbar">${searchBox(t, 'Account, spokesperson, owner\u2026')}
       ${selectFilter(t, 'b', 'Status', [['overdue', 'Overdue'], ['week', '\u2264 ' + cfg.settings.warnDays + ' days'], ['month', '\u2264 ' + cfg.settings.dueSoonDays + ' days'], ['ok', 'OK'], ['unknown', 'No date']])}
       ${selectFilter(t, 'platform', 'Platform', platforms(view.rotations))}
       ${selectFilter(t, 'safe', 'Safe', safesOf(view.rotations))}
@@ -2360,11 +2836,19 @@ function describeEvent(e) {
     case 'workspace_initialized': return `set up the workspace`;
     case 'approval_requested': return `sent ${what} to approvers (${(p.approverEmails || []).join(', ')})`;
     case 'approval_completed': return `${p.outcome === 'approved' ? 'approved' : 'rejected'} ${what} via Power Automate \u2014 ${(p.responses || []).map(r => (r.name || r.email) + ': ' + r.response).join('; ')}`;
-    case 'reminder_sent': return p.kind === 'team' ? `Reminder sent to the team mailbox (${list(p.itemKeys).length} account${list(p.itemKeys).length === 1 ? \'' : 's'})` : p.kind === 'held' ? 'Reminders held: exports too old' : `Reminder event (${p.kind == null ? 'unknown' : p.kind})`;
+    case 'reminder_sent': {
+      const n = list(p.itemKeys).length, ac = `${n} account${n === 1 ? \'' : 's'}`, to = list(p.to).join(', ');
+      return p.kind === 'test' ? `Test mail to ${to}` : p.kind === 'person' ? `Reminder sent to ${to} (${ac})` : p.kind === 'no-recipient' ? `Reminder sent to the team mailbox, no person found (${ac})`
+        : p.kind === 'team' ? `Reminder sent to the team mailbox (${ac})` : p.kind === 'held' ? 'Reminders held: exports too old' : `Reminder event (${p.kind == null ? 'unknown' : p.kind})`;
+    }
     case 'settings_set': return `changed setting ${p.key} to ${typeof p.value === 'object' ? JSON.stringify(p.value) : p.value}`;
     case 'source_upsert': return `saved source ${p.name} (${p.kind})`;
     case 'source_remove': return `removed a source`;
     case 'alias_set': return `set alias ${p.alias} \u2192 ${p.canonical}`;
+    case 'recipients_set': return `set the reminder recipients of ${p.label || p.accountKey}: ${(p.to || []).map(x => x.group ? 'group ' + x.group : x.name || x.email).join(', ') || 'nobody'}`;
+    case 'recipients_reset': return `reset the reminder recipients of ${p.label || p.accountKey} to the list`;
+    case 'group_upsert': return `saved recipient group ${p.name} (${list(p.members).length} members)`;
+    case 'group_remove': return `removed a recipient group`;
     case 'alias_remove': return `removed alias ${p.alias}`;
     default: return e.type;
   }
@@ -2442,6 +2926,7 @@ function vGeneral() {
       ${roles.length ? `<table><thead><tr><th>Role</th><th>Request types</th><th>Platforms</th><th class="num">People</th><th></th></tr></thead><tbody>${roles.map(r => { const g = grantOf(r, AA, 'decide'); return `<tr><td><b>${esc(r.name)}</b>${r.builtIn ? ' <span class="tag">Built-in</span>' : \''}<br><span class="muted small">${esc(r.description || \'')}</span></td>${g ? `<td>${matchTags(g.match && g.match.requestType)}</td><td>${matchTags(g.match && g.match.platform)}</td>` : '<td colspan="2"><span class="muted small">no Access Approvals grant</span></td>'}<td class="num">${people.filter(p => (p.roles || []).includes(r.id)).length}</td><td>${r.builtIn ? \'' : `<button class="btn sm" data-action="editRole" data-id="${esc(r.id)}">Edit</button>`}</td></tr>`; }).join(\'')}</tbody></table>` : '<div class="empty">No roles.</div>'}
       <p class="hint" style="margin-top:.5rem">A request can be approved by anyone holding a role whose request types and platforms both match it. Nobody can approve a request for themselves. All grants per workflow stage: Settings \u203a Workflows.</p></div>
   </div>
+  ${vGroups()}
   <div class="grid2">
     <div class="card"><h2>Rules and thresholds</h2>
       <div class="form">
@@ -2468,7 +2953,10 @@ function vGeneral() {
       <div class="form">
         <label for="s-rlead">Remind from (days before due)</label><input id="s-rlead" type="number" min="1" value="${esc(s.reminderLeadDays)}" data-setting="reminderLeadDays">
         <label for="s-rmax">Hold reminders when an import is older than (days)</label><div><input id="s-rmax" type="number" min="1" value="${esc(s.reminderMaxImportAgeDays)}" data-setting="reminderMaxImportAgeDays"><div class="hint">The team gets a warning instead.</div></div>
-        <label for="s-rmail">Team mailbox</label><div><input id="s-rmail" type="text" style="width:100%" value="${esc(s.reminderTeamMailbox || \'')}" data-setting="reminderTeamMailbox" placeholder="e.g. team@example.com"><div class="hint">The weekly reminder goes here, grouped by safe. Several addresses: separate with commas.</div></div>
+        <label for="s-rrec">Recipients</label><select id="s-rrec" data-setting="reminderRecipients"><option value="team" ${s.reminderRecipients !== 'person' ? 'selected' : \''}>Team mailbox only</option><option value="person" ${s.reminderRecipients === 'person' ? 'selected' : \''}>Per person (team mailbox in CC)</option></select>
+        <label for="s-rrule">Recipient rule</label><div><select id="s-rrule" data-setting="reminderRule">${[['off', 'Off'], ['modifier', 'Last modifier'], ['owner', 'Owner (from the object name)'], ['both', 'Both, last modifier first']].map(([k, l]) => `<option value="${k}" ${(s.reminderRule || 'off') === k ? 'selected' : \''}>${l}</option>`).join(\'')}</select><div class="hint">Looks the person up in the HR directory when the account has no hand-set or listed recipient.</div></div>
+        <label for="s-rmail">Team mailbox</label><div><input id="s-rmail" type="text" style="width:100%" value="${esc(s.reminderTeamMailbox || \'')}" data-setting="reminderTeamMailbox" placeholder="e.g. team@example.com"><div class="hint">Team mailbox only: one weekly mail goes here, grouped by safe. Per person: in CC on every person's mail, and it gets the mail for accounts without a person. Several addresses: separate with commas.</div></div>
+        <label for="s-rtest">Send all reminders to (test)</label><div><input id="s-rtest" type="text" style="width:100%" value="${esc(s.reminderTestRecipient || \'')}" data-setting="reminderTestRecipient" placeholder="e.g. you@example.com"><div class="hint">While set, every reminder goes only to this address, marked [TEST].</div></div>
       </div>
     </div>
   <div class="actions" style="display:flex;justify-content:flex-end;margin-top:.75rem"><button class="btn primary" data-action="saveSettings">Save settings</button></div>`;
@@ -2617,6 +3105,7 @@ function renderDrawer(key) {
     const hist = data.events.filter(e => e.payload && e.payload.itemKey === key).sort((a, b) => b.at.localeCompare(a.at));
     body = `<p class="muted small">${esc(KINDS[k].single)}</p><h3>${esc(k === 'access' ? it.person : it.accountName)}</h3>
       ${kv2(facts)}${decision}
+      ${k === 'rotation' ? rcptSection(it) : \''}
       <h4>Assigned to</h4><select data-change="assign" style="width:100%"><option value="">\u2014 nobody \u2014</option>${people.map(p => `<option value="${esc(p.id)}" ${it.assigned && it.assigned.id === p.id ? 'selected' : \''}>${esc(p.name)}</option>`).join(\'')}</select>
       <h4>Notes (${it.notes.length})</h4>${it.notes.map(n => `<div class="note">${esc(n.text)}<div class="meta">${esc(n.by)} \u00b7 ${fmtTs(n.at)}</div></div>`).join(\'') || '<p class="muted small">No notes yet.</p>'}
       <textarea id="noteText" placeholder="Add a note \u2014 e.g. 'Rotated on 12 Dec, waiting for the export to update'"></textarea>
@@ -2634,7 +3123,7 @@ function importNote(it) {
   if (!latest || !bs.length || (cfg.importTrust[latest.id] || {}).status === 'verified') return \'';
   return `<div class="note">The import this request comes from: ${pills(bs)}<div class="meta">Decisions are judged only against confirmed imports.</div></div>`;
 }
-function closeDrawer() { ui.drawer = null; $('#drawer').classList.remove('open'); }
+function closeDrawer() { ui.drawer = null; ui.rcpt = null; $('#drawer').classList.remove('open'); }
 
 /* ---------- modal ---------- */
 let modalResolve = null;
@@ -2675,7 +3164,7 @@ function wizNormalize() {
   const headers = wizHeaders(), idx = {};
   headers.forEach((h, i) => idx[h] = i);
   const fields = KINDS[wiz.kind].fields;
-  const out = [], warn = { badDate: 0, missing: 0, filtered: 0, filterMissing: [], filterNoValue: 0 };
+  const out = [], warn = { badDate: 0, noEmail: 0, missing: 0, filtered: 0, filterMissing: [], filterNoValue: 0 };
   const flt = applyRowFilter(wiz.rowFilter, headers, wizRows().slice(wiz.headerRow + 1));
   warn.filtered = flt.dropped; warn.filterMissing = flt.missing; warn.filterNoValue = flt.noValue || 0;
   for (const row of flt.kept) {
@@ -2690,6 +3179,7 @@ function wizNormalize() {
     }
     const ok = REQUIRED[wiz.kind].every(group => group.some(f => r[f]));
     if (!ok) { warn.missing++; continue; }
+    if (wiz.kind === 'recipient' && !EMAIL_RE.test(r.email || \'')) warn.noEmail++;
     out.push(r);
   }
   return { records: out, warn };
@@ -2718,7 +3208,7 @@ function renderWizard() {
     <div class="step"><div class="t">2 \u00b7 Which source tool is this?</div><div class="form">
       <label>Source</label><select data-wiz="sourceId"><option value="">New source\u2026</option>${Object.values(cfg.sources).map(s => `<option value="${esc(s.id)}" ${s.id === wiz.sourceId ? 'selected' : \''}>${esc(s.name)} (${esc(KINDS[s.kind].label)})</option>`).join(\'')}</select>
       ${src ? \'' : `<label>Name</label><input type="text" data-wiz="newName" value="${esc(wiz.newName)}" placeholder="e.g. Credential vault export">
-      <label>It contains</label><select data-wiz="kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${k === wiz.kind ? 'selected' : \''}>${v.label} \u2014 ${{ rotation: 'when credentials must be rotated', request: 'access requests waiting for approval', access: 'who has access to which account' }[k]}</option>`).join(\'')}</select>`}
+      <label>It contains</label><select data-wiz="kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${k === wiz.kind ? 'selected' : \''}>${v.label} \u2014 ${{ rotation: 'when credentials must be rotated', request: 'access requests waiting for approval', access: 'who has access to which account', recipient: 'who gets the rotation reminder for which account', directory: 'personnel numbers with name and e-mail, once a month from the HR export' }[k]}</option>`).join(\'')}</select>`}
     </div>${src ? '<p class="hint" style="margin-top:.3rem">Columns matched a saved source. Its mapping is pre-filled.</p>' : \''}</div>
     <div class="step"><div class="t">3 \u00b7 Map the columns <span style="text-transform:none;letter-spacing:0;font-weight:400">\u2014 required: ${esc(req)}</span></div><div class="form">
       ${fields.map(([key, label, type]) => `<label>${esc(label)}${type === 'date' ? ' <span class="hint">date</span>' : \''}</label><select data-map="${key}"><option value="">\u2014 not in this export \u2014</option>${headers.map(h => `<option ${wiz.mapping[key] === h ? 'selected' : \''}>${esc(h)}</option>`).join(\'')}</select>`).join(\'')}
@@ -2731,7 +3221,7 @@ function renderWizard() {
     ${rawStatuses.length ? `<div class="step"><div class="t">5 \u00b7 What do the status values mean?</div><div class="form">${rawStatuses.map(rs => `<label>\u201c${esc(rs)}\u201d</label><select data-status="${esc(rs)}">${Object.entries(STATUS_LABEL).map(([k, l]) => `<option value="${k}" ${(wiz.statusMap[rs] || defaultStatus(rs)) === k ? 'selected' : \''}>${l}</option>`).join(\'')}</select>`).join(\'')}</div></div>` : \''}
     <div class="step"><div class="t">Preview \u2014 saved exactly like this</div>
       ${missingReq.length ? `<div class="banner warn">Map the required fields: ${esc(missingReq.map(g => g.map(f => fields.find(x => x[0] === f)[1]).join(' or ')).join(', '))}.</div>` : `
-      <p class="small">${records.length} records will be imported.${wiz.rowFilter.length && !warn.filterMissing.length && !warn.filterNoValue ? ` ${records.length + warn.missing} rows kept, ${warn.filtered} filtered out.` : \''}${warn.missing ? ` ${warn.missing} rows skipped (required fields empty).` : \''}${warn.badDate ? ` <b>${warn.badDate} dates could not be read</b> \u2014 check the date format.` : \''}</p>
+      <p class="small">${records.length} records will be imported.${wiz.rowFilter.length && !warn.filterMissing.length && !warn.filterNoValue ? ` ${records.length + warn.missing} rows kept, ${warn.filtered} filtered out.` : \''}${warn.missing ? ` ${warn.missing} rows skipped (required fields empty).` : \''}${warn.noEmail ? ` ${warn.noEmail} rows without an e-mail address: used only if the person names a recipient group.` : \''}${warn.badDate ? ` <b>${warn.badDate} dates could not be read</b> \u2014 check the date format.` : \''}</p>
       <div class="scroll"><table><thead><tr>${prevCols.map(f => `<th>${esc(f[1])}</th>`).join(\'')}</tr></thead><tbody>${records.slice(0, 6).map(r => `<tr>${prevCols.map(f => `<td>${f[2] === 'date' ? fmtDate(r[f[0]]) : f[2] === 'status' ? statusPill(r.status) : esc(r[f[0]] || \'')}</td>`).join(\'')}</tr>`).join(\'')}</tbody></table></div>`}
     </div>
     <div class="actions"><button class="btn" data-action="wizCancel">Cancel</button><button class="btn primary" data-action="wizCommit" ${wizBlocked() ? 'disabled' : \''}>Import ${records.length} records</button></div>`);
@@ -2744,7 +3234,7 @@ async function commitImport() {
   const statusMap = {};
   document.querySelectorAll('[data-status]').forEach(s => { statusMap[s.dataset.status] = s.value; });
   const rowFilter = wiz.rowFilter.map(c => (c.op === 'is-true' || c.op === 'is-false') ? { column: c.column, op: c.op } : { column: c.column, op: c.op, value: c.value || \'' });
-  const next = { id: src ? src.id : slug(wiz.newName) + '-' + uid().slice(0, 4), name: src ? src.name : wiz.newName.trim(), kind: wiz.kind, headers, mapping, rowFilter, dateFormat: wiz.dateFormat, statusMap: { ...(src && src.statusMap || {}), ...statusMap }, staleAfterDays: src ? src.staleAfterDays : undefined };
+  const next = { id: src ? src.id : slug(wiz.newName) + '-' + uid().slice(0, 4), name: src ? src.name : wiz.newName.trim(), kind: wiz.kind, headers, mapping, rowFilter, dateFormat: wiz.dateFormat, statusMap: { ...(src && src.statusMap || {}), ...statusMap }, staleAfterDays: src ? src.staleAfterDays : ({ recipient: 365, directory: 45 }[wiz.kind]) };
   const changed = !src || JSON.stringify([src.mapping, src.rowFilter || [], src.dateFormat, src.statusMap, src.headers]) !== JSON.stringify([next.mapping, next.rowFilter, next.dateFormat, next.statusMap, next.headers]);
   const r = await run({ type: 'import', source: changed ? next : undefined, snapshot: { sourceId: next.id, sourceName: next.name, kind: next.kind, fileName: wiz.file.name, rowCount: records.length, records } });
   if (r.error) return;
@@ -2778,17 +3268,22 @@ function editRole(id) {
 }
 async function saveSettings() {
   const s = cfg.settings, changes = [];
+  let badTest = false;
   document.querySelectorAll('[data-setting]').forEach(el => {
     const k = el.dataset.setting;
     let v = el.value;
     if (k === 'approvalMode') v = el.value;
     else if (k === 'platformRotationDays') { v = {}; el.value.split(',').forEach(pair => { const [a, b] = pair.split('='); if (a && b && +b > 0) v[norm(a)] = +b; }); }
     else if (k === 'reminderTeamMailbox') v = String(v).trim();
+    else if (k === 'reminderRecipients') v = v === 'person' ? 'person' : 'team';
+    else if (k === 'reminderRule') v = ['modifier', 'owner', 'both'].includes(v) ? v : 'off';
+    else if (k === 'reminderTestRecipient') { v = String(v).trim(); if (v && !EMAIL_RE.test(v)) { badTest = true; return; } }
     else if (k === 'baselineDaysToDecision') { if (String(v).trim() === \'') v = null; else { v = Number(v); if (!(v >= 0)) return; } }
     else { v = Number(v); if (!(v > 0)) return; }
     const cur = k === 'approvalMode' ? approvalModeOf(cfg, AA) : k === 'requiredApprovals' ? requiredOf(cfg, AA, 'decide') : s[k];
     if (JSON.stringify(v) !== JSON.stringify(cur)) changes.push([k, v]);
   });
+  if (badTest) return toast('Enter one valid e-mail address, or leave it empty');
   const ok = await runAll(changes.map(([key, value]) => ({ type: 'settings_set', key, value })));
   refresh(); scheduleDigest();
   if (!ok) return;
@@ -2938,6 +3433,14 @@ document.addEventListener('click', async e => {
       }
       case 'open': renderDrawer(a.dataset.key); break;
       case 'closeDrawer': closeDrawer(); break;
+      case 'rcptPick': { const h = ui.rcpt.hits[+a.dataset.i]; if (h) await rcptAdd(h); break; }
+      case 'rcptRemove': await rcptSave(rcptCurrent().filter(x => (a.dataset.group ? x.group !== a.dataset.group : x.email !== a.dataset.email))); break;
+      case 'grpPick': { const h = ui.grp.hits[+a.dataset.i]; if (h) grpAdd(h); break; }
+      case 'grpRemove': ui.grp.members = ui.grp.members.filter(m => m.email !== a.dataset.email); grpDraw(); break;
+      case 'editGroup': editGroup(a.dataset.id); break;
+      case 'saveGroup': await saveGroup(); break;
+      case 'removeGroup': if (!(await run({ type: 'group_remove', id: a.dataset.id })).error) toast('Group removed'); break;
+      case 'rcptReset': { const it = view.byKey.get(ui.drawer); if (it && !(await run({ type: 'recipients_reset', accountKey: it.accountKey })).error) toast('Back to the list'); break; }
       case 'demo': await useStore(new DemoStore()); break;
       case 'connect': { const h = await window.showDirectoryPicker({ id: 'access-approvals', mode: 'readwrite' }); await openFolder(h); break; }
       case 'reconnect': { const h = await kv.get('dir'); if (h) await openFolder(h); break; }
@@ -3033,10 +3536,22 @@ document.addEventListener('click', e => {
   renderView();
 });
 document.addEventListener('input', e => {
+  const pk = PICKERS[e.target.id];
+  if (pk) { pk.st().q = e.target.value; pk.st().hl = 0; $(pk.box).innerHTML = rcptSuggestHTML(pk); return; }
+  if (ui.grp && e.target.id === 'gr-n') ui.grp.name = e.target.value;
   const f = e.target.dataset.filter;
   if (f) { const [tab, k] = f.split(':'); (ui.f[tab] = ui.f[tab] || {})[k] = e.target.value; renderView(); return; }
   if (wiz && e.target.dataset.rf === 'value') { wiz.rowFilter[+e.target.dataset.i].value = e.target.value; const b = document.querySelector('[data-action="wizCommit"]'); if (b) b.disabled = wizBlocked(); return; }
   if (wiz && e.target.dataset.wiz === 'newName') { wiz.newName = e.target.value; const b = document.querySelector('[data-action="wizCommit"]'); if (b) b.disabled = wizBlocked(); }
+});
+document.addEventListener('keydown', async e => {
+  const pk = PICKERS[e.target.id]; if (!pk) return;
+  const st = pk.st(), hits = st.hits, move = d => { e.preventDefault(); if (hits.length) { st.hl = (st.hl + d + hits.length) % hits.length; $(pk.box).innerHTML = rcptSuggestHTML(pk); } };
+  if (e.key === 'ArrowDown') move(1);
+  else if (e.key === 'ArrowUp') move(-1);
+  else if (e.key === 'Enter') { e.preventDefault(); if (hits[st.hl]) await pk.add(hits[st.hl]); }
+  else if (e.key === 'Escape') { st.q = \''; e.target.value = \''; $(pk.box).innerHTML = \''; }
+  else if (e.key === 'Backspace' && !e.target.value && !e.repeat) await pk.last();
 });
 document.addEventListener('change', async e => {
   const t = e.target, ch = t.dataset.change;
@@ -3159,7 +3674,7 @@ function buildDemo() {
 }
 
 /* ---------- start ---------- */
-if (location.hash === '#golden') window.__aa = { replay: (events, imports) => replay(events, BUNDLED_WORKFLOWS, {}, 'demo', imports || data.imports), derive, stores: { FolderStore, DemoStore, ListStore }, poll, metricsCard: v => vMetricsCard(metrics(cfg, v || view, new Date())), buildDigest: () => buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown'), data };  // test hook: golden reference
+if (location.hash === '#golden') window.__aa = { replay: (events, imports) => replay(events, BUNDLED_WORKFLOWS, {}, 'demo', imports || data.imports), derive, view: () => view, stores: { FolderStore, DemoStore, ListStore }, poll, metricsCard: v => vMetricsCard(metrics(cfg, v || view, new Date())), buildDigest: () => buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown'), data };  // test hook: golden reference
 derive(); renderView(); checkRemembered();
 })();
 </script>
@@ -5602,6 +6117,7 @@ The tool **never stores passwords or secrets**. It tracks metadata only: who has
 | `status` | text | no | Raw status from the source |
 | `sourceRef` | text | no | ID in the source tool |
 | `safe` | text | no | Vault safe of the account (reminders are grouped by it) |
+| `lastModifiedBy` | text | no | Who last changed the vault object; a personnel number (GPN) for a person, a service name for a system (used by the reminder rule, see the directory below) |
 
 ### Request \u2014 "which access requests wait for approval?"
 
@@ -5630,6 +6146,20 @@ The tool **never stores passwords or secrets**. It tracks metadata only: who has
 | `expiresAt` | date | no | Drives "access expiring" |
 | `grantedBy` | text | no | |
 
+### Directory \u2014 "who is this personnel number?" (source kind `directory`)
+
+The monthly HR export, imported as a source of kind *People directory (HR)*. Not an item: rows never enter `byKey`, rotations, requests or access; `deriveAccess(...).people` holds the rows of the latest import of each directory source and `directoryOf(view)` (`core/directory.js`) maps `gpnKey` to the person (several sources: the later import wins per GPN). Exactly seven fields are imported; nothing else from the HR file reaches the tool.
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `gpn` | text | yes | Personnel number. Matching uses `gpnKey`: trimmed, digits only, leading zeros removed (`00123456`, `123456`, `123456.0` are one number); anything else (`PACLI\u2026`, `svc-onboard`) is not a GPN and matches nobody |
+| `name` | text | no | |
+| `email` | text | yes | Rows without a valid e-mail are dropped, like rows without a GPN |
+| `lineManagerGpn`, `lineManagerName` | text | no | |
+| `rank`, `division` | text | no | |
+
+`scripts/make_directory_csv.py <hr.parquet> <out.csv> [--month YYYY-MM]` writes this CSV from the consolidated HR parquet (latest month by default) and refuses an output path inside the repository. A new directory source goes stale after 45 days; it does not feed the reminder freshness guard.
+
 ### Status normalization (default keywords, whole words, checked top to bottom, editable per source)
 
 | Normalized | Raw values recognised (case-insensitive, whole words) |
@@ -5648,8 +6178,10 @@ The tool **never stores passwords or secrets**. It tracks metadata only: who has
 | **Role** | `id`, `name`, `description`, `grants[]` \u2014 each grant `{ workflow, stage?, match: { <item field>: "*" \\| [values] }, missing? }` lets holders decide items of that workflow stage whose fields match (`missing: "match"`: an item without the field matches too). Older roles carry `requestTypes[]`/`platforms[]` (`*` = all) instead; replay turns them into one Access Approvals grant (`decide` stage, request type \u00d7 platform). The tool keeps both: grants decide, the two lists mirror the Access Approvals grant |
 | **Settings** | `defaultRotationDays` (90), `platformRotationDays` (map), `dueSoonDays` (30), `warnDays` (7), `staleAfterDays` (7), `requiredApprovals` (1 or 2), `flowAccounts` (e-mails of the account(s) the Power Automate flows run under; only result files created by them count), `reminderLeadDays` (30), `reminderMaxImportAgeDays` (14), `reminderTeamMailbox` (e-mail address(es) of the team's shared mailbox; empty by default), `baselineDaysToDecision` (`null`; days a decision took in the e-mail process before the tool, entered by hand and shown next to the measured median in the metrics) |
 | **Workflow** | definition `{ id, name, origin, kinds[], stages: [{ id, name, required }], approvalMode: "tool" \\| "flow" (optional; any other value is a definition error), sod: { noSelfDecision, onePersonOneStage, distinctApprovers } }`. Version 1 is bundled from `workflows/*.json`; every applied `workflow_upsert` (and the older settings `requiredApprovals`/`approvalMode`, which change the Access Approvals definition) adds a version with author and time. An item pins the version current at its import's rule time ("items in flight keep their version"). Role grants live on the roles, not in the definition: a grant change applies immediately, also to items in flight, and is audited in Activity, not in the version history |
+| **Recipient group** | replay state `groups[id]` = `{ id, name, description, members: [{ name, email, gpn? }], by, at }`, set whole by `group_upsert`, removed by `group_remove { id }`. Groups are our own distribution lists, built in Settings \u203a People from the HR directory; an account picks them in the account panel as `{ group: id }` in its hand-set list. A list row whose e-mail is empty and whose `person` equals a group name (case-insensitive) expands to the group too. Expansion happens in `resolveRecipients` (de-duplicated by e-mail, `groups: [{ id, name }]` on the result); a missing or empty group counts as nobody, so the next level applies. Ids match `^[a-z0-9-]+$`, names are unique (case-insensitive), members need a valid e-mail. `group_remove` of a group used by a hand-set override is refused (`group is used by: \u2039labels\u203a`) and replay marks a racing remove `invalid` / `group-in-use`. A member counts as left when a directory exists and neither its GPN nor its e-mail is in it (shown in the card, not removed). Admin only |
+| **Recipient override** | replay state `recipientOverrides[accountKey]` = `{ to: [{ name, email } \\| { group }], label, by, at, eventId }`, set by `recipients_set`, removed by `recipients_reset`. Resolution per account (`core/recipients.js`, first level with a To recipient wins, never merged): set by hand, then the recipient list (source kind `recipient`: rows matching `sourceRef`, else `account` (+ `platform` if the row has one), else `safe`), then the rule (setting `reminderRule`: `off` default, `modifier`, `owner`, `both`; the person comes from the HR directory by GPN: `modifier` = the rotation's `lastModifiedBy`, `owner` = the trailing 6 to 10 digits after `-` or `_` in `sourceRef`; `both` lists the modifier first, de-duplicated by e-mail; `rule` on the result is the kind of the first person found; technical IDs and GPNs missing from the directory match nobody), then nobody (the digest uses the team mailbox). CC rows of the list apply at every level except nobody; a CC-only match counts as nobody |
 | **Alias** | `alias` \u2192 `canonical` account name (joins the same account across tools) |
-| **Source** | `id`, `name`, `kind` (rotation/request/access), `headers[]`, `mapping` (field \u2192 column), `rowFilter` (optional list of conditions `{ column, op, value }`, op one of `equals`, `not`, `prefix`, `contains`, `is-true`, `is-false`; all must hold; a column missing from the export blocks the import), `dateFormat`, `statusMap` (raw \u2192 normalized), `staleAfterDays` |
+| **Source** | `id`, `name`, `kind` (rotation/request/access/recipient/directory), `headers[]`, `mapping` (field \u2192 column), `rowFilter` (optional list of conditions `{ column, op, value }`, op one of `equals`, `not`, `prefix`, `contains`, `is-true`, `is-false`; all must hold; a column missing from the export blocks the import), `dateFormat`, `statusMap` (raw \u2192 normalized), `staleAfterDays` |
 
 Built-in role **Admin** (`admin`): always present, cannot be removed or redefined, grants no decisions, only the right to write configuration events.
 
@@ -5677,7 +6209,7 @@ Default roles (editable): **Social Media Lead** (all types, all platforms), **Se
   stamps/_bootstrap.json              first admins { "admins": [{ email, from?, until? }] }, written by the site owner
 ```
 
-Event: `{ id, type, at, by, payload, actor? }`. `actor` is written only by agents (the MCP server in `mcp/`): `{ kind: "agent", name, for }`, `for` being the id of the person the agent acts for. `by` then reads `<agent name> (for <person name>)`. The field is informational; who counts is decided by the stamp's sign-in, as for every event. Types: `workspace_initialized` (payload `{}`, written as the first event into a folder without event files; in stamp mode a marker only, it grants nothing), `settings_set`, `workflow_upsert` (payload = a workflow definition; a new version), `source_upsert`, `source_remove`, `person_upsert`, `person_remove`, `role_upsert`, `role_remove`, `alias_set`, `alias_remove`, `note_added`, `item_assigned`, `decision_recorded`, `approval_requested` (sent to the Power Automate approval flow), `approval_completed` (written by that flow), `reminder_sent` (the send log of the rotation-reminder flow, payload `{ kind: "team" | "held", group, to[], cc[], itemKeys[] }`; valid only from a flow account or in demo mode, never a command: `execute` refuses it; it sets Last reminded on its items).
+Event: `{ id, type, at, by, payload, actor? }`. `actor` is written only by agents (the MCP server in `mcp/`): `{ kind: "agent", name, for }`, `for` being the id of the person the agent acts for. `by` then reads `<agent name> (for <person name>)`. The field is informational; who counts is decided by the stamp's sign-in, as for every event. Types: `workspace_initialized` (payload `{}`, written as the first event into a folder without event files; in stamp mode a marker only, it grants nothing), `settings_set`, `workflow_upsert` (payload = a workflow definition; a new version), `source_upsert`, `source_remove`, `person_upsert`, `person_remove`, `role_upsert`, `role_remove`, `alias_set`, `alias_remove`, `recipients_set` (payload `{ accountKey, to: [{ name, email } | { group }], label }`; replaces the account's hand-set reminder recipients, e-mails stored lower-case; admin only), `recipients_reset` (payload `{ accountKey }`; deletes the hand-set entry so the list applies again; admin only), `group_upsert` (payload `{ id, name, description, members }`; admin only), `group_remove` (payload `{ id }`; admin only; invalid with `group-in-use` while an override uses it), `note_added`, `item_assigned`, `decision_recorded`, `approval_requested` (sent to the Power Automate approval flow), `approval_completed` (written by that flow), `reminder_sent` (the send log of the rotation-reminder flow, payload `{ kind: "team" | "held" | "person" | "no-recipient" | "test", group, to[], cc[], itemKeys[] }`; valid only from a flow account or in demo mode, never a command: `execute` refuses it; it sets Last reminded on its items, except `kind: "test"`, which reached nobody real).
 
 Import snapshot: `{ id, sourceId, sourceName, kind, importedAt, importedBy, fileName, rowCount, records[] }`.
 
@@ -5726,7 +6258,7 @@ An identity holds `email` (trimmed, lower-cased), `personId` (the person whose e
 - A stamp whose `created` is not a readable time is `tampered` (events and imports alike, with or without content).
 - **Flow mode and sent requests.** A tool decision is `invalid/flow-mode` when the definition version the item pinned (the one current at its import's rule time) has `approvalMode: "flow"`, and `invalid/sent-to-flow` when a valid `approval_requested` for the item exists at its rule time. The first valid `approval_requested` of an item is kept: a later pending, tampered or conflicting one (e.g. written straight into `events/`) never replaces it, so it cannot lift the block; a valid request replaces a non-valid one.
 - A flow result (`approval_completed`) counts only when its file was created by an account in `settings.flowAccounts` (else `invalid/not-flow-account`); each response then counts as the responder's own decision, matched by e-mail and checked like a decision.
-- Configuration events (`workspace_initialized`, `settings_set`, `workflow_upsert`, `source_*`, `person_*`, `role_*`, `alias_*`) are **applied only when valid**: sign-in `verified` and the signed-in person holds `admin` at the event's rule time. Otherwise they are kept, marked and ignored: `pending` (no stamp yet; applied once the stamp arrives), `tampered`, `invalid/conflict`, `invalid/not-admin`, `invalid/no-bootstrap` (stamp mode without `stamps/_bootstrap.json`), `invalid/bootstrap-admin` (removing or re-mailing a bootstrap admin's record), `invalid/last-admin` (the change would leave nobody holding admin), `invalid/built-in` (`role_upsert`/`role_remove` of `admin` or `importer`), `invalid/bad-definition`. People therefore come only from applied person events. Demo mode applies configuration as before.
+- Configuration events (`workspace_initialized`, `settings_set`, `workflow_upsert`, `source_*`, `person_*`, `role_*`, `alias_*`, `recipients_*`, `group_*`) are **applied only when valid**: sign-in `verified` and the signed-in person holds `admin` at the event's rule time. Otherwise they are kept, marked and ignored: `pending` (no stamp yet; applied once the stamp arrives), `tampered`, `invalid/conflict`, `invalid/not-admin`, `invalid/no-bootstrap` (stamp mode without `stamps/_bootstrap.json`), `invalid/bootstrap-admin` (removing or re-mailing a bootstrap admin's record), `invalid/last-admin` (the change would leave nobody holding admin), `invalid/built-in` (`role_upsert`/`role_remove` of `admin` or `importer`), `invalid/bad-definition`. People therefore come only from applied person events. Demo mode applies configuration as before.
 - First admins (bootstrap, rulings R8 and R10). Stamp mode: only the protected file `stamps/_bootstrap.json`, written by the site owner, names them. Format: `{ "admins": [{ "email": "anna.keller@example.com", "from": "2026-12-09T00:00:00Z", "until": "2027-03-31T00:00:00Z" }] }`, with `from`/`until` optional; a plain string entry is `{ email }` without bounds. FolderStore passes the file as `stamps._bootstrap`; replay never uses a key starting with `_` as an event's stamp. An entry counts for an event whose rule time t satisfies `from <= t < until`. Its e-mail (matched case-insensitively) is then admin whenever its verified sign-in is on the event, including its own first person record. Configuration cannot remove a valid entry's rights (`invalid/bootstrap-admin` for removing or re-mailing that person record). **To remove an admin, the site owner sets `until`; never delete the entry**, or that person's earlier configuration becomes invalid. Entries without e-mail or with unparseable dates are ignored. No valid entry: no admin, every configuration is `invalid/no-bootstrap`. `workspace_initialized` is a marker and grants nothing in stamp mode; the tool writes it only into a folder without any event file. Further admins come only from applied admin configuration (`admin` in a person's roles). The last-admin rule counts the bootstrap entries valid at the event's rule time. Author mode (lists) keeps the earliest of `workspace_initialized` and `person_upsert` by `at`, whose first person record then holds `admin`. Demo enforces nothing. `State.admin = { via, bootstrap: [{ email, from, until }], email, eventId, bound }`. Setup order: the site owner creates `events/`, `imports/`, `stamps/`, `state/` by hand, builds the stamp flows, turns on library versioning, protects `stamps/`, writes `_bootstrap.json`, then initialises the folder in the tool (a folder without event files still counts as new); events written before the flow existed stay `pending` and must be entered again (see `power-automate/identity-stamp-flow.md`, *Setup order*).
 
 ### Commands (`core/execute.js`) \u2014 every write goes through them
@@ -5740,7 +6272,7 @@ An identity holds `email` (trimmed, lower-cased), `personId` (the person whose e
 | `assign` `{ itemKey, personId }` (`\''` = nobody) | person | `item_assigned` | `only people may do this`, `unknown person` |
 | `send_to_flow` `{ itemKey }` | person | `approval_requested` (request fields, approver e-mails, required approvals) | `only people may do this`, `already sent to approvers`, `no approver email found` |
 | `import` `{ snapshot, source? }` | person (admin when `source` is set) | an import snapshot, plus `source_upsert` when the mapping changed | `only people may do this`, `only admins may change the configuration`, `unknown source`, `import has no records` |
-| configuration: `workspace_initialized`, `settings_set { key, value }`, `workflow_upsert { \u2026definition }`, `source_upsert`/`source_remove`, `person_upsert`/`person_remove`, `role_upsert`/`role_remove`, `alias_set`/`alias_remove` | admin person | the same-named event (payload = the command without `type`) | agents/flows refused; `only admins may change the configuration`; `the admin role is built-in`; `a person holding a role needs an e-mail address`; definition errors |
+| configuration: `workspace_initialized`, `settings_set { key, value }`, `workflow_upsert { \u2026definition }`, `source_upsert`/`source_remove`, `person_upsert`/`person_remove`, `role_upsert`/`role_remove`, `alias_set`/`alias_remove`, `recipients_set { accountKey, to, label }`/`recipients_reset { accountKey }`, `group_upsert { id, name, description, members }`/`group_remove { id }` | admin person | the same-named event (payload = the command without `type`) | agents/flows refused; `only admins may change the configuration`; `the admin role is built-in`; `a person holding a role needs an e-mail address`; `each recipient needs an e-mail address or a group`; `each member needs an e-mail address`; `a group with this name exists`; `group is used by: \u2039labels\u203a`; definition errors |
 
 The admin check mirrors replay at `now`: demo always passes; a person holding `admin`, a bootstrap e-mail valid now, the author-mode bootstrap e-mail; an empty workspace (no people yet, no person behind the actor) passes so its first record can be written. The UI passes "You are" as the actor; in list mode the configuration check uses the signed-in SharePoint account instead.
 
@@ -5775,8 +6307,8 @@ Only possible when SharePoint itself serves the tool page (diagnostic Section 2)
   "expiringAccess": [ { "person": "", "account": "", "platform": "", "accessRole": "", "expiresAt": "", "daysLeft": 12, "bucket": "month" } ],
   "staleSources": [ { "name": "", "lastImport": "", "ageDays": 10 } ],
   "teamEmails": [""],
-  "rotationReminders": { "mode": "team", "leadDays": 30, "maxImportAgeDays": 14, "teamMailbox": [""], "freshUntil": "2026-12-22", "feedingSources": [ { "name": "", "kind": "rotation", "lastImport": "", "freshUntil": "" } ],
-    "groups": [ { "safe": "", "community": null, "to": [], "noAdmins": false, "accounts": [ { "key": "", "account": "", "platform": "", "safe": "", "nextDue": "2026-12-14", "daysLeft": 0, "status": "", "statusRaw": "" } ] } ], "accounts": [] },
+  "rotationReminders": { "mode": "team", "leadDays": 30, "maxImportAgeDays": 14, "teamMailbox": [""], "test": false, "testRecipient": null, "team": { "to": [""], "cc": [], "subjectPrefix": "", "wouldGoTo": "" }, "coverage": { "accounts": 0, "byHand": 0, "byList": 0, "byRule": 0, "none": 0 }, "freshUntil": "2026-12-22", "feedingSources": [ { "name": "", "kind": "rotation", "lastImport": "", "freshUntil": "" } ],
+    "groups": [ { "safe": "", "community": null, "to": [], "noAdmins": false, "accounts": [ { "key": "", "account": "", "platform": "", "safe": "", "nextDue": "2026-12-14", "daysLeft": 0, "status": "", "statusRaw": "", "to": [""], "via": "list" } ] } ], "accounts": [] },
   "metrics": { "workflow": "access-approvals", "period": { "from": "2026-09-09", "to": "2026-12-08", "days": 90 },
     "decided": { "total": 12, "approved": 10, "rejected": 2, "viaFlow": 7, "viaTool": 5 },
     "daysToDecision": { "median": 2, "p90": 6, "baseline": 5 },
@@ -5787,7 +6319,7 @@ Only possible when SharePoint itself serves the tool page (diagnostic Section 2)
 }
 ```
 
-`rotationReminders` (Plan 5, `core/reminders.js`) is a new key for the weekly rotation-reminder flow: `freshUntil` is the latest import date plus `maxImportAgeDays`, taken as the oldest over all sources of kind rotation (none: `null`; the flow then holds the reminders); `groups` are by safe in code order (accounts without a safe last), accounts by due date; `accounts` is the flat list. `metrics` (spec 5.11, `core/metrics.js`) is a new key; every field above it stays as it was. Only items of the workflow `access-approvals` count (an item's workflow comes from its source). A request is decided by the counted entry that made its tally (of the definition version it pinned) reach the required approvals, or by the first counted rejection; that entry's `at` is the close time and its `via` (`tool` or `flow`) feeds `viaTool`/`viaFlow`. `daysToDecision` is in whole days from `requestedAt` to the close date (none without `requestedAt`). `openByAge` counts pending requests not decided here by age in days; a request without a readable `requestedAt` is in no bucket. `peopleInvolved` = distinct people in `State.touch` of the decided requests.
+`rotationReminders` (Plan 5, `core/reminders.js`) is a new key for the weekly rotation-reminder flow: `freshUntil` is the latest import date plus `maxImportAgeDays`, taken as the oldest over all sources of kind rotation (none: `null`; the flow then holds the reminders); `groups` are by safe in code order (accounts without a safe last), accounts by due date; `accounts` is the flat list; each account carries `to` (names, else e-mails) and `via` (`hand`, `list`, `rule`, `none`). **Person mode** (`reminderRecipients: "person"`, default `team`): `mode` is `person` and `groups` are `[{ key, toName, to, cc, kind: "person" | "no-recipient" | "test", noRecipient, subjectPrefix, wouldGoTo, accounts: [account + alsoTo] }]`, one group per To e-mail (`key`, sorted), then `__none__` (to the team, `noRecipient: true`) for accounts nobody owns, hand-set to nobody included. `cc` = team mailbox + the list's CC rows of the group's accounts, without the To address. An account with two people is in both groups (`alsoTo` names the other). **Test switch** (`reminderTestRecipient`, fail closed: any non-empty value): `test: true`, every group (and `team`, also in team mode) has `to` = the test address, `cc` empty, `subjectPrefix` `"[TEST] "`, `kind: "test"`, and `wouldGoTo` names the real addresses (`"\u2039to\u203a \u00b7 cc \u2039cc\u203a"`); the flow only sends what the digest says. `team` = `{ to, cc, subjectPrefix, wouldGoTo }` with `to` = the team mailbox, else `teamEmails`. A `reminder_sent` with `kind: "test"` never sets `lastReminded`. `coverage` counts the dated accounts by level (`byHand + byList + byRule + none = accounts`; a hand-set account with nobody counts under `none`). New settings: `reminderTestRecipient` (default empty), `reminderRule` (`off`, default, `modifier`, `owner`, `both`). `metrics` (spec 5.11, `core/metrics.js`) is a new key; every field above it stays as it was. Only items of the workflow `access-approvals` count (an item's workflow comes from its source). A request is decided by the counted entry that made its tally (of the definition version it pinned) reach the required approvals, or by the first counted rejection; that entry's `at` is the close time and its `via` (`tool` or `flow`) feeds `viaTool`/`viaFlow`. `daysToDecision` is in whole days from `requestedAt` to the close date (none without `requestedAt`). `openByAge` counts pending requests not decided here by age in days; a request without a readable `requestedAt` is in no bucket. `peopleInvolved` = distinct people in `State.touch` of the decided requests.
 
 State fields the metrics read: `State.counted[itemKey] = [{ byId, decision, stage, via, eventId, at }]`, the counted decisions and flow responses in pass order, `at` being the rule time (stamp `created` when verified, else the event's `at`); `State.touch[itemKey] = [{ personId, at }]`, everyone who took part in the item: notes and assignments with a verified (or demo) sign-in, valid `approval_requested`, counted decisions and flow responses; the person is the verified signer's person id (its e-mail when no person carries it), in demo mode the named person or else the label.
 '''
@@ -5893,7 +6425,9 @@ We have exactly two files: the CyberArk Power BI download (A) and the AGNES enti
 **Stage 1: CyberArk download alone. Possible now.**
 Covers R1 (expiry), R3 (30 days, weekly, overdue, stop after rotation), R5 without the community, R8 (team view) and R7 as far as CyberArk's own `RotationComplianceStatus` goes. Recipient: the governance team's shared mailbox instead of the individual Access Admins, i.e. the team chases. One weekly mail with all accounts due within 30 days or overdue, grouped by `SAFE`. This needs only the row filter and the weekly run, and can be ready before the first due date in mid-December 2026.
 
-**Stage 2: plus the AGNES download.**
+**Stage 2 is now the per-person design (decided 2026-12-11).** The AGNES join below is no longer the route to recipients: the mail goes to the person the account resolves to, in this order: set by hand, recipient list, rule (last modifier and/or owner GPN looked up in the HR directory), else the team mailbox. Design: [`../superpowers/specs/2026-12-11-reminder-recipients-design.md`](../superpowers/specs/2026-12-11-reminder-recipients-design.md); plan: [`../superpowers/plans/2026-12-11-reminder-recipients.md`](../superpowers/plans/2026-12-11-reminder-recipients.md). Go-live: *Go-live checklist (per person)* below. The text that follows describes the earlier AGNES-based idea and is kept for the join check.
+
+**Stage 2 (earlier idea): plus the AGNES download.**
 Adds R2, R4 and R6 (mail to the community's Access Admins, following changes), **if the link between the files is in the data**. First check on the real files, a few minutes in Excel: filter `AccessRightName` in B for the safe id (`SM-<id>`), for the CyberArk group names from `USER`/`APPROVER` in A (`CYBERARK_SM-<id>_\u2026`) and for `PWADM`.
 - Found, with one PWADM entitlement per safe \u2192 the join is deterministic, and stage 2 needs no manual upkeep.
 - Found, but only by community name \u2192 a small mapping table SAFE \u2192 community in the tool.
@@ -5960,7 +6494,7 @@ Stage 1 is built (Plan 5, Tasks 1-5, 2026-12-10). What the tool does with the Cy
 
 - **Row filter per source** (import wizard, step 4). Conditions `equals`, `is not`, `starts with`, `contains`, `is yes / true`, `is no / false / empty`; all must hold. A filter column that is missing or blank in the export blocks the import (nothing slips through unfiltered). The filter is saved with the source and pre-filled on the next import.
 - **Safe field** on rotations (mapping `Safe` <- `SAFE`); the Rotations tab has a Safe column, a Safe filter and a Last reminded column.
-- **Settings > General > Rotation reminders**: `reminderLeadDays` (remind from this many days before due, default 30), `reminderMaxImportAgeDays` (hold reminders when an import is older, default 14), `reminderTeamMailbox` (the team's shared mailbox; empty by default, never preset). One *Save settings* button covers both cards.
+- **Settings \u203a People, roles and rules \u203a Rotation reminders**: `reminderLeadDays` (remind from this many days before due, default 30), `reminderMaxImportAgeDays` (hold reminders when an import is older, default 14), `reminderTeamMailbox` (the team's shared mailbox; empty by default, never preset). One *Save settings* button covers both cards.
 - **Digest key `rotationReminders`**: mode `team`, `teamMailbox`, `leadDays`, `freshUntil` (latest import date + 14 days, the oldest of all feeding sources), `feedingSources`, `groups` by safe in safe order, and the flat `accounts`.
 - **Weekly flow** `power-automate/rotation-reminder-flow.md` (definition `power-automate/definitions/rotation-reminder.json`): every Monday one mail to the team mailbox, grouped by safe, with safe, account, due date and days left or overdue, CyberArk's own `RotationComplianceStatus` shown as is. Without a team mailbox it falls back to the digest's `teamEmails`. From a stale import it sends a warning to the team instead of reminders.
 - **Send log**: the flow writes a `reminder_sent` event per mail; it shows in Activity and fills Last reminded. The tool shows a banner on the Overview while reminders are on hold.
@@ -5974,12 +6508,32 @@ Real values never go into the repository. Each value is set in the tool or the f
 
 1. **Download scoped, then filter.** The CyberArk download is capped at the export's row limit, so scope it to the social-media team **before** exporting (an unscoped download is incomplete). In the import wizard, step 4 (row filter), keep `Team equals <the team value>` and `Deleted is no / false / empty`. On the real files `Team` and the `SM-` safe prefix select the same rows, and some social-media safes carry a text label instead of a number, so the `Team` condition alone is the safer choice (`Team equals Social Media` in the sample is an example value). Check the preview (rows kept / filtered out) before importing.
 2. **Dates**: in the real XLSX download `LASTMODIFIEDDATE` and `RotationTargetDate` are real Excel dates, so no date format applies. Only for a CSV or text export set the format explicitly in the import wizard (**Month first** for US-style dates such as `12/31/2026`; do not rely on *Detect automatically*). Either way, compare a few preview rows against `DaysUntilRotationDue` before the first import.
-3. **Rotation interval**: Settings \u203a General \u203a Rules and thresholds \u203a Rotation interval (days) = **180** (`defaultRotationDays`). It is the fallback when `RotationTargetDate` is empty.
-4. **Team mailbox**: Settings \u203a General \u203a Rotation reminders \u203a Team mailbox.
+3. **Rotation interval**: Settings \u203a People, roles and rules \u203a Rules and thresholds \u203a Rotation interval (days) = **180** (`defaultRotationDays`). It is the fallback when `RotationTargetDate` is empty.
+4. **Team mailbox**: Settings \u203a People, roles and rules \u203a Rotation reminders \u203a Team mailbox.
 5. **Every rotation source feeds the reminders.** Remove other rotation sources (for example old test imports) with *Remove* in the sources table on the Import tab, or keep them fresh: one stale rotation source holds the whole reminder. The hold banner on the Overview names the stale source.
 6. **Flow account and flow**: add the account the reminder flow runs under in Settings \u203a Workflows \u203a Flow accounts; without it the send log is ignored. Create the flow with the flow factory (`power-automate/FLOWS-AUS-DER-FABRIK.md`); to insert only this flow: `python power-automate/scripts/prepare_flows.py rotation-reminder`.
 7. **Everyone on the new build** before the flow is switched on: every team member reloads the tool with the current `access-approvals.html`, so the digest carries the reminder block.
 8. **Who exports weekly, before Monday**: name one person and a weekday; an export older than 14 days holds the reminders.
+
+### Go-live checklist (per person)
+
+Built on branch `reminder-recipients` (2026-12-11). Real values and HR files never go into the repository. Stage 1 (team mailbox) keeps working until step 8.
+
+1. **HR directory, after the data owner's OK.** The HR export was provided for search analytics: confirm with its owner that it may be used for reminders and may sit, including rank, in the team folder. Then `python scripts\\make_directory_csv.py <HR parquet> <output.csv>` and import it as *People directory (HR)* (steps in `power-automate/EINRICHTEN.md`). Delete the CSV afterwards.
+2. **Recipient list, if there is one.** Import it as *Reminder recipients* (Import \u203a It contains) (columns Account, Safe, Name, Person, E-mail, Role). Groups, if used, are built in Settings \u203a People, roles and rules \u203a Recipient groups.
+3. **Choose the rule after the SME meeting** (Settings \u203a People, roles and rules \u203a Rotation reminders \u203a Recipient rule: Off, Last modifier, Owner, Both). The coverage line on the Rotations tab ("Person found for X of Y accounts\u2026") support the choice.
+4. **Set the test address first** (Send all reminders to (test)) to your own address and save, Recipients still *Team mailbox only*. Wait until the Overview shows the test banner ("Reminders go to \u2039address\u203a only (test)": the setting is *Confirmed*). **Only then** switch Recipients to *Per person*, so no digest is ever written with Per person and without the test address.
+5. **Run the flow manually** once the change is *Confirmed* and the digest is written.
+6. **Check**: one mail per person, one mail for the accounts without a recipient, the send log (`kind: test`) in Activity. Every mail carries `[TEST]` and "Would go to: ...".
+7. **Clear the test address** and wait for *Confirmed*.
+8. **Switch the mode to *Per person*** (if not already) and the flow on, before the first Monday that should go to people.
+
+Open checks:
+
+- Is `USERNAME` unique in the scoped CyberArk download? The tool keys an account by `USERNAME` plus platform; a handle in two safes would merge two accounts (already so in stage 1). Recipient lists stay safe through `sourceRef`.
+- Send-As rights on the team mailbox (requested in parallel); until then mails come from the flow owner's mailbox.
+- Does *Send an email (V2)* accept an empty CC? First tenant test: watch that step; the person mails carry the team mailbox in CC, the test mails an empty CC.
+- Does the import-stamp flow cope with a full directory import (tens of thousands of rows)? Test with the first real import.
 
 ### Result of the personnel-number check (2026-12-10)
 
@@ -7815,9 +8369,20 @@ FILES['fallback-lists/provision-lists.js'] = '''/*
 
 FILES['power-automate/EINRICHTEN.md'] = '''# Einrichten: Daten-Ordner, Stempel, Tool
 
-Stand: 10.12.2026. F\u00fcr den ersten echten Einsatz (Anwendungsfall 1: Erinnerungen zur Passwort-Rotation, `docs/use-cases/social-media-password-rotation.md`).
+Stand: 11.12.2026 (Reihenfolge erg\u00e4nzt). F\u00fcr den ersten echten Einsatz (Anwendungsfall 1: Erinnerungen zur Passwort-Rotation, `docs/use-cases/social-media-password-rotation.md`).
 
 **Dauer:** etwa 20 Minuten Arbeit, dazu zweimal 5\u20138 Minuten Warten (OneDrive und Stempel-Flows).
+
+## Reihenfolge im \u00dcberblick
+
+| # | Teil | Dauer | Manuelle Schritte | Wann |
+|---|---|---|---|---|
+| 1 | **Einrichten** (Schritte 1\u20135 unten) | etwa 20 Minuten, dazu zweimal 5\u20138 Minuten Warten | 5 | jetzt, unabh\u00e4ngig vom Rest |
+| 2 | **Test Stufe 1** (Team-Postfach; Testadresse = deine eigene) | etwa 10 Minuten | 6 | nach Teil 1, vor Montag 21.12.2026 |
+| 3 | **Test pro Person** (neuer Stand des Tools) | etwa 15 Minuten, dazu zweimal 5\u20138 Minuten Warten | 8 | nach Teil 2 und nach dem Laden des neuen Installers |
+| 4 | **Nach dem SME-Termin:** echte Empf\u00e4ngerliste und Regel, Testadresse l\u00f6schen, Modus *Per person* | etwa 10 Minuten, dazu 5\u20138 Minuten Warten | 5 | nach dem SME-Termin |
+
+Teil 2 und 3 sind Tests: Solange die Testadresse steht, geht keine echte Mail raus. Teil 4 beendet die Tests. Vor dem HR-Verzeichnis (Teil 3) braucht es das OK des HR-Datenbesitzers.
 
 **Warum diese Reihenfolge:** Im Ordner-Modus z\u00e4hlt im Tool nur, was einen Stempel hat. Den Stempel schreibt der Flow, und erste Admins gibt es nur \u00fcber `stamps/_bootstrap.json`. Fehlt eins davon, z\u00e4hlt nichts, auch kein Import aus CyberArk.
 
@@ -7855,7 +8420,7 @@ Nur so sind Stempel ein Nachweis: Mitglieder d\u00fcrfen sie lesen, aber nicht s
 
 Power Automate \u2192 **Meine Flows** \u2192 bei **\u201eApproval Desk - identity stamp events\u201c** **\u201e\u22ee\u201c** \u2192 **Einschalten**. Dasselbe bei **\u201eApproval Desk - identity stamp imports\u201c**.
 
-**Freigabe- und Erinnerungs-Flow bleiben aus.** Anwendungsfall 1 braucht sie nicht; die w\u00f6chentliche Rotations-Erinnerung kommt mit Plan 5.
+**Freigabe- und Erinnerungs-Flow bleiben aus.** Anwendungsfall 1 braucht sie nicht; die w\u00f6chentliche Rotations-Erinnerung ist ein eigener Flow (Teil 2, unten).
 
 ## 5. Tool mit dem Ordner verbinden (5 Minuten, dann warten)
 
@@ -7878,7 +8443,7 @@ Die Eintr\u00e4ge stehen zuerst als **Awaiting confirmation**. Nach 5\u20138 Min
 | Nach 15 Minuten keine Dateien in `stamps` | In Power Automate den Stempel-Flow \u00f6ffnen \u2192 **Ausf\u00fchrungsverlauf**. Kein Lauf: Flow aus, oder der Trigger sieht den Ordner nicht. Roter Lauf: Foto der Meldung |
 | Eintr\u00e4ge bleiben **Invalid: no admin is set up yet** | `_bootstrap.json` fehlt oder die E-Mail darin ist eine andere als die Anmeldung |
 
-## Danach: Passwort-Rotation (Plan 5, Stufe 1, seit 10.12.2026 im Tool)
+## Teil 2: Passwort-Rotation, Stufe 1 (Team-Postfach, seit 10.12.2026 im Tool)
 
 1. Installer aktualisieren; alle im Team laden die neue `access-approvals.html`.
 2. Go-live-Checkliste in `docs/use-cases/social-media-password-rotation.md` (*Go-live checklist (stage 1)*): CyberArk-Download vorab auf das Social-Media-Team eingrenzen, beim Import den Zeilenfilter setzen, Intervall 180, Team-Postfach, Flow-Konto.
@@ -7888,7 +8453,65 @@ Die Eintr\u00e4ge stehen zuerst als **Awaiting confirmation**. Nach 5\u20138 Min
    ```
    Einschalten erst, wenn der erste Import im Tool *Confirmed* ist.
 
-Erste Erinnerungen sind um den **17.12.2026** f\u00e4llig. Der Flow l\u00e4uft montags um 8 Uhr; der erste sinnvolle Lauf ist **Montag, 14.12.2026**.
+Das erste Konto ist um den **20.12.2026** f\u00e4llig. Der Flow l\u00e4uft montags um 8 Uhr; die erste echte Mail kommt **Montag, 21.12.2026**. Einen ersten sinnvollen Testlauf kannst du an jedem Tag davor machen (siehe unten), ohne dass jemand echte Post bekommt.
+
+### Test der Erinnerungen, Stufe 1 (etwa 10 Minuten, 6 Schritte)
+
+**Recipients** bleibt hier auf **Team mailbox only** (Standard); pro Person wird erst in Teil 3 getestet.
+
+Mit der Testadresse gehen **alle** Mails nur an dich, mit `[TEST]` im Betreff und der Zeile \u201eWould go to: \u2026\u201c, die zeigt, wer sie sonst bek\u00e4me. Ein Test setzt nichts als \u201eerinnert\u201c; die echte Erinnerung am 21.12.2026 kommt trotzdem.
+
+1. Im Tool: **Settings \u203a People, roles and rules \u203a Rotation reminders** \u2192 bei **Send all reminders to (test)** deine eigene E-Mail-Adresse eintragen (genau **eine** Adresse) \u2192 speichern.
+2. Warten, bis die \u00c4nderung **Confirmed** ist (5\u20138 Minuten) und das Tool den neuen Digest geschrieben hat. Danach ist `state\\digest.json` im Explorer mit gr\u00fcnem Haken aktualisiert.
+3. Power Automate \u2192 **Meine Flows** \u2192 **\u201eApproval Desk - weekly rotation reminder\u201c** \u00f6ffnen \u2192 oben **Testen** \u203a **Manuell** \u203a **Test** \u203a **Flow ausf\u00fchren**.
+4. Warten (etwa 1 Minute), im Flow **Ausf\u00fchrungsverlauf** pr\u00fcfen: der Lauf ist gr\u00fcn. Rot hei\u00dft meist: keine g\u00fcltige Testadresse (Schritt 1) oder Digest veraltet.
+5. Im Posteingang pr\u00fcfen: eine Mail mit `[TEST]` im Betreff (Stufe 1: eine Mail ans Team, nach Safe gegliedert). Im Ordner `data\\events` liegen neue Dateien mit `kind: test`.
+
+6. **Testadresse wieder l\u00f6schen** (Feld leeren \u2192 speichern) und das L\u00f6schen als **Confirmed** abwarten. Solange die Adresse steht, geht keine echte Mail raus.
+
+**Beim Test im Tenant beobachten:** im Lauf den Schritt **E-Mail senden (V2)** ansehen. Schl\u00e4gt er wegen eines leeren **CC** fehl, ein Foto der Fehlermeldung schicken.
+
+Erst danach den Flow mit **Einschalten** aktivieren (Flow-Seite oben), damit er am 21.12.2026 um 8 Uhr l\u00e4uft. Zum Pausieren: **Ausschalten**.
+
+## Teil 3: Test pro Person
+
+Erst nach dem Test der Stufe 1 (oben) und mit dem neuen Installer. Reihenfolge: Personenverzeichnis importieren, Empf\u00e4ngerliste importieren, Modus umstellen, Testlauf.
+
+### Personenverzeichnis aus HR importieren (einmal im Monat)
+
+Das Verzeichnis \u00fcbersetzt Personalnummern (GPN) in Name und E-Mail-Adresse. Es kommt aus der konsolidierten HR-Parquet-Datei. **Vor dem ersten echten Import** muss der Besitzer der HR-Daten sein OK geben.
+
+1. Warten, bis der neue HR-Monat verf\u00fcgbar ist.
+2. Im Anaconda Prompt im Ordner des Tools ausf\u00fchren (die CSV **nicht** im Repository-Ordner ablegen, das Skript lehnt das ab):
+   ```
+   python scripts\\make_directory_csv.py <Pfad zur HR-Parquet> <Ausgabe.csv>
+   ```
+   Es nimmt den neuesten Monat; ein bestimmter geht mit `--month 2026-11`. Am Ende steht z. B. `12345 people, month 2026-11, 80 without e-mail skipped`.
+3. Im Tool: **Import** \u203a Datei w\u00e4hlen \u203a **It contains** = **People directory (HR)**. Die sieben Spalten werden von selbst zugeordnet \u203a importieren.
+4. Die CSV danach l\u00f6schen. Sie enth\u00e4lt Personendaten und geh\u00f6rt nicht ins Repository und nicht in den SharePoint-Ordner des Tools.
+
+Nach 45 Tagen ohne neuen Import zeigt das Tool die Quelle als veraltet an.
+
+### Test pro Person (etwa 15 Minuten, dazu zweimal 5\u20138 Minuten Warten, 8 Schritte)
+
+Voraussetzung: neuer Installer ist geladen, das Verzeichnis ist importiert (siehe oben, mit OK des Datenbesitzers). Alle Mails gehen weiter nur an dich.
+
+1. **Empf\u00e4ngerliste** mit 2\u20133 Zeilen vorbereiten (Spalten *Account, Safe, Name, Person, E-Mail, Role*), in allen Zeilen **deine** E-Mail-Adresse. Im Tool: **Import** \u203a Datei w\u00e4hlen \u203a **It contains** = **Reminder recipients** \u203a importieren.
+2. **Settings \u203a People, roles and rules \u203a Rotation reminders:** zuerst **nur** **Send all reminders to (test)** = deine Adresse \u2192 speichern. **Recipients** bleibt noch auf **Team mailbox only**.
+3. Warten, bis im Reiter **Overview** der Hinweis \u201eReminders go to \u2039deine Adresse\u203a only (test)\u201c steht (5\u20138 Minuten; die Testadresse ist dann **Confirmed**). **Erst dann** **Recipients** = **Per person (team mailbox in CC)** \u2192 speichern, wieder **Confirmed** abwarten und darauf, dass `state\\digest.json` neu geschrieben ist (gr\u00fcner Haken). Die Regel kann auf **Off** bleiben. So geht auch in den Minuten dazwischen keine Mail an echte Personen.
+4. Power Automate \u2192 **\u201eApproval Desk - weekly rotation reminder\u201c** \u2192 **Testen** \u203a **Manuell** \u203a **Flow ausf\u00fchren**. Danach im **Ausf\u00fchrungsverlauf** pr\u00fcfen: gr\u00fcn. Den Schritt **E-Mail senden (V2)** ansehen (bei einer Gruppe ohne CC bleibt **CC** leer); bei einem Fehler dort Foto der Meldung schicken.
+5. Posteingang: **eine Mail pro Person** (Betreff `[TEST]`, erste Zeile \u201eWould go to: \u2026\u201c) und **eine Mail f\u00fcr Konten ohne Ansprechperson**.
+6. In `data\\events` neue Dateien mit `kind: test`; im Tool unter **Activity** das Sendeprotokoll.
+7. Im Tool Reiter **Rotations**: die Zeile \u201ePerson found for X of Y accounts \u2026\u201c (Abdeckung) ansehen. Sie zeigt, wie viele Konten per Hand, Liste, Regel oder gar nicht einen Empf\u00e4nger haben.
+8. Testadresse **noch stehen lassen**, wenn danach Teil 4 folgt. Sonst in dieser Reihenfolge: zuerst **Recipients** = **Team mailbox only** \u2192 speichern \u2192 **Confirmed** abwarten; **erst dann** die Testadresse l\u00f6schen \u2192 speichern. Umgekehrt gingen ab dem n\u00e4chsten Montag echte Mails an einzelne Personen.
+
+## Teil 4: nach dem SME-Termin (etwa 10 Minuten, 5 Schritte)
+
+1. Die **echte Empf\u00e4ngerliste** importieren (oder die Testliste ersetzen) und, falls gew\u00fcnscht, Gruppen unter **Settings \u203a People, roles and rules \u203a Recipient groups** anlegen.
+2. **Settings \u203a People, roles and rules \u203a Rotation reminders \u203a Recipient rule** nach der Entscheidung der SMEs w\u00e4hlen (**Off**, **Last modifier**, **Owner**, **Both**).
+3. **Testadresse l\u00f6schen** (Feld leeren \u2192 speichern) und **Confirmed** abwarten. Solange sie steht, geht keine echte Mail raus.
+4. **Recipients** = **Per person (team mailbox in CC)**, speichern, **Confirmed** abwarten.
+5. Flow eingeschaltet lassen (oder **Einschalten**); die n\u00e4chste Mail am Montag um 8 Uhr geht an die Personen.
 '''
 
 FILES['power-automate/FLOWS-AUS-DER-FABRIK.md'] = '''# Die f\u00fcnf Flows aus der Flow-Fabrik anlegen
@@ -9371,7 +9994,7 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
       },
       "Recipients": {
         "type": "Compose",
-        "inputs": "@if(empty(outputs('R')?['teamMailbox']), outputs('Digest')?['teamEmails'], outputs('R')?['teamMailbox'])",
+        "inputs": "@if(equals(outputs('R')?['test'], true), outputs('R')?['team']?['to'], if(empty(outputs('R')?['team']?['to']), if(empty(outputs('R')?['teamMailbox']), outputs('Digest')?['teamEmails'], outputs('R')?['teamMailbox']), outputs('R')?['team']?['to']))",
         "runAfter": {
           "R": [
             "Succeeded"
@@ -9493,8 +10116,8 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
                       },
                       "parameters": {
                         "emailMessage/To": "@{join(outputs('Recipients'), ';')}",
-                        "emailMessage/Subject": "Password rotations due: @{length(body('Due'))} account(s)",
-                        "emailMessage/Body": "<p>These social-media passwords are due within @{outputs('R')?['leadDays']} days or overdue. Please make sure they are changed in the vault. This reminder repeats every Monday until each password is rotated.</p>@{body('Table_due')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
+                        "emailMessage/Subject": "@{outputs('R')?['team']?['subjectPrefix']}Password rotations due: @{length(body('Due'))} account(s)",
+                        "emailMessage/Body": "@{if(empty(outputs('R')?['team']?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', outputs('R')?['team']?['wouldGoTo'], '</p>'))}<p>These social-media passwords are due within @{outputs('R')?['leadDays']} days or overdue. Please make sure they are changed in the vault. This reminder repeats every Monday until each password is rotated.</p>@{body('Table_due')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
                         "emailMessage/Sensitivity": "__LABEL_ID__"
                       }
                     },
@@ -9512,7 +10135,7 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
                       "at": "@{utcNow()}",
                       "by": "Power Automate",
                       "payload": {
-                        "kind": "team",
+                        "kind": "@if(equals(outputs('R')?['test'], true), 'test', 'team')",
                         "group": null,
                         "to": "@outputs('Recipients')",
                         "cc": [],
@@ -9559,7 +10182,188 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
               }
             },
             "else": {
-              "actions": {}
+              "actions": {
+                "Groups": {
+                  "type": "Foreach",
+                  "foreach": "@coalesce(outputs('R')?['groups'], json('[]'))",
+                  "actions": {
+                    "Group_all": {
+                      "type": "Select",
+                      "runAfter": {},
+                      "inputs": {
+                        "from": "@items('Groups')?['accounts']",
+                        "select": {
+                          "Key": "@item()?['key']",
+                          "Safe": "@coalesce(item()?['safe'], 'No safe')",
+                          "Account": "@item()?['account']",
+                          "Platform": "@item()?['platform']",
+                          "Due": "@item()?['nextDue']",
+                          "Days left": "@if(empty(item()?['nextDue']), 9999, div(sub(ticks(item()?['nextDue']), ticks(outputs('Today'))), 864000000000))",
+                          "Status": "@item()?['status']",
+                          "Also reminded": "@join(coalesce(item()?['alsoTo'], json('[]')), ', ')"
+                        }
+                      }
+                    },
+                    "Group_due": {
+                      "type": "Query",
+                      "runAfter": {
+                        "Group_all": [
+                          "Succeeded"
+                        ]
+                      },
+                      "inputs": {
+                        "from": "@body('Group_all')",
+                        "where": "@lessOrEquals(item()?['Days left'], outputs('R')?['leadDays'])"
+                      }
+                    },
+                    "Group_anything_due": {
+                      "type": "If",
+                      "expression": {
+                        "and": [
+                          {
+                            "greater": [
+                              "@length(body('Group_due'))",
+                              0
+                            ]
+                          }
+                        ]
+                      },
+                      "actions": {
+                        "Group_table": {
+                          "type": "Table",
+                          "runAfter": {},
+                          "inputs": {
+                            "from": "@body('Group_due')",
+                            "format": "HTML",
+                            "columns": [
+                              {
+                                "header": "Safe",
+                                "value": "@item()?['Safe']"
+                              },
+                              {
+                                "header": "Account",
+                                "value": "@item()?['Account']"
+                              },
+                              {
+                                "header": "Platform",
+                                "value": "@item()?['Platform']"
+                              },
+                              {
+                                "header": "Due",
+                                "value": "@item()?['Due']"
+                              },
+                              {
+                                "header": "Days left (negative = overdue)",
+                                "value": "@item()?['Days left']"
+                              },
+                              {
+                                "header": "Status",
+                                "value": "@item()?['Status']"
+                              },
+                              {
+                                "header": "Also reminded",
+                                "value": "@item()?['Also reminded']"
+                              }
+                            ]
+                          }
+                        },
+                        "Group_keys": {
+                          "type": "Select",
+                          "runAfter": {
+                            "Group_table": [
+                              "Succeeded"
+                            ]
+                          },
+                          "inputs": {
+                            "from": "@body('Group_due')",
+                            "select": "@item()?['Key']"
+                          }
+                        },
+                        "Send_group_mail": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connectionReferenceName": "shared_office365",
+                              "connectionName": "shared_office365",
+                              "operationId": "SendEmailV2",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                            },
+                            "parameters": {
+                              "emailMessage/To": "@{join(items('Groups')?['to'], ';')}",
+                              "emailMessage/Cc": "@if(empty(items('Groups')?['cc']), null, join(items('Groups')?['cc'], ';'))",
+                              "emailMessage/Subject": "@{items('Groups')?['subjectPrefix']}@{if(items('Groups')?['noRecipient'], 'Password rotations due, no person found: ', 'Password rotation due: ')}@{length(body('Group_due'))} account(s)",
+                              "emailMessage/Body": "@{if(items('Groups')?['noRecipient'], \'', concat('<p>Hello ', items('Groups')?['toName'], ',</p>'))}@{if(empty(items('Groups')?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', items('Groups')?['wouldGoTo'], '</p>'))}<p>These passwords of social-media accounts you look after are due within @{outputs('R')?['leadDays']} days or overdue. Please change them in the vault. This reminder repeats every Monday until each password is rotated.</p>@{body('Group_table')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
+                              "emailMessage/Sensitivity": "__LABEL_ID__"
+                            }
+                          },
+                          "runAfter": {
+                            "Group_keys": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Group_result": {
+                          "type": "Compose",
+                          "inputs": {
+                            "id": "@{substring(replace(guid(), '-', \''), 0, 8)}",
+                            "type": "reminder_sent",
+                            "at": "@{utcNow()}",
+                            "by": "Power Automate",
+                            "payload": {
+                              "kind": "@items('Groups')?['kind']",
+                              "group": "@items('Groups')?['key']",
+                              "to": "@items('Groups')?['to']",
+                              "cc": "@items('Groups')?['cc']",
+                              "itemKeys": "@body('Group_keys')"
+                            }
+                          },
+                          "runAfter": {
+                            "Send_group_mail": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Create_Group_file": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connectionReferenceName": "shared_sharepointonline",
+                              "connectionName": "shared_sharepointonline",
+                              "operationId": "CreateFile",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                            },
+                            "parameters": {
+                              "dataset": "__SITE_URL__",
+                              "folderPath": "__FOLDER__/events",
+                              "name": "@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', substring(replace(guid(), '-', \''), 0, 8), '.json')}",
+                              "body": "@string(outputs('Group_result'))"
+                            }
+                          },
+                          "runAfter": {
+                            "Group_result": [
+                              "Succeeded"
+                            ]
+                          }
+                        }
+                      },
+                      "else": {
+                        "actions": {}
+                      },
+                      "runAfter": {
+                        "Group_due": [
+                          "Succeeded"
+                        ]
+                      }
+                    }
+                  },
+                  "runAfter": {},
+                  "runtimeConfiguration": {
+                    "concurrency": {
+                      "repetitions": 1
+                    }
+                  }
+                }
+              }
             },
             "runAfter": {}
           }
@@ -9603,8 +10407,8 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
                 },
                 "parameters": {
                   "emailMessage/To": "@{join(outputs('Recipients'), ';')}",
-                  "emailMessage/Subject": "Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days",
-                  "emailMessage/Body": "<p>No rotation reminders were sent this week: the newest export of at least one source feeding them is older than @{outputs('R')?['maxImportAgeDays']} days. Please import fresh exports in the tool; the reminders resume on the next Monday after that.</p>@{body('Table_sources')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
+                  "emailMessage/Subject": "@{outputs('R')?['team']?['subjectPrefix']}Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days",
+                  "emailMessage/Body": "@{if(empty(outputs('R')?['team']?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', outputs('R')?['team']?['wouldGoTo'], '</p>'))}<p>No rotation reminders were sent this week: the newest export of at least one source feeding them is older than @{outputs('R')?['maxImportAgeDays']} days. Please import fresh exports in the tool; the reminders resume on the next Monday after that.</p>@{body('Table_sources')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
                   "emailMessage/Sensitivity": "__LABEL_ID__"
                 }
               },
@@ -9622,7 +10426,7 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
                 "at": "@{utcNow()}",
                 "by": "Power Automate",
                 "payload": {
-                  "kind": "held",
+                  "kind": "@if(equals(outputs('R')?['test'], true), 'test', 'held')",
                   "group": null,
                   "to": "@outputs('Recipients')",
                   "cc": [],
@@ -10176,7 +10980,7 @@ Then check every action against the manual steps below. Copilot often gets the e
 
 FILES['power-automate/rotation-reminder-flow.md'] = '''# Weekly rotation-reminder flow (Power Automate)
 
-Status: draft, 2026-12-10 \u2014 not yet tested in the real tenant. Stage 1: one mail per week to the team's shared mailbox.
+Status: draft, 2026-12-11 \u2014 not yet tested in the real tenant. Team mode: one mail per week to the team. Person mode: one mail per person. Test switch: every mail to one test address.
 
 Every Monday the flow reads `state/digest.json` (block `rotationReminders`, written by the tool), mails the team the password rotations that are due within the lead time (30 days by default) or overdue, and writes a `reminder_sent` event into `events/` as a send log. It repeats every Monday until the password is rotated and the next import shows the new due date.
 
@@ -10191,10 +10995,10 @@ The definition `definitions/rotation-reminder.json` is generated by `scripts/bui
 | 3 | **Compose**, rename to `Digest` | `json(base64ToString(body('Get_file_content_using_path')?['$content']))` |
 | 4 | **Compose**, rename to `Today` | `utcNow('yyyy-MM-dd')` |
 | 5 | **Compose**, rename to `R` | `outputs('Digest')?['rotationReminders']` |
-| 6 | **Compose**, rename to `Recipients` | `if(empty(outputs('R')?['teamMailbox']), outputs('Digest')?['teamEmails'], outputs('R')?['teamMailbox'])` |
+| 6 | **Compose**, rename to `Recipients` | `if(equals(outputs('R')?['test'], true), outputs('R')?['team']?['to'], if(empty(outputs('R')?['team']?['to']), if(empty(outputs('R')?['teamMailbox']), outputs('Digest')?['teamEmails'], outputs('R')?['teamMailbox']), outputs('R')?['team']?['to']))` |
 | 7 | **Condition**, rename to `Fresh` | `@and(not(empty(outputs('R')?['freshUntil'])), lessOrEquals(outputs('Today'), outputs('R')?['freshUntil']))` |
 
-**Recipients.** The shared mailbox is a tool setting (`reminderTeamMailbox`). When it is empty, the flow uses the digest's `teamEmails` instead, in both branches.
+**Recipients.** The digest's `team.to` holds the recipients of the held and team mails (the shared mailbox, else the team's addresses; with the test switch on, the test address). An older digest has no `team` block; then the flow falls back to the shared mailbox setting (`reminderTeamMailbox`) or the digest's `teamEmails`. In test mode `team.to` is used even when empty, so a bad test address fails the run instead of mailing real people.
 
 ### If no (the held branch: the data is too old)
 
@@ -10203,13 +11007,13 @@ No reminder goes out from an import older than `maxImportAgeDays` (14 by default
 | # | Action | Settings |
 |---|---|---|
 | 8 | **Create HTML table**, rename to `Table_sources` | From `coalesce(outputs('R')?['feedingSources'], json('[]'))`. Columns: Source = `item()?['name']`, Kind = `item()?['kind']`, Last import = `item()?['lastImport']`, Fresh until = `item()?['freshUntil']` |
-| 9 | **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days`. Body: a sentence asking for fresh exports, `@{body('Table_sources')}`, "Data as of @{outputs('Digest')?['generatedAt']}.". Sensitivity: the team's label for internal mail |
-| 10 | **Compose**, rename to `Held_result` | `{ id: first 8 characters of guid(), type: "reminder_sent", at: utcNow(), by: "Power Automate", payload: { kind: "held", reason: "stale-import", group: null, to: outputs('Recipients'), cc: [], itemKeys: [] } }` |
+| 9 | **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `@{outputs('R')?['team']?['subjectPrefix']}Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days`. Body: the test paragraph (see *Test switch*), a sentence asking for fresh exports, `@{body('Table_sources')}`, "Data as of @{outputs('Digest')?['generatedAt']}.". Sensitivity: the team's label for internal mail |
+| 10 | **Compose**, rename to `Held_result` | `{ id: first 8 characters of guid(), type: "reminder_sent", at: utcNow(), by: "Power Automate", payload: { kind: `if(equals(outputs('R')?['test'], true), 'test', 'held')`, reason: "stale-import", group: null, to: outputs('Recipients'), cc: [], itemKeys: [] } }` |
 | 11 | **SharePoint \u2014 Create file** | Folder `/<Library>/<Folder>/events`. File name: `@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', substring(replace(guid(), '-', \''), 0, 8), '.json')}`. Content: `string(outputs('Held_result'))` |
 
 ### If yes (data is fresh): condition `Team_mode`
 
-`@equals(outputs('R')?['mode'], 'team')`. Stage 1 knows only this mode; the other branch is empty.
+`@equals(outputs('R')?['mode'], 'team')`. Yes: team mode (steps 12 to 19). No: person mode (*Per person* below).
 
 | # | Action | Settings |
 |---|---|---|
@@ -10223,8 +11027,8 @@ If `Anything_due` is yes:
 |---|---|---|
 | 15 | **Create HTML table**, rename to `Table_due` | From `body('Due')`. Columns: Safe, Account, Platform, Due, Days left (negative = overdue), Status |
 | 16 | **Select**, rename to `DueKeys` | From `body('Due')`. Map (text mode): `item()?['Key']` |
-| 17 | **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `Password rotations due: @{length(body('Due'))} account(s)`. Body: see block B. Sensitivity: the team's label for internal mail |
-| 18 | **Compose**, rename to `Team_result` | as `Held_result`, with `kind: "team"` and `itemKeys: body('DueKeys')` |
+| 17 | **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `@{outputs('R')?['team']?['subjectPrefix']}Password rotations due: @{length(body('Due'))} account(s)`. Body: see block B. Sensitivity: the team's label for internal mail |
+| 18 | **Compose**, rename to `Team_result` | as `Held_result`, with `kind: if(equals(outputs('R')?['test'], true), 'test', 'team')` and `itemKeys: body('DueKeys')` |
 | 19 | **SharePoint \u2014 Create file** | as step 11, content `string(outputs('Team_result'))` |
 
 **Block A \u2014 days left, recomputed every Monday.** The digest stores `daysLeft` as of the moment it was written, so the flow recalculates from the due date:
@@ -10236,10 +11040,46 @@ If `Anything_due` is yes:
 **Block B \u2014 email body:**
 
 ```html
+@{if(empty(outputs('R')?['team']?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', outputs('R')?['team']?['wouldGoTo'], '</p>'))}
 <p>These social-media passwords are due within @{outputs('R')?['leadDays']} days or overdue. Please make sure they are changed in the vault. This reminder repeats every Monday until each password is rotated.</p>
 @{body('Table_due')}
 <p style="color:#7A7870">Data as of @{outputs('Digest')?['generatedAt']}.</p>
 ```
+
+## Per person (`Team_mode` is no)
+
+Digest `mode` is `person`: `groups` holds one entry per recipient (sorted by e-mail), the accounts nobody owns last as the *no-recipient* group that goes to the team. Each group has `to`, `cc`, `toName`, `kind` (`person`, `no-recipient` or `test`), `noRecipient`, `subjectPrefix`, `wouldGoTo` and its `accounts`. An account with two recipients appears in both groups, with `alsoTo` naming the other person.
+
+| # | Action | Settings |
+|---|---|---|
+| 20 | **Apply to each**, rename to `Groups` | Select an output: `coalesce(outputs('R')?['groups'], json('[]'))`. Settings \u203a Concurrency control on, Degree of parallelism 1 |
+| 21 | **Select**, rename to `Group_all` (inside) | From `items('Groups')?['accounts']`. Map as step 12, plus Also reminded = `join(coalesce(item()?['alsoTo'], json('[]')), ', ')` |
+| 22 | **Filter array**, rename to `Group_due` | From `body('Group_all')`. Condition: `@lessOrEquals(item()?['Days left'], outputs('R')?['leadDays'])` |
+| 23 | **Condition**, rename to `Group_anything_due` | `@greater(length(body('Group_due')), 0)`. If yes: |
+| 24 | **Create HTML table**, rename to `Group_table` | From `body('Group_due')`. Columns as step 15, plus Also reminded |
+| 25 | **Select**, rename to `Group_keys` | From `body('Group_due')`. Map (text mode): `item()?['Key']` |
+| 26 | **Office 365 Outlook \u2014 Send an email (V2)**, rename to `Send_group_mail` | To: `join(items('Groups')?['to'], ';')`. CC (expression, not text): `if(empty(items('Groups')?['cc']), null, join(items('Groups')?['cc'], ';'))`, so a group without CC sends no empty CC. Subject: `@{items('Groups')?['subjectPrefix']}@{if(items('Groups')?['noRecipient'], 'Password rotations due, no person found: ', 'Password rotation due: ')}@{length(body('Group_due'))} account(s)`. Body: block C. Sensitivity: the team's label for internal mail |
+| 27 | **Compose**, rename to `Group_result` | as `Held_result`, with `kind: items('Groups')?['kind']`, `group: items('Groups')?['key']`, `to: items('Groups')?['to']`, `cc: items('Groups')?['cc']`, `itemKeys: body('Group_keys')` |
+| 28 | **SharePoint \u2014 Create file**, rename to `Create_Group_file` | as step 11, content `string(outputs('Group_result'))` |
+
+**Block C \u2014 email body of a person mail:**
+
+```html
+@{if(items('Groups')?['noRecipient'], \'', concat('<p>Hello ', items('Groups')?['toName'], ',</p>'))}
+@{if(empty(items('Groups')?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', items('Groups')?['wouldGoTo'], '</p>'))}
+<p>These passwords of social-media accounts you look after are due within @{outputs('R')?['leadDays']} days or overdue. Please change them in the vault. This reminder repeats every Monday until each password is rotated.</p>
+@{body('Group_table')}
+<p style="color:#7A7870">Data as of @{outputs('Digest')?['generatedAt']}.</p>
+```
+
+A stage-1 digest has `groups` too, but its `mode` is `team`, so `Team_mode` is yes and this branch is never reached: the team mail (steps 12 to 19) goes out instead. The mails come from the flow owner's mailbox.
+
+## Test switch
+
+Setting `reminderTestRecipient` (tool: Settings \u203a People, roles and rules \u203a Rotation reminders \u203a "Send all reminders to (test)"). Any non-empty value switches the digest to test: the flow mails that one address only, in every branch (held, team, person), with no CC, the subject prefixed `[TEST] `, and a paragraph "Test. Would go to: ..." with the real recipients. The send log gets `kind: test`; a test never sets `lastReminded`, so the real reminder still goes out on the first real Monday.
+
+- **One address only.** The tool refuses a value that is not a single e-mail address. If one arrives anyway (for example `a@example.com;b@example.com`), the digest keeps `test` on but `to` and `cc` are empty: the mail action fails and nobody is mailed.
+- **Always leave test mode.** Clear the address when the test is done. While it is set, no real mail goes out.
 
 ## Things to know
 
@@ -10248,7 +11088,7 @@ If `Anything_due` is yes:
 - **Flow account.** Add the account the flow runs under in the tool under **Settings \u203a Workflows \u203a Flow accounts**. Without that entry, the `reminder_sent` events are ignored (reason `not-flow-account`) and the send log stays empty. The mails still go out.
 - **Co-owner.** The flow runs under the account of whoever creates it. Add a colleague as **co-owner** (flow details \u203a Owners), so it keeps running when you are away or leave.
 - **Send log.** `reminder_sent` is written by the flow only; the tool never creates it as a command.
-- **Test before switching it on.** Use *Test* \u203a *Manually* once with a digest that has an account due within 30 days, then with an import older than 14 days (held branch). Check the mails and the new files in `events/`.
+- **Test before switching it on.** Set the test address (see *Test switch*), use *Test* \u203a *Manually* once with a digest that has an account due within 30 days, then with an import older than 14 days (held branch). Check the mails and the new files in `events/`. Then clear the test address.
 - **Held mail every week.** When no rotation source exists, or the digest is stale (its `freshUntil` has passed because a rotation import is older than the limit), the flow sends the *held* warning to the team every Monday instead of the reminder, until a fresh export is imported.
 - **Empty recipients fail the run.** When the team mailbox setting is empty and the digest has no team e-mails either, the mail has no recipient and the run fails. Set the team mailbox first.
 - **Everyone on the new build first.** Make sure every team member uses the current build of the tool before switching the flow on; an older build writes a digest without the reminder block, and the flow then sends the held mail.
@@ -10623,6 +11463,26 @@ if __name__ == "__main__":
     sys.exit(code)
 '''
 
+FILES['samples/sample-directory.csv'] = '''GPN,Name,E-mail,Line manager GPN,Line manager,Rank,Division
+41000001,Lena Brandt,lena.brandt@example.com,41000100,Max Imhof,Associate,Group Functions
+41000002,Tom Weber,tom.weber@example.com,41000100,Max Imhof,Analyst,Group Functions
+41000003,Mia Hofer,mia.hofer@example.com,41000100,Max Imhof,Associate,Group Functions
+41000004,Jonas Frei,jonas.frei@example.com,41000100,Max Imhof,Analyst,Group Functions
+41000005,Nora Vogel,nora.vogel@example.com,41000100,Max Imhof,Vice President,Group Functions
+41000100,Max Imhof,max.imhof@example.com,,,Director,Group Functions
+'''
+
+FILES['samples/sample-reminder-recipients.csv'] = '''Account,Safe,Name,Person,E-mail,Role
+demo.brand.global,SM-101-a,PasswordWallet-linkedin.com-41000003,Lena Brandt,lena.brandt@example.com,To
+demo.brand.visuals,SM-101-a,,Tom Weber,tom.weber@example.com,To
+demo.brand.news,SM-101-a,,Mia Hofer,mia.hofer@example.com,To
+demo.brand.news,SM-101-a,,Jonas Frei,jonas.frei@example.com,To
+,SM-102-a,,Nora Vogel,nora.vogel@example.com,To
+demo.brand.global,SM-101-a,PasswordWallet-linkedin.com-41000003,Paul Lang,paul.lang@example.com,CC
+demo.brand.clips,SM-101-b,,Ben Kunz,,To
+demo.brand.careers,SM-101-b,,Team Brand Channels,,To
+'''
+
 FILES['samples/sample-requests.json'] = '''{
  "exportedAt": "2026-12-08",
  "items": [
@@ -10750,18 +11610,18 @@ FILES['samples/sample-requests.json'] = '''{
 }'''
 
 FILES['samples/sample-vault-rotations.csv'] = '''VAULTID,SAFE,FOLDER,NAME (Click to open in CyberArk),DEVICETYPE,POLICYID,ADDRESS,USERNAME,USER,APPROVER,Team,Subteam,RotationComplianceStatus,CPMApplicable,CPMHealthStatus,CPMSTATUS,Deleted,DaysBeforeDeletion,INKA,NEWTON_ID,COMMENT,LASTMODIFIEDBY,LASTMODIFIEDDATE,RotationTargetDays,RotationTargetDate,DaysUntilRotationDue
-V1001,SM-101-a,Root,PasswordWallet-linkedin.com-1001,WinDomain,POL-180,linkedin.com,demo.brand.global,VAULT_SM-101-a_USERS,VAULT_SM-101-a_APPROVERS,Social Media,Brand Channels,Rotation Expired,FALSE,,,FALSE,,,,,svc-onboard,2026-06-07,180,2026-12-04,-10
-V1002,SM-101-a,Root,PasswordWallet-instagram.com-1002,WinDomain,POL-180,instagram.com,demo.brand.visuals,VAULT_SM-101-a_USERS,VAULT_SM-101-a_APPROVERS,Social Media,Brand Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,jdoe,2026-06-20,180,2026-12-17,3
-V1003,SM-101-a,Root,PasswordWallet-x.com-1003,WinDomain,POL-180,x.com,demo.brand.news,VAULT_SM-101-a_USERS,VAULT_SM-101-a_APPROVERS,Social Media,Brand Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,jdoe,2026-07-12,180,2027-01-08,25
+V1001,SM-101-a,Root,PasswordWallet-linkedin.com-41000003,WinDomain,POL-180,linkedin.com,demo.brand.global,VAULT_SM-101-a_USERS,VAULT_SM-101-a_APPROVERS,Social Media,Brand Channels,Rotation Expired,FALSE,,,FALSE,,,,,svc-onboard,2026-06-07,180,2026-12-04,-10
+V1002,SM-101-a,Root,PasswordWallet-instagram.com-41000004,WinDomain,POL-180,instagram.com,demo.brand.visuals,VAULT_SM-101-a_USERS,VAULT_SM-101-a_APPROVERS,Social Media,Brand Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,41000001,2026-06-20,180,2026-12-17,3
+V1003,SM-101-a,Root,PasswordWallet-x.com-newsdesk,WinDomain,POL-180,x.com,demo.brand.news,VAULT_SM-101-a_USERS,VAULT_SM-101-a_APPROVERS,Social Media,Brand Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,41000001,2026-07-12,180,2027-01-08,25
 V1004,SM-101-b,Root,PasswordWallet-tiktok.com-1004,WinDomain,POL-180,tiktok.com,demo.brand.clips,VAULT_SM-101-b_USERS,VAULT_SM-101-b_APPROVERS,Social Media,Brand Channels,Non-Compliant - Not rotated by a Human nor CyberArk,FALSE,,,FALSE,,,,,svc-onboard,2026-06-15,180,2026-12-12,-2
-V1005,SM-101-b,Root,PasswordWallet-linkedin.com-1005,WinDomain,POL-180,linkedin.com,demo.brand.careers,VAULT_SM-101-b_USERS,VAULT_SM-101-b_APPROVERS,Social Media,Brand Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,asample,2026-08-16,180,2027-02-12,60
-V1006,SM-102-a,Root,PasswordWallet-wechat.com-1006,WinDomain,POL-180,wechat.com,demo.region.east,VAULT_SM-102-a_USERS,VAULT_SM-102-a_APPROVERS,Social Media,Regional Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,asample,2026-07-01,180,2026-12-28,14
-V1007,SM-102-a,Root,PasswordWallet-instagram.com-1007,WinDomain,POL-180,instagram.com,demo.region.west,VAULT_SM-102-a_USERS,VAULT_SM-102-a_APPROVERS,Social Media,Regional Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,jdoe,2026-07-25,180,2027-01-21,38
+V1005,SM-101-b,Root,PasswordWallet-linkedin.com-41000005,WinDomain,POL-180,linkedin.com,demo.brand.careers,VAULT_SM-101-b_USERS,VAULT_SM-101-b_APPROVERS,Social Media,Brand Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,41000002,2026-08-16,180,2027-02-12,60
+V1006,SM-102-a,Root,PasswordWallet-wechat.com-1006,WinDomain,POL-180,wechat.com,demo.region.east,VAULT_SM-102-a_USERS,VAULT_SM-102-a_APPROVERS,Social Media,Regional Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,41000002,2026-07-01,180,2026-12-28,14
+V1007,SM-102-a,Root,PasswordWallet-instagram.com-1007,WinDomain,POL-180,instagram.com,demo.region.west,VAULT_SM-102-a_USERS,VAULT_SM-102-a_APPROVERS,Social Media,Regional Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,41000001,2026-07-25,180,2027-01-21,38
 V1008,SM-102-a,Root,PasswordWallet-x.com-1008,WinDomain,POL-180,x.com,demo.region.old,VAULT_SM-102-a_USERS,VAULT_SM-102-a_APPROVERS,Social Media,Regional Channels,Rotation Expired,FALSE,,,TRUE,30,,,,svc-onboard,2026-06-11,180,2026-12-08,-6
-V1009,SM-103-a,Root,PasswordWallet-linkedin.com-1009,WinDomain,POL-180,linkedin.com,demo.exec.one,VAULT_SM-103-a_USERS,VAULT_SM-103-a_APPROVERS,Social Media,Executive Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,asample,2026-06-24,180,2026-12-21,7
+V1009,SM-103-a,Root,PasswordWallet-linkedin.com-1009,WinDomain,POL-180,linkedin.com,demo.exec.one,VAULT_SM-103-a_USERS,VAULT_SM-103-a_APPROVERS,Social Media,Executive Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,41000002,2026-06-24,180,2026-12-21,7
 V1010,SM-103-a,Root,PasswordWallet-x.com-1010,WinDomain,POL-90,x.com,demo.exec.two,VAULT_SM-103-a_USERS,VAULT_SM-103-a_APPROVERS,Social Media,Executive Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,svc-onboard,2026-10-30,90,2027-01-28,45
-V1011,WIN-300-a,Root,PasswordWallet-intranet.example.com-1011,WinDomain,POL-180,intranet.example.com,demo.tools.admin,VAULT_WIN-300-a_USERS,VAULT_WIN-300-a_APPROVERS,Social Media,Shared Tools,Not Expiring Yet,FALSE,,,FALSE,,,,,jdoe,2026-06-22,180,2026-12-19,5
-V1012,SM-101-a,Root,PasswordWallet-linkedin.com-1012,WinDomain,POL-180,linkedin.com,demo.web.shared,VAULT_SM-101-a_USERS,VAULT_SM-101-a_APPROVERS,Brand Digital,Web,Not Expiring Yet,FALSE,,,FALSE,,,,,asample,2026-06-26,180,2026-12-23,9
+V1011,WIN-300-a,Root,PasswordWallet-intranet.example.com-1011,WinDomain,POL-180,intranet.example.com,demo.tools.admin,VAULT_WIN-300-a_USERS,VAULT_WIN-300-a_APPROVERS,Social Media,Shared Tools,Not Expiring Yet,FALSE,,,FALSE,,,,,41000001,2026-06-22,180,2026-12-19,5
+V1012,SM-101-a,Root,PasswordWallet-linkedin.com-1012,WinDomain,POL-180,linkedin.com,demo.web.shared,VAULT_SM-101-a_USERS,VAULT_SM-101-a_APPROVERS,Brand Digital,Web,Not Expiring Yet,FALSE,,,FALSE,,,,,41000002,2026-06-26,180,2026-12-23,9
 V1013,UX-200-a,Root,PasswordWallet-host-01.example.com-1013,UnixSSH,POL-90,host-01.example.com,demo.srv.root,VAULT_UX-200-a_USERS,VAULT_UX-200-a_APPROVERS,Infrastructure,Servers,Rotation Expired,FALSE,,,FALSE,,,,,svc-cpm,2026-09-07,90,2026-12-06,-8
 V1014,UX-200-a,Root,PasswordWallet-host-02.example.com-1014,UnixSSH,POL-90,host-02.example.com,demo.srv.backup,VAULT_UX-200-a_USERS,VAULT_UX-200-a_APPROVERS,Infrastructure,Servers,Not Expiring Yet,FALSE,,,FALSE,,,,,svc-cpm,2026-10-15,90,2027-01-13,30
 '''
