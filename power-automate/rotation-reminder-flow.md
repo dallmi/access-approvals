@@ -27,7 +27,7 @@ No reminder goes out from an import older than `maxImportAgeDays` (14 by default
 | # | Action | Settings |
 |---|---|---|
 | 8 | **Create HTML table**, rename to `Table_sources` | From `coalesce(outputs('R')?['feedingSources'], json('[]'))`. Columns: Source = `item()?['name']`, Kind = `item()?['kind']`, Last import = `item()?['lastImport']`, Fresh until = `item()?['freshUntil']` |
-| 9 | **Office 365 Outlook — Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days`. Body: a sentence asking for fresh exports, `@{body('Table_sources')}`, "Data as of @{outputs('Digest')?['generatedAt']}.". Sensitivity: the team's label for internal mail |
+| 9 | **Office 365 Outlook — Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days`. Body: a sentence asking for fresh exports, `@{body('Table_sources')}`, "Data as of @{outputs('Digest')?['generatedAt']}.". Sensitivity: the team's label for internal mail. Importance: Normal (left empty, the connector sends Low) |
 | 10 | **Compose**, rename to `Held_result` | `{ id: first 8 characters of guid(), type: "reminder_sent", at: utcNow(), by: "Power Automate", payload: { kind: "held", reason: "stale-import", group: null, to: outputs('Recipients'), cc: [], itemKeys: [] } }` |
 | 11 | **SharePoint — Create file** | Folder `/<Library>/<Folder>/events`. File name: `@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', substring(replace(guid(), '-', ''), 0, 8), '.json')}`. Content: `string(outputs('Held_result'))` |
 
@@ -47,7 +47,7 @@ If `Anything_due` is yes:
 |---|---|---|
 | 15 | **Create HTML table**, rename to `Table_due` | From `body('Due')`. Columns: Safe, Account, Platform, Due, Days left (negative = overdue), Status |
 | 16 | **Select**, rename to `DueKeys` | From `body('Due')`. Map (text mode): `item()?['Key']` |
-| 17 | **Office 365 Outlook — Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `Password rotations due: @{length(body('Due'))} account(s)`. Body: see block B. Sensitivity: the team's label for internal mail |
+| 17 | **Office 365 Outlook — Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `Password rotations due: @{length(body('Due'))} account(s)`. Body: see block B. Sensitivity: the team's label for internal mail. Importance: Normal (left empty, the connector sends Low) |
 | 18 | **Compose**, rename to `Team_result` | as `Held_result`, with `kind: "team"` and `itemKeys: body('DueKeys')` |
 | 19 | **SharePoint — Create file** | as step 11, content `string(outputs('Team_result'))` |
 
@@ -67,6 +67,7 @@ If `Anything_due` is yes:
 
 ## Things to know
 
+- **Table styling.** *Create HTML table* gives a table without lines. The generated mails wrap `body('Table_…')` in three `replace()` calls that add inline styles to `<table>`, `<th>` and `<td>` (black rules above, under the header and below; light lines between rows; Outlook ignores CSS classes).
 - **Sensitivity label.** Every mail needs one (*Sensitivity* under the advanced parameters). Without it, an Exchange transport rule rejects mails sent from Power Platform with *550 5.7.1*. **The run still shows as succeeded**; the only sign is the non-delivery report in the sender's inbox (seen 2026-12-11).
 
 - **Flow account.** Add the account the flow runs under in the tool under **Settings › Workflows › Flow accounts**. Without that entry, the `reminder_sent` events are ignored (reason `not-flow-account`) and the send log stays empty. The mails still go out.

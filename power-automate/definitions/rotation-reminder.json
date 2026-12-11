@@ -214,7 +214,8 @@
                       "parameters": {
                         "emailMessage/To": "@{join(outputs('Recipients'), ';')}",
                         "emailMessage/Subject": "Password rotations due: @{length(body('Due'))} account(s)",
-                        "emailMessage/Body": "<p>These social-media passwords are due within @{outputs('R')?['leadDays']} days or overdue. Please make sure they are changed in the vault. This reminder repeats every Monday until each password is rotated.</p>@{body('Table_due')}<p style=\"color:#7A7870\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
+                        "emailMessage/Body": "<p>These social-media passwords are due within @{outputs('R')?['leadDays']} days or overdue. Please make sure they are changed in the vault. This reminder repeats every Monday until each password is rotated.</p>@{replace(replace(replace(body('Table_due'), '<table>', '<table style=\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\">'), '<th>', '<th style=\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\">'), '<td>', '<td style=\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top\">')}<p style=\"color:#7A7870\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
+                        "emailMessage/Importance": "Normal",
                         "emailMessage/Sensitivity": "__LABEL_ID__"
                       }
                     },
@@ -324,7 +325,8 @@
                 "parameters": {
                   "emailMessage/To": "@{join(outputs('Recipients'), ';')}",
                   "emailMessage/Subject": "Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days",
-                  "emailMessage/Body": "<p>No rotation reminders were sent this week: the newest export of at least one source feeding them is older than @{outputs('R')?['maxImportAgeDays']} days. Please import fresh exports in the tool; the reminders resume on the next Monday after that.</p>@{body('Table_sources')}<p style=\"color:#7A7870\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
+                  "emailMessage/Body": "<p>No rotation reminders were sent this week: the newest export of at least one source feeding them is older than @{outputs('R')?['maxImportAgeDays']} days. Please import fresh exports in the tool; the reminders resume on the next Monday after that.</p>@{replace(replace(replace(body('Table_sources'), '<table>', '<table style=\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\">'), '<th>', '<th style=\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\">'), '<td>', '<td style=\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top\">')}<p style=\"color:#7A7870\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
+                  "emailMessage/Importance": "Normal",
                   "emailMessage/Sensitivity": "__LABEL_ID__"
                 }
               },
