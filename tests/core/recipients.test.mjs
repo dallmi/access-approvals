@@ -181,6 +181,8 @@ test('settings: the test address must be one e-mail address', () => {
   const run = value => execute({ cfg: c, view }, { kind: 'person', name: NAME.anna, email: MAIL.anna }, { type: 'settings_set', key: 'reminderTestRecipient', value }, { now: '2026-12-11T10:00:00.000Z', newId: () => 'n1' });
   ['a@example.com;b@example.com', 'a@example.com, b@example.com', 'michael@', 'nobody', ...SEPARATED].forEach(v => assert.equal(run(v).error, 'the test address must be one e-mail address', v));
   assert.ok(run('me@example.com').events);
+  assert.ok(run("o'brien@example.com").events);
+  assert.ok(run("'me@example.com'").error);
   assert.ok(run('').events);
 });
 

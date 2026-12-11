@@ -134,7 +134,7 @@ Voraussetzung: neuer Installer ist geladen, das Verzeichnis ist importiert (sieh
 5. Posteingang: **eine Mail pro Person** (Betreff `[TEST]`, erste Zeile „Would go to: …“) und **eine Mail für Konten ohne Ansprechperson**.
 6. In `data\events` neue Dateien mit `kind: test`; im Tool unter **Activity** das Sendeprotokoll.
 7. Im Tool Reiter **Rotations**: die Zeile „Person found for X of Y accounts …“ (Abdeckung) ansehen. Sie zeigt, wie viele Konten per Hand, Liste, Regel oder gar nicht einen Empfänger haben.
-8. Testadresse **noch stehen lassen**, wenn danach Teil 4 folgt; sonst löschen.
+8. Testadresse **noch stehen lassen**, wenn danach Teil 4 folgt. Sonst in dieser Reihenfolge: zuerst **Recipients** = **Team mailbox only** → speichern → **Confirmed** abwarten; **erst dann** die Testadresse löschen → speichern. Umgekehrt gingen ab dem nächsten Montag echte Mails an einzelne Personen.
 
 ## Teil 4: nach dem SME-Termin (etwa 10 Minuten, 5 Schritte)
 

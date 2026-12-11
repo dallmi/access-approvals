@@ -366,7 +366,8 @@ const codeOrder = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const normEmail = s => String(s == null ? \'' : s).trim().toLowerCase();
 // Exactly one e-mail address: no spaces, no second @, and none of the separators or wrappers of an address list
 // (; , < > quotes), so `me@example.com;anna` or `<me@example.com>` never pass as one address.
-const EMAIL_RE = /^[^@\\s;,<>"']+@[^@\\s;,<>"']+\\.[^@\\s;,<>"']+$/;
+// one address: no separators or wrappers; an apostrophe is allowed before the @ (o'brien@...)
+const EMAIL_RE = /^[^@\\s;,<>"]+@[^@\\s;,<>"']+\\.[^@\\s;,<>"']+$/;
 // Role column of a recipient list: cc / copy / kopie (any case) = CC, everything else = To.
 const roleOf = raw => (/^(cc|copy|kopie)$/i.test(String(raw == null ? \'' : raw).trim()) ? 'CC' : 'To');
 const list = v => Array.isArray(v) ? v : String(v || \'').split(',').map(x => x.trim()).filter(Boolean);
@@ -8500,7 +8501,7 @@ Voraussetzung: neuer Installer ist geladen, das Verzeichnis ist importiert (sieh
 5. Posteingang: **eine Mail pro Person** (Betreff `[TEST]`, erste Zeile \u201eWould go to: \u2026\u201c) und **eine Mail f\u00fcr Konten ohne Ansprechperson**.
 6. In `data\\events` neue Dateien mit `kind: test`; im Tool unter **Activity** das Sendeprotokoll.
 7. Im Tool Reiter **Rotations**: die Zeile \u201ePerson found for X of Y accounts \u2026\u201c (Abdeckung) ansehen. Sie zeigt, wie viele Konten per Hand, Liste, Regel oder gar nicht einen Empf\u00e4nger haben.
-8. Testadresse **noch stehen lassen**, wenn danach Teil 4 folgt; sonst l\u00f6schen.
+8. Testadresse **noch stehen lassen**, wenn danach Teil 4 folgt. Sonst in dieser Reihenfolge: zuerst **Recipients** = **Team mailbox only** \u2192 speichern \u2192 **Confirmed** abwarten; **erst dann** die Testadresse l\u00f6schen \u2192 speichern. Umgekehrt gingen ab dem n\u00e4chsten Montag echte Mails an einzelne Personen.
 
 ## Teil 4: nach dem SME-Termin (etwa 10 Minuten, 5 Schritte)
 
