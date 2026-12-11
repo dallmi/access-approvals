@@ -88,16 +88,19 @@ Das erste Konto ist um den **20.12.2026** fällig. Der Flow läuft montags um 8 
 
 ### Test der Erinnerungen, Stufe 1 (etwa 10 Minuten, 6 Schritte)
 
+**Recipients** bleibt hier auf **Team mailbox only** (Standard); pro Person wird erst in Teil 3 getestet.
+
 Mit der Testadresse gehen **alle** Mails nur an dich, mit `[TEST]` im Betreff und der Zeile „Would go to: …“, die zeigt, wer sie sonst bekäme. Ein Test setzt nichts als „erinnert“; die echte Erinnerung am 21.12.2026 kommt trotzdem.
 
-1. Im Tool: **Settings › General › Rotation reminders** → bei **Send all reminders to (test)** deine eigene E-Mail-Adresse eintragen (genau **eine** Adresse) → speichern.
+1. Im Tool: **Settings › People, roles and rules › Rotation reminders** → bei **Send all reminders to (test)** deine eigene E-Mail-Adresse eintragen (genau **eine** Adresse) → speichern.
 2. Warten, bis die Änderung **Confirmed** ist (5–8 Minuten) und das Tool den neuen Digest geschrieben hat. Danach ist `state\digest.json` im Explorer mit grünem Haken aktualisiert.
 3. Power Automate → **Meine Flows** → **„Approval Desk - weekly rotation reminder“** öffnen → oben **Testen** › **Manuell** › **Test** › **Flow ausführen**.
 4. Warten (etwa 1 Minute), im Flow **Ausführungsverlauf** prüfen: der Lauf ist grün. Rot heißt meist: keine gültige Testadresse (Schritt 1) oder Digest veraltet.
 5. Im Posteingang prüfen: eine Mail mit `[TEST]` im Betreff (Stufe 1: eine Mail ans Team, nach Safe gegliedert). Im Ordner `data\events` liegen neue Dateien mit `kind: test`.
 
-**Beim Test im Tenant beobachten:** im Lauf den Schritt **E-Mail senden (V2)** ansehen. Schlägt er wegen eines leeren **CC** fehl, ein Foto der Fehlermeldung schicken.
 6. **Testadresse wieder löschen** (Feld leeren → speichern) und das Löschen als **Confirmed** abwarten. Solange die Adresse steht, geht keine echte Mail raus.
+
+**Beim Test im Tenant beobachten:** im Lauf den Schritt **E-Mail senden (V2)** ansehen. Schlägt er wegen eines leeren **CC** fehl, ein Foto der Fehlermeldung schicken.
 
 Erst danach den Flow mit **Einschalten** aktivieren (Flow-Seite oben), damit er am 21.12.2026 um 8 Uhr läuft. Zum Pausieren: **Ausschalten**.
 
@@ -124,19 +127,19 @@ Nach 45 Tagen ohne neuen Import zeigt das Tool die Quelle als veraltet an.
 
 Voraussetzung: neuer Installer ist geladen, das Verzeichnis ist importiert (siehe oben, mit OK des Datenbesitzers). Alle Mails gehen weiter nur an dich.
 
-1. **Empfängerliste** mit 2–3 Zeilen vorbereiten (Spalten *Account, Safe, Name, Person, E-Mail, Role*), in allen Zeilen **deine** E-Mail-Adresse. Im Tool: **Import** › Datei wählen › **It contains** = **Recipient list** › importieren.
-2. **Settings › General › Rotation reminders:** **Recipients** = **Per person (team mailbox in CC)**; **Send all reminders to (test)** = deine Adresse → speichern. Die Regel kann auf **Off** bleiben.
+1. **Empfängerliste** mit 2–3 Zeilen vorbereiten (Spalten *Account, Safe, Name, Person, E-Mail, Role*), in allen Zeilen **deine** E-Mail-Adresse. Im Tool: **Import** › Datei wählen › **It contains** = **Reminder recipients** › importieren.
+2. **Settings › People, roles and rules › Rotation reminders:** **Recipients** = **Per person (team mailbox in CC)**; **Send all reminders to (test)** = deine Adresse → speichern. Die Regel kann auf **Off** bleiben.
 3. Auf **Confirmed** warten (5–8 Minuten) und darauf, dass `state\digest.json` neu geschrieben ist (grüner Haken).
 4. Power Automate → **„Approval Desk - weekly rotation reminder“** → **Testen** › **Manuell** › **Flow ausführen**. Danach im **Ausführungsverlauf** prüfen: grün. Den Schritt **E-Mail senden (V2)** ansehen; bei Fehler wegen leerem **CC** Foto der Meldung schicken.
 5. Posteingang: **eine Mail pro Person** (Betreff `[TEST]`, erste Zeile „Would go to: …“) und **eine Mail für Konten ohne Ansprechperson**.
 6. In `data\events` neue Dateien mit `kind: test`; im Tool unter **Activity** das Sendeprotokoll.
-7. Im Tool **Overview**: die Abdeckung (*coverage*) ansehen. Sie zeigt, wie viele Konten per Hand, Liste, Regel oder gar nicht einen Empfänger haben.
+7. Im Tool Reiter **Rotations**: die Zeile „Person found for X of Y accounts …“ (Abdeckung) ansehen. Sie zeigt, wie viele Konten per Hand, Liste, Regel oder gar nicht einen Empfänger haben.
 8. Testadresse **noch stehen lassen**, wenn danach Teil 4 folgt; sonst löschen.
 
 ## Teil 4: nach dem SME-Termin (etwa 10 Minuten, 5 Schritte)
 
-1. Die **echte Empfängerliste** importieren (oder die Testliste ersetzen) und, falls gewünscht, Gruppen unter **Settings › People** anlegen.
-2. **Settings › General › Rotation reminders › Recipient rule** nach der Entscheidung der SMEs wählen (**Off**, **Last modifier**, **Owner**, **Both**).
+1. Die **echte Empfängerliste** importieren (oder die Testliste ersetzen) und, falls gewünscht, Gruppen unter **Settings › People, roles and rules › Recipient groups** anlegen.
+2. **Settings › People, roles and rules › Rotation reminders › Recipient rule** nach der Entscheidung der SMEs wählen (**Off**, **Last modifier**, **Owner**, **Both**).
 3. **Testadresse löschen** (Feld leeren → speichern) und **Confirmed** abwarten. Solange sie steht, geht keine echte Mail raus.
 4. **Recipients** = **Per person (team mailbox in CC)**, speichern, **Confirmed** abwarten.
 5. Flow eingeschaltet lassen (oder **Einschalten**); die nächste Mail am Montag um 8 Uhr geht an die Personen.

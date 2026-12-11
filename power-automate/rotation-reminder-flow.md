@@ -96,7 +96,7 @@ An older digest has no `groups`, so `Groups` runs zero times and nobody is maile
 
 ## Test switch
 
-Setting `reminderTestRecipient` (tool: Settings › General › Rotation reminders › "Send all reminders to (test)"). Any non-empty value switches the digest to test: the flow mails that one address only, in every branch (held, team, person), with no CC, the subject prefixed `[TEST] `, and a paragraph "Test. Would go to: ..." with the real recipients. The send log gets `kind: test`; a test never sets `lastReminded`, so the real reminder still goes out on the first real Monday.
+Setting `reminderTestRecipient` (tool: Settings › People, roles and rules › Rotation reminders › "Send all reminders to (test)"). Any non-empty value switches the digest to test: the flow mails that one address only, in every branch (held, team, person), with no CC, the subject prefixed `[TEST] `, and a paragraph "Test. Would go to: ..." with the real recipients. The send log gets `kind: test`; a test never sets `lastReminded`, so the real reminder still goes out on the first real Monday.
 
 - **One address only.** The tool refuses a value that is not a single e-mail address. If one arrives anyway (for example `a@example.com;b@example.com`), the digest keeps `test` on but `to` and `cc` are empty: the mail action fails and nobody is mailed.
 - **Always leave test mode.** Clear the address when the test is done. While it is set, no real mail goes out.

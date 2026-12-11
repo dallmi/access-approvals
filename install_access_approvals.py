@@ -6462,7 +6462,7 @@ Stage 1 is built (Plan 5, Tasks 1-5, 2026-12-10). What the tool does with the Cy
 
 - **Row filter per source** (import wizard, step 4). Conditions `equals`, `is not`, `starts with`, `contains`, `is yes / true`, `is no / false / empty`; all must hold. A filter column that is missing or blank in the export blocks the import (nothing slips through unfiltered). The filter is saved with the source and pre-filled on the next import.
 - **Safe field** on rotations (mapping `Safe` <- `SAFE`); the Rotations tab has a Safe column, a Safe filter and a Last reminded column.
-- **Settings > General > Rotation reminders**: `reminderLeadDays` (remind from this many days before due, default 30), `reminderMaxImportAgeDays` (hold reminders when an import is older, default 14), `reminderTeamMailbox` (the team's shared mailbox; empty by default, never preset). One *Save settings* button covers both cards.
+- **Settings \u203a People, roles and rules \u203a Rotation reminders**: `reminderLeadDays` (remind from this many days before due, default 30), `reminderMaxImportAgeDays` (hold reminders when an import is older, default 14), `reminderTeamMailbox` (the team's shared mailbox; empty by default, never preset). One *Save settings* button covers both cards.
 - **Digest key `rotationReminders`**: mode `team`, `teamMailbox`, `leadDays`, `freshUntil` (latest import date + 14 days, the oldest of all feeding sources), `feedingSources`, `groups` by safe in safe order, and the flat `accounts`.
 - **Weekly flow** `power-automate/rotation-reminder-flow.md` (definition `power-automate/definitions/rotation-reminder.json`): every Monday one mail to the team mailbox, grouped by safe, with safe, account, due date and days left or overdue, CyberArk's own `RotationComplianceStatus` shown as is. Without a team mailbox it falls back to the digest's `teamEmails`. From a stale import it sends a warning to the team instead of reminders.
 - **Send log**: the flow writes a `reminder_sent` event per mail; it shows in Activity and fills Last reminded. The tool shows a banner on the Overview while reminders are on hold.
@@ -6476,8 +6476,8 @@ Real values never go into the repository. Each value is set in the tool or the f
 
 1. **Download scoped, then filter.** The CyberArk download is capped at the export's row limit, so scope it to the social-media team **before** exporting (an unscoped download is incomplete). In the import wizard, step 4 (row filter), keep `Team equals <the team value>` and `Deleted is no / false / empty`. On the real files `Team` and the `SM-` safe prefix select the same rows, and some social-media safes carry a text label instead of a number, so the `Team` condition alone is the safer choice (`Team equals Social Media` in the sample is an example value). Check the preview (rows kept / filtered out) before importing.
 2. **Dates**: in the real XLSX download `LASTMODIFIEDDATE` and `RotationTargetDate` are real Excel dates, so no date format applies. Only for a CSV or text export set the format explicitly in the import wizard (**Month first** for US-style dates such as `12/31/2026`; do not rely on *Detect automatically*). Either way, compare a few preview rows against `DaysUntilRotationDue` before the first import.
-3. **Rotation interval**: Settings \u203a General \u203a Rules and thresholds \u203a Rotation interval (days) = **180** (`defaultRotationDays`). It is the fallback when `RotationTargetDate` is empty.
-4. **Team mailbox**: Settings \u203a General \u203a Rotation reminders \u203a Team mailbox.
+3. **Rotation interval**: Settings \u203a People, roles and rules \u203a Rules and thresholds \u203a Rotation interval (days) = **180** (`defaultRotationDays`). It is the fallback when `RotationTargetDate` is empty.
+4. **Team mailbox**: Settings \u203a People, roles and rules \u203a Rotation reminders \u203a Team mailbox.
 5. **Every rotation source feeds the reminders.** Remove other rotation sources (for example old test imports) with *Remove* in the sources table on the Import tab, or keep them fresh: one stale rotation source holds the whole reminder. The hold banner on the Overview names the stale source.
 6. **Flow account and flow**: add the account the reminder flow runs under in Settings \u203a Workflows \u203a Flow accounts; without it the send log is ignored. Create the flow with the flow factory (`power-automate/FLOWS-AUS-DER-FABRIK.md`); to insert only this flow: `python power-automate/scripts/prepare_flows.py rotation-reminder`.
 7. **Everyone on the new build** before the flow is switched on: every team member reloads the tool with the current `access-approvals.html`, so the digest carries the reminder block.
@@ -6488,8 +6488,8 @@ Real values never go into the repository. Each value is set in the tool or the f
 Built on branch `reminder-recipients` (2026-12-11). Real values and HR files never go into the repository. Stage 1 (team mailbox) keeps working until step 8.
 
 1. **HR directory, after the data owner's OK.** The HR export was provided for search analytics: confirm with its owner that it may be used for reminders and may sit, including rank, in the team folder. Then `python scripts\\make_directory_csv.py <HR parquet> <output.csv>` and import it as *People directory (HR)* (steps in `power-automate/EINRICHTEN.md`). Delete the CSV afterwards.
-2. **Recipient list, if there is one.** Import it as *Recipient list* (columns Account, Safe, Name, Person, E-mail, Role). Groups, if used, are built in Settings \u203a People.
-3. **Choose the rule after the SME meeting** (Settings \u203a Rotation reminders \u203a Recipient rule: Off, Last modifier, Owner, Both). The coverage figures in the Overview support the choice.
+2. **Recipient list, if there is one.** Import it as *Reminder recipients* (Import \u203a It contains) (columns Account, Safe, Name, Person, E-mail, Role). Groups, if used, are built in Settings \u203a People, roles and rules \u203a Recipient groups.
+3. **Choose the rule after the SME meeting** (Settings \u203a People, roles and rules \u203a Rotation reminders \u203a Recipient rule: Off, Last modifier, Owner, Both). The coverage line on the Rotations tab ("Person found for X of Y accounts\u2026") support the choice.
 4. **Set the test address** (Send all reminders to (test)) to your own address, and Recipients to *Per person*.
 5. **Run the flow manually** once the change is *Confirmed* and the digest is written.
 6. **Check**: one mail per person, one mail for the accounts without a recipient, the send log (`kind: test`) in Activity. Every mail carries `[TEST]` and "Would go to: ...".
@@ -8425,16 +8425,19 @@ Das erste Konto ist um den **20.12.2026** f\u00e4llig. Der Flow l\u00e4uft monta
 
 ### Test der Erinnerungen, Stufe 1 (etwa 10 Minuten, 6 Schritte)
 
+**Recipients** bleibt hier auf **Team mailbox only** (Standard); pro Person wird erst in Teil 3 getestet.
+
 Mit der Testadresse gehen **alle** Mails nur an dich, mit `[TEST]` im Betreff und der Zeile \u201eWould go to: \u2026\u201c, die zeigt, wer sie sonst bek\u00e4me. Ein Test setzt nichts als \u201eerinnert\u201c; die echte Erinnerung am 21.12.2026 kommt trotzdem.
 
-1. Im Tool: **Settings \u203a General \u203a Rotation reminders** \u2192 bei **Send all reminders to (test)** deine eigene E-Mail-Adresse eintragen (genau **eine** Adresse) \u2192 speichern.
+1. Im Tool: **Settings \u203a People, roles and rules \u203a Rotation reminders** \u2192 bei **Send all reminders to (test)** deine eigene E-Mail-Adresse eintragen (genau **eine** Adresse) \u2192 speichern.
 2. Warten, bis die \u00c4nderung **Confirmed** ist (5\u20138 Minuten) und das Tool den neuen Digest geschrieben hat. Danach ist `state\\digest.json` im Explorer mit gr\u00fcnem Haken aktualisiert.
 3. Power Automate \u2192 **Meine Flows** \u2192 **\u201eApproval Desk - weekly rotation reminder\u201c** \u00f6ffnen \u2192 oben **Testen** \u203a **Manuell** \u203a **Test** \u203a **Flow ausf\u00fchren**.
 4. Warten (etwa 1 Minute), im Flow **Ausf\u00fchrungsverlauf** pr\u00fcfen: der Lauf ist gr\u00fcn. Rot hei\u00dft meist: keine g\u00fcltige Testadresse (Schritt 1) oder Digest veraltet.
 5. Im Posteingang pr\u00fcfen: eine Mail mit `[TEST]` im Betreff (Stufe 1: eine Mail ans Team, nach Safe gegliedert). Im Ordner `data\\events` liegen neue Dateien mit `kind: test`.
 
-**Beim Test im Tenant beobachten:** im Lauf den Schritt **E-Mail senden (V2)** ansehen. Schl\u00e4gt er wegen eines leeren **CC** fehl, ein Foto der Fehlermeldung schicken.
 6. **Testadresse wieder l\u00f6schen** (Feld leeren \u2192 speichern) und das L\u00f6schen als **Confirmed** abwarten. Solange die Adresse steht, geht keine echte Mail raus.
+
+**Beim Test im Tenant beobachten:** im Lauf den Schritt **E-Mail senden (V2)** ansehen. Schl\u00e4gt er wegen eines leeren **CC** fehl, ein Foto der Fehlermeldung schicken.
 
 Erst danach den Flow mit **Einschalten** aktivieren (Flow-Seite oben), damit er am 21.12.2026 um 8 Uhr l\u00e4uft. Zum Pausieren: **Ausschalten**.
 
@@ -8461,19 +8464,19 @@ Nach 45 Tagen ohne neuen Import zeigt das Tool die Quelle als veraltet an.
 
 Voraussetzung: neuer Installer ist geladen, das Verzeichnis ist importiert (siehe oben, mit OK des Datenbesitzers). Alle Mails gehen weiter nur an dich.
 
-1. **Empf\u00e4ngerliste** mit 2\u20133 Zeilen vorbereiten (Spalten *Account, Safe, Name, Person, E-Mail, Role*), in allen Zeilen **deine** E-Mail-Adresse. Im Tool: **Import** \u203a Datei w\u00e4hlen \u203a **It contains** = **Recipient list** \u203a importieren.
-2. **Settings \u203a General \u203a Rotation reminders:** **Recipients** = **Per person (team mailbox in CC)**; **Send all reminders to (test)** = deine Adresse \u2192 speichern. Die Regel kann auf **Off** bleiben.
+1. **Empf\u00e4ngerliste** mit 2\u20133 Zeilen vorbereiten (Spalten *Account, Safe, Name, Person, E-Mail, Role*), in allen Zeilen **deine** E-Mail-Adresse. Im Tool: **Import** \u203a Datei w\u00e4hlen \u203a **It contains** = **Reminder recipients** \u203a importieren.
+2. **Settings \u203a People, roles and rules \u203a Rotation reminders:** **Recipients** = **Per person (team mailbox in CC)**; **Send all reminders to (test)** = deine Adresse \u2192 speichern. Die Regel kann auf **Off** bleiben.
 3. Auf **Confirmed** warten (5\u20138 Minuten) und darauf, dass `state\\digest.json` neu geschrieben ist (gr\u00fcner Haken).
 4. Power Automate \u2192 **\u201eApproval Desk - weekly rotation reminder\u201c** \u2192 **Testen** \u203a **Manuell** \u203a **Flow ausf\u00fchren**. Danach im **Ausf\u00fchrungsverlauf** pr\u00fcfen: gr\u00fcn. Den Schritt **E-Mail senden (V2)** ansehen; bei Fehler wegen leerem **CC** Foto der Meldung schicken.
 5. Posteingang: **eine Mail pro Person** (Betreff `[TEST]`, erste Zeile \u201eWould go to: \u2026\u201c) und **eine Mail f\u00fcr Konten ohne Ansprechperson**.
 6. In `data\\events` neue Dateien mit `kind: test`; im Tool unter **Activity** das Sendeprotokoll.
-7. Im Tool **Overview**: die Abdeckung (*coverage*) ansehen. Sie zeigt, wie viele Konten per Hand, Liste, Regel oder gar nicht einen Empf\u00e4nger haben.
+7. Im Tool Reiter **Rotations**: die Zeile \u201ePerson found for X of Y accounts \u2026\u201c (Abdeckung) ansehen. Sie zeigt, wie viele Konten per Hand, Liste, Regel oder gar nicht einen Empf\u00e4nger haben.
 8. Testadresse **noch stehen lassen**, wenn danach Teil 4 folgt; sonst l\u00f6schen.
 
 ## Teil 4: nach dem SME-Termin (etwa 10 Minuten, 5 Schritte)
 
-1. Die **echte Empf\u00e4ngerliste** importieren (oder die Testliste ersetzen) und, falls gew\u00fcnscht, Gruppen unter **Settings \u203a People** anlegen.
-2. **Settings \u203a General \u203a Rotation reminders \u203a Recipient rule** nach der Entscheidung der SMEs w\u00e4hlen (**Off**, **Last modifier**, **Owner**, **Both**).
+1. Die **echte Empf\u00e4ngerliste** importieren (oder die Testliste ersetzen) und, falls gew\u00fcnscht, Gruppen unter **Settings \u203a People, roles and rules \u203a Recipient groups** anlegen.
+2. **Settings \u203a People, roles and rules \u203a Rotation reminders \u203a Recipient rule** nach der Entscheidung der SMEs w\u00e4hlen (**Off**, **Last modifier**, **Owner**, **Both**).
 3. **Testadresse l\u00f6schen** (Feld leeren \u2192 speichern) und **Confirmed** abwarten. Solange sie steht, geht keine echte Mail raus.
 4. **Recipients** = **Per person (team mailbox in CC)**, speichern, **Confirmed** abwarten.
 5. Flow eingeschaltet lassen (oder **Einschalten**); die n\u00e4chste Mail am Montag um 8 Uhr geht an die Personen.
@@ -10737,7 +10740,7 @@ An older digest has no `groups`, so `Groups` runs zero times and nobody is maile
 
 ## Test switch
 
-Setting `reminderTestRecipient` (tool: Settings \u203a General \u203a Rotation reminders \u203a "Send all reminders to (test)"). Any non-empty value switches the digest to test: the flow mails that one address only, in every branch (held, team, person), with no CC, the subject prefixed `[TEST] `, and a paragraph "Test. Would go to: ..." with the real recipients. The send log gets `kind: test`; a test never sets `lastReminded`, so the real reminder still goes out on the first real Monday.
+Setting `reminderTestRecipient` (tool: Settings \u203a People, roles and rules \u203a Rotation reminders \u203a "Send all reminders to (test)"). Any non-empty value switches the digest to test: the flow mails that one address only, in every branch (held, team, person), with no CC, the subject prefixed `[TEST] `, and a paragraph "Test. Would go to: ..." with the real recipients. The send log gets `kind: test`; a test never sets `lastReminded`, so the real reminder still goes out on the first real Monday.
 
 - **One address only.** The tool refuses a value that is not a single e-mail address. If one arrives anyway (for example `a@example.com;b@example.com`), the digest keeps `test` on but `to` and `cc` are empty: the mail action fails and nobody is mailed.
 - **Always leave test mode.** Clear the address when the test is done. While it is set, no real mail goes out.
