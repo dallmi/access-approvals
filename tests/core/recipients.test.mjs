@@ -53,12 +53,13 @@ test('recipients: rows of the latest import only', () => {
   assert.ok(r.key.startsWith('rcp:list:'));
 });
 
-test('recipients: rows without a valid e-mail are dropped', () => {
+test('recipients: rows without a valid e-mail are dropped unless they name a person', () => {
   const { view } = world([list('l1', '2026-12-10T09:00:00.000Z', [
-    { account: 'a', email: 'nobody' }, { account: 'b' }, { account: 'c', email: 'x@y' }, { account: 'd', email: ' d@example.com ' }
+    { account: 'a', email: 'nobody' }, { account: 'b' }, { account: 'c', email: 'x@y', person: ' Team Brand ' }, { account: 'd', email: ' d@example.com ' }
   ])]);
-  assert.deepEqual(view.recipients.map(r => r.account), ['d']);
-  assert.equal(view.recipients[0].email, 'd@example.com');
+  assert.deepEqual(view.recipients.map(r => r.account), ['c', 'd']);
+  assert.deepEqual(view.recipients.map(r => r.email), ['', 'd@example.com']);
+  assert.equal(view.recipients[0].person, 'Team Brand');
 });
 
 test('recipients: role normalised', () => {
@@ -432,4 +433,116 @@ test('picker: search needs two characters and puts name-prefix matches first', (
 test('picker: search by GPN', () => {
   const { c, view } = world([hrImport()]);
   assert.deepEqual(searchPeople(pickerPeople(c, view), '2002').map(e => e.name), ['Bea Roth']);
+});
+
+// ---- groups (Task 8) ----
+const grp = (id, name, members, extra = {}) => ({ id, name, description: '', members, ...extra });
+const gEv = (id, g, who = 'anna', time = '2026-12-11T07:30:00.000Z') => ev(id, time, 'group_upsert', g, who);
+const team = grp('brand', 'Team Brand Channels', [{ name: 'Mia Hofer', email: ' MIA@example.com ' }, { name: 'Tom Weber', email: 'tom@example.com' }]);
+const ANNA = { kind: 'person', name: NAME.anna, email: MAIL.anna };
+const exec = (c, view, cmd, actor = ANNA) => execute({ cfg: c, view }, actor, cmd, { now: '2026-12-11T10:00:00.000Z', newId: () => 'n1' });
+
+test('groups: a hand-set group expands to its members', () => {
+  const { c, view } = world([rot()], [gEv('g1', team), setEv('h1', 'svc-a|windows', [{ group: 'brand' }])]);
+  assert.deepEqual(Object.keys(c.groups), ['brand']);
+  assert.equal(c.groups.brand.members[0].email, 'mia@example.com');
+  assert.equal(c.groups.brand.by, NAME.anna);
+  const r = resolveRecipients(c, view, itemOf(view));
+  assert.equal(r.via, 'hand');
+  assert.deepEqual(mails(r.to), ['mia@example.com', 'tom@example.com']);
+  assert.deepEqual(r.groups, [{ id: 'brand', name: 'Team Brand Channels' }]);
+});
+
+test('groups: a member reached directly and via a group gets one entry', () => {
+  const { c, view } = world([rot()], [gEv('g1', team), setEv('h1', 'svc-a|windows', [{ name: 'Mia direct', email: 'mia@example.com' }, { group: 'brand' }, { group: 'brand' }])]);
+  const r = resolveRecipients(c, view, itemOf(view));
+  assert.deepEqual(mails(r.to), ['mia@example.com', 'tom@example.com']);
+  assert.equal(r.to[0].name, 'Mia direct');
+  assert.equal(r.groups.length, 1);
+});
+
+test('groups: a member change applies to every account at the next digest', () => {
+  const two = vault([{ account: 'svc-1', platform: 'Windows', safe: 'S1', nextDue: '2026-12-20' }, { account: 'svc-2', platform: 'Windows', safe: 'S1', nextDue: '2026-12-21' }]);
+  const sets = [setEv('h1', 'svc-1|windows', [{ group: 'brand' }], 'svc-1'), setEv('h2', 'svc-2|windows', [{ group: 'brand' }], 'svc-2')];
+  const before = world([two], [PERSON, TEAM, gEv('g1', team), ...sets]);
+  assert.deepEqual(rotationReminders(before.c, before.view, NOW).groups.map(g => g.to).filter(Boolean).flat(), ['mia@example.com', 'tom@example.com']);
+  const after = world([two], [PERSON, TEAM, gEv('g1', team), gEv('g2', { ...team, members: [{ name: 'Ben Aebi', email: 'ben@example.com' }] }, 'anna', '2026-12-11T09:00:00.000Z'), ...sets]);
+  const digest = rotationReminders(after.c, after.view, NOW);
+  assert.deepEqual(digest.groups.map(g => g.to).filter(Boolean).flat(), ['ben@example.com']);
+  assert.equal(digest.groups.find(g => g.to === 'ben@example.com' || (g.to || [])[0] === 'ben@example.com').accounts.length, 2);
+});
+
+test('groups: a list row naming a group expands', () => {
+  const { c, view } = world([rot(), list('l1', L, [{ account: 'svc-a', person: 'team brand channels', role: 'To' }, row({ account: 'svc-a', email: 'e@example.com', role: 'CC' })])], [gEv('g1', team)]);
+  const r = resolveRecipients(c, view, itemOf(view));
+  assert.equal(r.via, 'list');
+  assert.deepEqual(mails(r.to), ['mia@example.com', 'tom@example.com']);
+  assert.deepEqual(mails(r.cc), ['e@example.com']);
+  assert.deepEqual(r.groups.map(g => g.id), ['brand']);
+  // a row whose person is not a group name resolves nobody
+  const w = world([rot(), list('l1', L, [{ account: 'svc-a', person: 'Somebody', role: 'To' }])], [gEv('g1', team)]);
+  assert.equal(resolveRecipients(w.c, w.view, itemOf(w.view)).via, 'none');
+});
+
+test('groups: a missing group falls back to the team', () => {
+  const { c, view } = world([rot()], [setEv('h1', 'svc-a|windows', [{ group: 'gone' }])]);
+  const r = resolveRecipients(c, view, itemOf(view));
+  assert.equal(r.via, 'none');
+  assert.deepEqual(r.to, []);
+  // the next level takes over when it has somebody
+  const w = world([rot(), list('l1', L, [row({ account: 'svc-a', email: 'b@example.com' })])], [setEv('h1', 'svc-a|windows', [{ group: 'gone' }])]);
+  assert.equal(resolveRecipients(w.c, w.view, itemOf(w.view)).via, 'list');
+  // an empty group counts as nobody too
+  const e = world([rot()], [gEv('g1', grp('brand', 'Brand', [])), setEv('h1', 'svc-a|windows', [{ group: 'brand' }])]);
+  assert.equal(resolveRecipients(e.c, e.view, itemOf(e.view)).via, 'none');
+});
+
+test('groups: removal refused while in use', () => {
+  const { c, view } = world([rot()], [gEv('g1', team), setEv('h1', 'svc-a|windows', [{ group: 'brand' }])]);
+  assert.equal(exec(c, view, { type: 'group_remove', id: 'brand' }).error, 'group is used by: svc-a');
+  // two offline admins: the set and the remove race; replay marks the remove invalid and keeps the group
+  const raced = world([rot()], [gEv('g1', team), setEv('h1', 'svc-a|windows', [{ group: 'brand' }]), ev('g2', '2026-12-11T09:00:00.000Z', 'group_remove', { id: 'brand' })]);
+  assert.deepEqual(raced.c.validity.g2, { status: 'invalid', reason: 'group-in-use' });
+  assert.ok(raced.c.groups.brand);
+  // unused: removed
+  const free = world([rot()], [gEv('g1', team), ev('g2', '2026-12-11T09:00:00.000Z', 'group_remove', { id: 'brand' })]);
+  assert.deepEqual(free.c.groups, {});
+  assert.equal(exec(free.c, free.view, { type: 'group_remove', id: 'brand' }).events[0].type, 'group_remove');
+});
+
+test('groups: execute validates the group', () => {
+  const { c, view } = world([rot()], [gEv('g1', team)]);
+  const up = o => exec(c, view, { type: 'group_upsert', ...team, ...o });
+  assert.ok(up({}).events);
+  assert.ok(up({ id: 'Bad Id' }).error);
+  assert.ok(up({ id: '' }).error);
+  assert.ok(up({ name: '  ' }).error);
+  assert.equal(up({ members: [{ name: 'X', email: 'x' }] }).error, 'each member needs an e-mail address');
+  assert.ok(up({ members: [] }).events);
+});
+
+test('groups: names unique', () => {
+  const { c, view } = world([rot()], [gEv('g1', team)]);
+  assert.equal(exec(c, view, { type: 'group_upsert', ...team, id: 'other', name: ' team brand CHANNELS ' }).error, 'a group with this name exists');
+  assert.ok(exec(c, view, { type: 'group_upsert', ...team, id: 'brand', name: 'Team Brand Channels' }).events);
+  assert.ok(exec(c, view, { type: 'group_upsert', ...team, id: 'other', name: 'Another' }).events);
+});
+
+test('groups: only admins', () => {
+  const { c, view } = world([rot()], [gEv('g1', team, 'mallory')], { g1: 'mallory@example.com' });
+  assert.deepEqual(c.validity.g1, { status: 'invalid', reason: 'not-admin' });
+  assert.deepEqual(c.groups, {});
+  const mallory = { kind: 'person', name: 'Mallory', email: 'mallory@example.com' };
+  assert.equal(exec(c, view, { type: 'group_upsert', ...team }, mallory).error, 'only admins may change the configuration');
+  assert.equal(exec(c, view, { type: 'group_remove', id: 'brand' }, mallory).error, 'only admins may change the configuration');
+  assert.equal(exec(c, view, { type: 'group_upsert', ...team }, { kind: 'agent', name: 'bot' }).error.length > 0, true);
+});
+
+test('groups: picker lists groups first', () => {
+  const { c, view } = world([hrImport()], [gEv('g1', grp('brand', 'Ben Brand Team', [{ name: 'A', email: 'a@example.com' }, { name: 'B', email: 'b@example.com' }]))]);
+  const all = pickerPeople(c, view);
+  const g = all.find(e => e.group);
+  assert.deepEqual(g, { group: 'brand', name: 'Ben Brand Team', count: 2, from: 'group' });
+  assert.deepEqual(searchPeople(all, 'be').map(e => e.name), ['Ben Brand Team', 'Bea Roth', 'Ben Aebi']);
+  assert.deepEqual(searchPeople(all, 'brand').map(e => e.name), ['Ben Brand Team']);
 });

@@ -309,14 +309,16 @@ fieldset.plain{border:0;padding:0;margin:0;min-width:0;display:grid;gap:1rem}
 .src{font-size:.68rem;font-weight:400;color:var(--grey-4)}.src.hand{color:var(--bronze-1);font-weight:600}
 .chip{display:inline-flex;align-items:center;gap:.35rem;padding:.12rem .5rem .12rem .15rem;border:1px solid var(--grey-1);border-radius:14px;background:var(--white);font-size:.76rem;margin:.1rem .25rem .1rem 0;white-space:nowrap}
 .chip .av{width:20px;height:20px;font-size:.58rem}
+.chip.grp{padding-left:.5rem}
 .chip.cc{background:var(--bg);color:var(--grey-4);padding-left:.5rem}
 .chip .x{color:var(--grey-3);cursor:pointer;margin-left:.15rem;font-size:.85rem;line-height:1}.chip .x:hover{color:var(--primary)}
 .field{border:1px solid var(--grey-3);border-radius:var(--radius);padding:.25rem .35rem;display:flex;flex-wrap:wrap;align-items:center;min-height:36px;position:relative;background:var(--white)}
 .field:focus-within{border-color:var(--black)}.field.ro{border-style:dashed;background:var(--bg)}
 .field input{border:none;outline:none;flex:1;min-width:120px;padding:.2rem}.field input:focus{outline:none}
-#rcpt-suggest{position:absolute;left:-1px;right:-1px;top:calc(100% + 2px);z-index:5}
+#rcpt-suggest,#grp-suggest{position:absolute;left:-1px;right:-1px;top:calc(100% + 2px);z-index:5}
 .suggest{background:var(--white);border:1px solid var(--grey-2);box-shadow:0 4px 14px rgba(0,0,0,.12)}
 .sg{display:flex;align-items:center;gap:.6rem;padding:.4rem .6rem;cursor:pointer}.sg.muted{cursor:default}
+.sgh{padding:.3rem .6rem 0;font-size:.62rem;text-transform:uppercase;letter-spacing:.05em;color:var(--grey-4)}
 .sg:hover,.sg.hl{background:var(--surface-alt)}
 .sg .n{font-size:.8rem;color:var(--black)}.sg .e{font-size:.72rem;color:var(--grey-4)}
 .sg .why{margin-left:auto;font-size:.66rem;color:var(--grey-4);text-align:right}
@@ -634,8 +636,10 @@ function deriveAccess(c, imports, now) {
     if (src.kind === 'recipient') {
       recordList(latest).forEach(r => {
         const email = normEmail(r.email);
-        if (!EMAIL_RE.test(email)) return;
-        out.recipients.push({ key: itemKey(c, src, r), sourceId: src.id, importedAt: latest.importedAt, sourceRef: String(r.sourceRef || \'').trim(), account: String(r.account || \'').trim(), accountKey: r.account ? accountKey(c, r.account, r.platform) : \'', platform: String(r.platform || \'').trim(), safe: String(r.safe || \'').trim(), person: String(r.person || \'').trim(), email, role: roleOf(r.role) });
+        const person = String(r.person || \'').trim();
+        // a row without a valid e-mail stays when it names a person: it may name a group (resolved with the groups)
+        if (!EMAIL_RE.test(email) && !person) return;
+        out.recipients.push({ key: itemKey(c, src, r), sourceId: src.id, importedAt: latest.importedAt, sourceRef: String(r.sourceRef || \'').trim(), account: String(r.account || \'').trim(), accountKey: r.account ? accountKey(c, r.account, r.platform) : \'', platform: String(r.platform || \'').trim(), safe: String(r.safe || \'').trim(), person, email: EMAIL_RE.test(email) ? email : \'', role: roleOf(r.role) });
       });
       continue;
     }
@@ -758,7 +762,7 @@ function adminCount(c, at) {
   return holders + unrecorded + (c.admin && c.admin.email && !c.admin.bound ? 1 : 0);
 }
 
-const CONFIG_TYPES = ['workspace_initialized', 'settings_set', 'workflow_upsert', 'source_upsert', 'source_remove', 'person_upsert', 'person_remove', 'role_upsert', 'role_remove', 'alias_set', 'alias_remove', 'recipients_set', 'recipients_reset'];
+const CONFIG_TYPES = ['workspace_initialized', 'settings_set', 'workflow_upsert', 'source_upsert', 'source_remove', 'person_upsert', 'person_remove', 'role_upsert', 'role_remove', 'alias_set', 'alias_remove', 'recipients_set', 'recipients_reset', 'group_upsert', 'group_remove'];
 
 const lowerFlowMail = s => String(s == null ? \'' : s).trim().toLowerCase();
 // Event and import ids: the flow stamps only these, and a stamp file is named after them (I2)
@@ -840,7 +844,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   mode = mode || 'stamp';
   stamps = stamps || {};
   const enforced = mode !== 'demo';
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, recipientOverrides: {}, notes: {}, assign: {}, decisions: {}, flow: {}, reminders: [], lastReminded: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, touch: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, recipientOverrides: {}, groups: {}, notes: {}, assign: {}, decisions: {}, flow: {}, reminders: [], lastReminded: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, touch: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
   const addVersion = (def, e, at) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
   (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { by: 'bundled', id: null }, \''); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
   function badDefinition(e, errors) { mark(e, { status: 'invalid', reason: 'bad-definition' }, errors); }
@@ -1089,6 +1093,12 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
       case 'alias_set': c.aliases = { ...c.aliases, [norm(p.alias)]: { alias: p.alias, canonical: p.canonical } }; break;
       case 'recipients_set': c.recipientOverrides = { ...c.recipientOverrides, [p.accountKey]: { to: cleanRecipientEntries(p.to), label: String(p.label || \''), by: e.by, at: e.at, eventId: e.id } }; break;
       case 'recipients_reset': { const o = { ...c.recipientOverrides }; delete o[p.accountKey]; c.recipientOverrides = o; break; }
+      case 'group_upsert': c.groups = { ...c.groups, [p.id]: { id: p.id, name: String(p.name || \'').trim(), description: String(p.description || \'').trim(), members: cleanGroupMembers(p.members), by: e.by, at: e.at } }; break;
+      case 'group_remove': {
+        // a group that an account still uses stays (a racing remove from another admin)
+        if (Object.values(c.recipientOverrides).some(o => (o.to || []).some(x => x.group === p.id))) { mark(e, { status: 'invalid', reason: 'group-in-use' }); break; }
+        const g = { ...c.groups }; delete g[p.id]; c.groups = g; break;
+      }
       case 'alias_remove': { const a = { ...c.aliases }; delete a[norm(p.alias)]; c.aliases = a; break; }
       case 'note_added': (c.notes[p.itemKey] = c.notes[p.itemKey] || []).push({ text: p.text, by: e.by, at: e.at }); if (!signinValidity(id)) touch(p.itemKey, actorOf(e, id, p), t); break;
       case 'item_assigned': c.assign[p.itemKey] = { personId: p.personId, by: e.by, at: e.at }; if (!signinValidity(id)) touch(p.itemKey, actorOf(e, id, p), t); break;
@@ -1288,6 +1298,19 @@ function cleanRecipientEntries(to) {
   return out;
 }
 
+// Group members: valid addresses (normalised), de-duplicated by e-mail; the GPN is kept when given.
+function cleanGroupMembers(members) {
+  const seen = new Set(), out = [];
+  for (const x of Array.isArray(members) ? members : []) {
+    const email = normEmail(x && x.email);
+    if (!emailOk(email) || seen.has(email)) continue;
+    seen.add(email);
+    const gpn = String(x.gpn == null ? \'' : x.gpn).trim();
+    out.push({ name: String(x.name || \'').trim(), email, ...(gpn ? { gpn } : {}) });
+  }
+  return out;
+}
+
 // De-duplicated by e-mail, first name kept.
 function uniqueByEmail(rows) {
   const seen = new Set(), out = [];
@@ -1310,7 +1333,9 @@ function listRecipientsFor(v, item) {
   const bySafe = safe ? rows.filter(r => norm(r.safe) === safe) : [];
   const hit = byRef.length ? byRef : byAccount.length ? byAccount : bySafe;
   const pick = role => uniqueByEmail(hit.filter(r => r.role === role).map(r => ({ name: r.person, email: r.email })));
-  return { to: pick('To'), cc: pick('CC') };
+  // To rows without an e-mail whose person may name a group (resolved in resolveRecipients, which knows the groups)
+  const groupNames = [...new Set(hit.filter(r => r.role === 'To' && !r.email && r.person).map(r => r.person))];
+  return { to: pick('To'), cc: pick('CC'), groupNames };
 }
 
 // Owner GPN: trailing digits after '-' or '_' at the end of the vault object name (the key form comes from gpnKey).
@@ -1331,17 +1356,33 @@ function ruleRecipients(c, v, item) {
   const to = uniqueByEmail(found);
   return to.length ? { to, via: 'rule', rule: found[0].kind } : { to: [], via: 'none' };
 }
-// Groups (Task 8) are not wired yet.
-const expandEntries = entries => uniqueByEmail(entries.filter(x => x.email));
+// Groups: { group: id } entries become the members of the group (a missing group adds nothing); the result is
+// de-duplicated by e-mail and `groups` lists the groups that were found.
+function expandEntries(c, entries) {
+  const groups = [], rows = [], known = (c && c.groups) || {};
+  for (const x of entries) {
+    if (x.group) {
+      const g = known[x.group];
+      if (g && !groups.some(y => y.id === g.id)) { groups.push({ id: g.id, name: g.name }); rows.push(...(g.members || [])); }
+    } else if (x.email) rows.push(x);
+  }
+  return { to: uniqueByEmail(rows), groups };
+}
+const groupByName = (c, name) => Object.values((c && c.groups) || {}).find(g => norm(g.name) === norm(name));
 
 function resolveRecipients(c, v, item) {
   const list = listRecipientsFor(v, item);
   const hand = c && c.recipientOverrides ? c.recipientOverrides[item.accountKey] : null;
-  if (hand) return { to: expandEntries(hand.to), cc: list.cc, via: 'hand', setBy: hand.by, setAt: hand.at };
-  if (list.to.length) return { to: list.to, cc: list.cc, via: 'list' };
+  if (hand) {
+    const r = expandEntries(c, hand.to);
+    // a hand-set empty list is deliberate (nobody); entries that expand to nobody (a missing group) fall through
+    if (r.to.length || !hand.to.length) return { to: r.to, cc: list.cc, via: 'hand', groups: r.groups, setBy: hand.by, setAt: hand.at };
+  }
+  const fromList = expandEntries(c, [...list.to, ...list.groupNames.map(n => groupByName(c, n)).filter(Boolean).map(g => ({ group: g.id }))]);
+  if (fromList.to.length) return { to: fromList.to, cc: list.cc, via: 'list', groups: fromList.groups };
   const rule = ruleRecipients(c, v, item);
-  if (rule.to.length) return { to: rule.to, cc: list.cc, via: 'rule', rule: rule.rule };
-  return { to: [], cc: [], via: 'none' };
+  if (rule.to.length) return { to: rule.to, cc: list.cc, via: 'rule', rule: rule.rule, groups: [] };
+  return { to: [], cc: [], via: 'none', groups: [] };
 }
 
 // ---- people picker (account panel) ----
@@ -1378,17 +1419,19 @@ function pickerPeople(c, v) {
     const email = normEmail(p.email);
     if (emailOk(email) && !byEmail.has(email)) add({ email, name: p.name || email, from: 'person' });
   }
+  for (const g of Object.values((c && c.groups) || {})) out.push({ group: g.id, name: g.name, count: (g.members || []).length, from: 'group' });
   pickerCache.set(v, { c, out });
   return out;
 }
 
-// Case-insensitive substring on name, e-mail and GPN; name-prefix matches first, then by name (code-point order).
+// Case-insensitive substring on name, e-mail and GPN; groups first, then name-prefix matches, then by name (code-point order).
 function searchPeople(entries, query, limit = 8) {
   const q = String(query == null ? \'' : query).trim().toLowerCase();
   if (q.length < 2) return [];
   const hits = (entries || []).filter(e => [e.name, e.email, e.gpn].some(f => String(f == null ? \'' : f).toLowerCase().includes(q)));
   const pre = e => (String(e.name || \'').toLowerCase().startsWith(q) ? 0 : 1);
-  hits.sort((a, b) => pre(a) - pre(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const grp = e => (e.group ? 0 : 1);
+  hits.sort((a, b) => grp(a) - grp(b) || pre(a) - pre(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   return hits.slice(0, limit);
 }
 // Password-rotation reminders (plan 5, stage 1): the block the weekly flow reads from the digest.
@@ -1549,7 +1592,16 @@ const CONFIG_COMMANDS = {
   alias_set: (p) => (!p.alias || !p.canonical ? 'alias and canonical name are required' : null),
   alias_remove: (p) => (!p.alias ? 'alias is required' : null),
   recipients_set: (p) => (!p.accountKey ? 'account key is required' : !Array.isArray(p.to) || p.to.some(x => !x || !(String(x.group || \'').trim() || /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(lower(x.email)))) ? 'each recipient needs an e-mail address or a group' : null),
-  recipients_reset: (p) => (!p.accountKey ? 'account key is required' : null)
+  recipients_reset: (p) => (!p.accountKey ? 'account key is required' : null),
+  group_upsert: (p, c) => (!/^[a-z0-9-]+$/.test(String(p.id || \'')) ? 'group needs an id (lower-case letters, digits, hyphens)'
+    : !String(p.name || \'').trim() ? 'group needs a name'
+    : !Array.isArray(p.members) || p.members.some(x => !x || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(lower(x.email))) ? 'each member needs an e-mail address'
+    : Object.values((c && c.groups) || {}).some(g => g.id !== p.id && lower(g.name) === lower(p.name)) ? 'a group with this name exists' : null),
+  group_remove: (p, c) => {
+    if (!p.id) return 'group id is required';
+    const used = Object.values((c && c.recipientOverrides) || {}).filter(o => (o.to || []).some(x => x.group === p.id));
+    return used.length ? 'group is used by: ' + used.map(o => o.label || 'an account').join(', ') : null;
+  }
 };
 
 // May this actor write configuration? Mirrors replay's rule at `now`: admin role, bootstrap e-mail, or the
@@ -1729,7 +1781,7 @@ const KINDS = {
     ['division', 'Division', 'text', ['division', 'divisiondesc']]
   ]}
 };
-const REQUIRED = { rotation: [['account'], ['lastRotated', 'nextDue']], request: [['account'], ['status']], access: [['person'], ['account']], recipient: [['sourceRef', 'account', 'safe'], ['email']], directory: [['gpn'], ['email']] };
+const REQUIRED = { rotation: [['account'], ['lastRotated', 'nextDue']], request: [['account'], ['status']], access: [['person'], ['account']], recipient: [['sourceRef', 'account', 'safe'], ['email', 'person']], directory: [['gpn'], ['email']] };
 const STATUS_LABEL = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', done: 'Done', other: 'Other' };
 
 const $ = s => document.querySelector(s);
@@ -2493,41 +2545,54 @@ const recipientsCell = i => {
   return `<span class="av-stack">${r.to.slice(0, 3).map(avatar).join(\'')}</span>${r.to.length > 3 ? ` <span class="muted small" title="${esc(r.to.slice(3).map(personLabel).join(', '))}">+${r.to.length - 3}</span>` : \''}${hand}`;
 };
 const RCPT_RE = /^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/;
-const rcptMeta = e => e.from === 'directory' && (e.rank || e.division) ? [e.rank, e.division].filter(Boolean).join(' \u00b7 ') : e.from === 'person' ? 'Tool person' : e.count ? `List: ${e.count} account${e.count > 1 ? 's' : \''}` : \'';
+const rcptMeta = e => e.group ? `${e.count} member${e.count === 1 ? \'' : 's'}` : e.from === 'directory' && (e.rank || e.division) ? [e.rank, e.division].filter(Boolean).join(' \u00b7 ') : e.from === 'person' ? 'Tool person' : e.count ? `List: ${e.count} account${e.count > 1 ? 's' : \''}` : \'';
+// one picker, two homes: the account panel (people and groups, state ui.rcpt) and the group editor (people only, state ui.grp)
+const PICKERS = {
+  'rcpt-input': { st: () => ui.rcpt, box: '#rcpt-suggest', groups: true, chosen: () => rcptChosen(rcptCurrent()), add: e => rcptAdd(e), last: async () => { const to = rcptCurrent(); if (to.length) await rcptSave(to.slice(0, -1)); } },
+  'grp-input': { st: () => ui.grp, box: '#grp-suggest', groups: false, chosen: () => rcptChosen(ui.grp.members), add: async e => grpAdd(e), last: async () => { if (ui.grp.members.length) { ui.grp.members.pop(); grpDraw(); } } }
+};
+const rcptChosen = es => new Set(es.map(x => (x.group ? 'g:' + x.group : x.email)));
 // suggestions for the typed text (people not yet chosen), plus "Use \u2039address\u203a" for a full unknown e-mail
-function rcptHits(chosen) {
-  const q = ui.rcpt.q.trim(), all = pickerPeople(cfg, view);
-  const hits = searchPeople(all.filter(e => !chosen.has(e.email)), q);
+function rcptHits(pk) {
+  const q = pk.st().q.trim(), all = pickerPeople(cfg, view), chosen = pk.chosen();
+  const hits = searchPeople(all.filter(e => (pk.groups || !e.group) && !chosen.has(e.group ? 'g:' + e.group : e.email)), q);
   const mail = normEmail(q);
   if (RCPT_RE.test(q) && !chosen.has(mail) && !all.some(e => e.email === mail)) hits.push({ email: mail, name: mail, from: 'typed' });
   return hits;
 }
-function rcptSuggestHTML(chosen) {
-  const q = ui.rcpt.q.trim();
-  ui.rcpt.hits = q.length >= 2 ? rcptHits(chosen) : [];
+function rcptSuggestHTML(pk) {
+  const st = pk.st(), q = st.q.trim();
+  st.hits = q.length >= 2 ? rcptHits(pk) : [];
   if (q.length < 2) return \'';
-  ui.rcpt.hl = Math.min(ui.rcpt.hl, Math.max(ui.rcpt.hits.length - 1, 0));
-  if (!ui.rcpt.hits.length) return '<div class="suggest"><div class="sg muted">No match in the people lists. Type a full e-mail address.</div></div>';
-  return `<div class="suggest">${ui.rcpt.hits.map((e, n) => `<div class="sg ${n === ui.rcpt.hl ? 'hl' : \''}" data-action="rcptPick" data-i="${n}">`
+  st.hl = Math.min(st.hl, Math.max(st.hits.length - 1, 0));
+  if (!st.hits.length) return '<div class="suggest"><div class="sg muted">No match in the people lists. Type a full e-mail address.</div></div>';
+  const anyGroup = st.hits.some(e => e.group);
+  return `<div class="suggest">${st.hits.map((e, n) => (anyGroup && n === 0 ? '<div class="sgh">Groups</div>' : anyGroup && !e.group && st.hits[n - 1].group ? '<div class="sgh">People</div>' : \'') + `<div class="sg ${n === st.hl ? 'hl' : \''}" data-action="${pk.groups ? 'rcptPick' : 'grpPick'}" data-i="${n}">`
     + (e.from === 'typed' ? `<span class="av box">@</span><span><div class="n">Use \u201c${esc(e.email)}\u201d</div><div class="e">not in any list yet</div></span>`
+      : e.group ? `<span class="av">\U0001f465</span><span><div class="n">${esc(e.name)}</div></span><span class="why">${esc(rcptMeta(e))}</span>`
       : `${avatar(e)}<span><div class="n">${esc(e.name)}</div><div class="e">${esc(e.email)}</div></span><span class="why">${esc(rcptMeta(e))}</span>`) + '</div>').join(\'')}</div>`;
 }
+// The entries of the account panel: a hand-set list as stored (people and groups, so an edit keeps the groups);
+// anything else starts from the resolved people.
+const rcptEntries = (it, r) => (r.via === 'hand' && cfg.recipientOverrides[it.accountKey] ? cfg.recipientOverrides[it.accountKey].to : r.to);
+const groupChip = (id, x) => { const g = cfg.groups[id];
+  return `<span class="chip grp" title="${esc(g ? (g.members.map(m => m.name || m.email).join('\\n') || 'no members') : 'This group no longer exists')}">\U0001f465 ${esc(g ? g.name : id)}${g ? ` \u00b7 ${g.members.length}` : ' (missing)'}${x ? `<span class="x" title="Remove" data-action="rcptRemove" data-group="${esc(id)}">\u00d7</span>` : \''}</span>`; };
 // "Reminder to" section of a rotation's account panel
 function rcptSection(it) {
   if (!ui.rcpt || ui.rcpt.key !== it.key) ui.rcpt = { key: it.key, q: \'', hl: 0, hits: [] };
-  const r = resolveRecipients(cfg, view, it), admin = canConfigure(), chosen = new Set(r.to.map(x => x.email));
-  const chip = (p, x) => `<span class="chip">${avatar(p)}${esc(p.name || p.email)}${x ? `<span class="x" title="Remove" data-action="rcptRemove" data-email="${esc(p.email)}">\u00d7</span>` : \''}</span>`;
+  const r = resolveRecipients(cfg, view, it), admin = canConfigure(), entries = rcptEntries(it, r), chosen = new Set(r.to.map(x => x.email));
+  const chip = (p, x) => p.group ? groupChip(p.group, x) : `<span class="chip">${avatar(p)}${esc(p.name || p.email)}${x ? `<span class="x" title="Remove" data-action="rcptRemove" data-email="${esc(p.email)}">\u00d7</span>` : \''}</span>`;
   const row = r.to.find(x => x.email) && view.recipients.find(x => x.role === 'To' && chosen.has(normEmail(x.email)));
   const src = row && (view.sources.find(x => x.src.id === row.sourceId) || {}).src;
   const line = r.via === 'hand' ? `<span class="src hand">\u270e set by hand by ${esc(r.setBy || 'unknown')}, ${fmtTs(r.setAt)}</span>${admin ? ' <button class="btn link" data-action="rcptReset">Back to list</button>' : \''}`
-    : r.via === 'list' ? `<span class="src">from list ${esc(src ? src.name : 'Recipient list')}, imported ${fmtDate(row && row.importedAt)}</span>`
+    : r.via === 'list' ? `<span class="src">from list ${esc(src ? src.name : 'Recipient list')}, imported ${fmtDate(row ? row.importedAt : (view.recipients[0] || {}).importedAt)}</span>`
     : r.via === 'rule' ? `<span class="src">via rule: ${r.rule === 'owner' ? 'owner' : 'last modifier'}</span>`
     : '<span class="src">no person found: goes to the team mailbox</span>';
   const ccs = [cfg.settings.reminderTeamMailbox, ...r.cc.map(x => x.email)].filter(Boolean);
   const last = [...cfg.reminders].reverse().find(x => x.kind !== 'test' && (x.itemKeys || []).includes(it.key));
   return `<h4>Reminder to ${line}</h4>
-    <div class="field">${r.to.map(p => chip(p, admin)).join(\'')}${r.to.length || !admin ? \'' : '<span class="muted small">nobody yet</span>'}
-      ${admin ? `<input id="rcpt-input" type="text" value="${esc(ui.rcpt.q)}" placeholder="Add a name or e-mail" autocomplete="off"><div id="rcpt-suggest">${rcptSuggestHTML(chosen)}</div>` : \''}</div>
+    <div class="field">${entries.map(p => chip(p, admin)).join(\'')}${entries.length || !admin ? \'' : '<span class="muted small">nobody yet</span>'}
+      ${admin ? `<input id="rcpt-input" type="text" value="${esc(ui.rcpt.q)}" placeholder="Add a name, group or e-mail" autocomplete="off"><div id="rcpt-suggest">${rcptSuggestHTML(PICKERS['rcpt-input'])}</div>` : \''}</div>
     <h4>Copy (CC)</h4><div class="field ro">${ccs.length ? ccs.map(m => `<span class="chip cc">${esc(m)}</span>`).join(\'') : '<span class="muted small">none</span>'}</div>
     <h4>Last reminded</h4><div class="muted small">${last ? `${fmtTs(last.at)} \u00b7 to ${esc(list(last.to).join(', ') || '\u2014')}${list(last.cc).length ? ' \u00b7 cc ' + esc(list(last.cc).join(', ')) : \''}` : 'not yet'}</div>`;
 }
@@ -2537,8 +2602,62 @@ async function rcptSave(to) {
   const r = await run({ type: 'recipients_set', accountKey: it.accountKey, to, label: it.accountName });
   if (!r.error) { toast('Recipients saved'); const el = $('#rcpt-input'); if (el) el.focus(); }
 }
-const rcptCurrent = () => { const it = view.byKey.get(ui.drawer); return it ? resolveRecipients(cfg, view, it).to : []; };
-const rcptAdd = e => rcptSave([...rcptCurrent(), { name: e.name, email: e.email }]);
+const rcptCurrent = () => { const it = view.byKey.get(ui.drawer); return it ? rcptEntries(it, resolveRecipients(cfg, view, it)) : []; };
+const rcptAdd = e => rcptSave([...rcptCurrent(), e.group ? { group: e.group } : { name: e.name, email: e.email }]);
+
+/* ---------- recipient groups (Settings \u203a People): named sets of people, built from the HR directory ---------- */
+const groupUse = id => Object.values(cfg.recipientOverrides).filter(o => (o.to || []).some(x => x.group === id)).length;
+// members that left: a directory exists and neither the GPN nor the e-mail is in it
+function leftMembers(members) {
+  const dir = directoryOf(view); if (!dir.size) return [];
+  const mails = new Set([...dir.values()].map(p => normEmail(p.email)));
+  return members.filter(m => !(gpnKey(m.gpn) && dir.has(gpnKey(m.gpn))) && !mails.has(normEmail(m.email)));
+}
+function vGroups() {
+  const gs = Object.values(cfg.groups).sort(byName);
+  const rows = gs.map(g => {
+    const used = groupUse(g.id), left = leftMembers(g.members).length;
+    return `<tr><td><b>${esc(g.name)}</b>${g.description ? `<br><span class="muted small">${esc(g.description)}</span>` : \''}${left ? `<br><span class="src hand">${left} member${left === 1 ? \'' : 's'} not in the HR directory any more</span>` : \''}</td>
+      <td><span class="av-stack">${g.members.slice(0, 5).map(avatar).join(\'')}</span>${g.members.length > 5 ? ` <span class="muted small">+${g.members.length - 5}</span>` : \''}</td>
+      <td>${g.members.length} member${g.members.length === 1 ? \'' : 's'}</td><td>used by ${used} account${used === 1 ? \'' : 's'}</td>
+      <td style="white-space:nowrap"><button class="btn sm" data-action="editGroup" data-id="${esc(g.id)}">Edit</button> <span ${used ? `title="Used by ${used} account${used === 1 ? \'' : 's'}"` : \''}><button class="btn sm" data-action="removeGroup" data-id="${esc(g.id)}" ${used ? 'disabled' : \''}>Remove</button></span></td></tr>`;
+  }).join(\'');
+  return `<div class="card"><h2>Recipient groups <button class="btn sm primary" data-action="editGroup">New group</button></h2>
+    ${gs.length ? `<table><thead><tr><th>Group</th><th></th><th>Members</th><th>Use</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted small">No groups yet. A group is a named set of people from the HR directory that can be picked as a reminder recipient.</p>'}
+    <p class="hint" style="margin-top:.5rem">Changing a group changes the reminders of every account that uses it, from the next digest on. Groups are edited here; on an account you only pick them.</p></div>`;
+}
+function editGroup(id) {
+  const g = cfg.groups[id];
+  ui.grp = { id: id || \'', name: g ? g.name : \'', description: g ? g.description : \'', members: g ? g.members.map(m => ({ ...m })) : [], q: \'', hl: 0, hits: [] };
+  openModal(`<h3>${id ? 'Edit group' : 'New group'}</h3><div class="form">
+    <label for="gr-n">Name</label><input id="gr-n" type="text" value="${esc(ui.grp.name)}">
+    <label for="gr-d">Description</label><input id="gr-d" type="text" value="${esc(ui.grp.description)}">
+    <label>Members</label><div class="field" id="grp-field"></div>
+  </div><div class="actions"><button class="btn" data-action="modalNo">Cancel</button><button class="btn primary" data-action="saveGroup">Save</button></div>`);
+  grpDraw();
+}
+// the member chips and the input; the input keeps its focus because only the chips are redrawn
+function grpDraw() {
+  const f = $('#grp-field'); if (!f) return;
+  const q = ui.grp.q, had = !!$('#grp-input');
+  const chips = ui.grp.members.map(m => `<span class="chip">${avatar(m)}${esc(m.name || m.email)}<span class="x" title="Remove" data-action="grpRemove" data-email="${esc(m.email)}">\u00d7</span></span>`).join(\'') || '<span class="muted small">nobody yet</span>';
+  if (!had) f.innerHTML = `<span id="grp-chips"></span><input id="grp-input" type="text" value="${esc(q)}" placeholder="Add a name or e-mail" autocomplete="off"><div id="grp-suggest"></div>`;
+  $('#grp-chips').innerHTML = chips;
+  $('#grp-suggest').innerHTML = rcptSuggestHTML(PICKERS['grp-input']);
+  const el = $('#grp-input'); if (el) { if (el.value !== q) el.value = q; el.focus(); }
+}
+function grpAdd(e) {
+  const dir = directoryOf(view), hit = e.gpn ? e : [...dir.values()].find(p => normEmail(p.email) === e.email);
+  ui.grp.members.push({ name: e.from === 'typed' ? \'' : e.name, email: e.email, ...(hit && hit.gpn ? { gpn: String(hit.gpn) } : {}) });
+  ui.grp.q = \''; ui.grp.hl = 0; grpDraw();
+}
+async function saveGroup() {
+  const g = ui.grp, name = $('#gr-n').value.trim();
+  if (!name) { toast('Name is required'); return; }
+  const id = g.id || (() => { const base = slug(name); return cfg.groups[base] ? base + '-' + uid().slice(0, 4) : base; })();
+  const r = await run({ type: 'group_upsert', id, name, description: $('#gr-d').value.trim(), members: g.members });
+  if (!r.error) { closeModal(); ui.grp = null; toast('Group saved'); }
+}
 
 /* ---------- rotations ---------- */
 const ROT_COLS = [
@@ -2691,6 +2810,8 @@ function describeEvent(e) {
     case 'alias_set': return `set alias ${p.alias} \u2192 ${p.canonical}`;
     case 'recipients_set': return `set the reminder recipients of ${p.label || p.accountKey}: ${(p.to || []).map(x => x.group ? 'group ' + x.group : x.name || x.email).join(', ') || 'nobody'}`;
     case 'recipients_reset': return `reset the reminder recipients of ${p.label || p.accountKey} to the list`;
+    case 'group_upsert': return `saved recipient group ${p.name} (${list(p.members).length} members)`;
+    case 'group_remove': return `removed a recipient group`;
     case 'alias_remove': return `removed alias ${p.alias}`;
     default: return e.type;
   }
@@ -2768,6 +2889,7 @@ function vGeneral() {
       ${roles.length ? `<table><thead><tr><th>Role</th><th>Request types</th><th>Platforms</th><th class="num">People</th><th></th></tr></thead><tbody>${roles.map(r => { const g = grantOf(r, AA, 'decide'); return `<tr><td><b>${esc(r.name)}</b>${r.builtIn ? ' <span class="tag">Built-in</span>' : \''}<br><span class="muted small">${esc(r.description || \'')}</span></td>${g ? `<td>${matchTags(g.match && g.match.requestType)}</td><td>${matchTags(g.match && g.match.platform)}</td>` : '<td colspan="2"><span class="muted small">no Access Approvals grant</span></td>'}<td class="num">${people.filter(p => (p.roles || []).includes(r.id)).length}</td><td>${r.builtIn ? \'' : `<button class="btn sm" data-action="editRole" data-id="${esc(r.id)}">Edit</button>`}</td></tr>`; }).join(\'')}</tbody></table>` : '<div class="empty">No roles.</div>'}
       <p class="hint" style="margin-top:.5rem">A request can be approved by anyone holding a role whose request types and platforms both match it. Nobody can approve a request for themselves. All grants per workflow stage: Settings \u203a Workflows.</p></div>
   </div>
+  ${vGroups()}
   <div class="grid2">
     <div class="card"><h2>Rules and thresholds</h2>
       <div class="form">
@@ -3274,7 +3396,12 @@ document.addEventListener('click', async e => {
       case 'open': renderDrawer(a.dataset.key); break;
       case 'closeDrawer': closeDrawer(); break;
       case 'rcptPick': { const h = ui.rcpt.hits[+a.dataset.i]; if (h) await rcptAdd(h); break; }
-      case 'rcptRemove': await rcptSave(rcptCurrent().filter(x => x.email !== a.dataset.email)); break;
+      case 'rcptRemove': await rcptSave(rcptCurrent().filter(x => (a.dataset.group ? x.group !== a.dataset.group : x.email !== a.dataset.email))); break;
+      case 'grpPick': { const h = ui.grp.hits[+a.dataset.i]; if (h) grpAdd(h); break; }
+      case 'grpRemove': ui.grp.members = ui.grp.members.filter(m => m.email !== a.dataset.email); grpDraw(); break;
+      case 'editGroup': editGroup(a.dataset.id); break;
+      case 'saveGroup': await saveGroup(); break;
+      case 'removeGroup': if (!(await run({ type: 'group_remove', id: a.dataset.id })).error) toast('Group removed'); break;
       case 'rcptReset': { const it = view.byKey.get(ui.drawer); if (it && !(await run({ type: 'recipients_reset', accountKey: it.accountKey })).error) toast('Back to the list'); break; }
       case 'demo': await useStore(new DemoStore()); break;
       case 'connect': { const h = await window.showDirectoryPicker({ id: 'access-approvals', mode: 'readwrite' }); await openFolder(h); break; }
@@ -3371,23 +3498,22 @@ document.addEventListener('click', e => {
   renderView();
 });
 document.addEventListener('input', e => {
-  if (e.target.id === 'rcpt-input') {
-    ui.rcpt.q = e.target.value; ui.rcpt.hl = 0;
-    $('#rcpt-suggest').innerHTML = rcptSuggestHTML(new Set(rcptCurrent().map(x => x.email))); return;
-  }
+  const pk = PICKERS[e.target.id];
+  if (pk) { pk.st().q = e.target.value; pk.st().hl = 0; $(pk.box).innerHTML = rcptSuggestHTML(pk); return; }
+  if (ui.grp && e.target.id === 'gr-n') ui.grp.name = e.target.value;
   const f = e.target.dataset.filter;
   if (f) { const [tab, k] = f.split(':'); (ui.f[tab] = ui.f[tab] || {})[k] = e.target.value; renderView(); return; }
   if (wiz && e.target.dataset.rf === 'value') { wiz.rowFilter[+e.target.dataset.i].value = e.target.value; const b = document.querySelector('[data-action="wizCommit"]'); if (b) b.disabled = wizBlocked(); return; }
   if (wiz && e.target.dataset.wiz === 'newName') { wiz.newName = e.target.value; const b = document.querySelector('[data-action="wizCommit"]'); if (b) b.disabled = wizBlocked(); }
 });
 document.addEventListener('keydown', async e => {
-  if (e.target.id !== 'rcpt-input') return;
-  const hits = ui.rcpt.hits, move = d => { e.preventDefault(); if (hits.length) { ui.rcpt.hl = (ui.rcpt.hl + d + hits.length) % hits.length; $('#rcpt-suggest').innerHTML = rcptSuggestHTML(new Set(rcptCurrent().map(x => x.email))); } };
+  const pk = PICKERS[e.target.id]; if (!pk) return;
+  const st = pk.st(), hits = st.hits, move = d => { e.preventDefault(); if (hits.length) { st.hl = (st.hl + d + hits.length) % hits.length; $(pk.box).innerHTML = rcptSuggestHTML(pk); } };
   if (e.key === 'ArrowDown') move(1);
   else if (e.key === 'ArrowUp') move(-1);
-  else if (e.key === 'Enter') { e.preventDefault(); if (hits[ui.rcpt.hl]) await rcptAdd(hits[ui.rcpt.hl]); }
-  else if (e.key === 'Escape') { ui.rcpt.q = \''; e.target.value = \''; $('#rcpt-suggest').innerHTML = \''; }
-  else if (e.key === 'Backspace' && !e.target.value) { const to = rcptCurrent(); if (to.length) await rcptSave(to.slice(0, -1)); }
+  else if (e.key === 'Enter') { e.preventDefault(); if (hits[st.hl]) await pk.add(hits[st.hl]); }
+  else if (e.key === 'Escape') { st.q = \''; e.target.value = \''; $(pk.box).innerHTML = \''; }
+  else if (e.key === 'Backspace' && !e.target.value) await pk.last();
 });
 document.addEventListener('change', async e => {
   const t = e.target, ch = t.dataset.change;
@@ -6012,6 +6138,7 @@ The monthly HR export, imported as a source of kind *People directory (HR)*. Not
 | **Role** | `id`, `name`, `description`, `grants[]` \u2014 each grant `{ workflow, stage?, match: { <item field>: "*" \\| [values] }, missing? }` lets holders decide items of that workflow stage whose fields match (`missing: "match"`: an item without the field matches too). Older roles carry `requestTypes[]`/`platforms[]` (`*` = all) instead; replay turns them into one Access Approvals grant (`decide` stage, request type \u00d7 platform). The tool keeps both: grants decide, the two lists mirror the Access Approvals grant |
 | **Settings** | `defaultRotationDays` (90), `platformRotationDays` (map), `dueSoonDays` (30), `warnDays` (7), `staleAfterDays` (7), `requiredApprovals` (1 or 2), `flowAccounts` (e-mails of the account(s) the Power Automate flows run under; only result files created by them count), `reminderLeadDays` (30), `reminderMaxImportAgeDays` (14), `reminderTeamMailbox` (e-mail address(es) of the team's shared mailbox; empty by default), `baselineDaysToDecision` (`null`; days a decision took in the e-mail process before the tool, entered by hand and shown next to the measured median in the metrics) |
 | **Workflow** | definition `{ id, name, origin, kinds[], stages: [{ id, name, required }], approvalMode: "tool" \\| "flow" (optional; any other value is a definition error), sod: { noSelfDecision, onePersonOneStage, distinctApprovers } }`. Version 1 is bundled from `workflows/*.json`; every applied `workflow_upsert` (and the older settings `requiredApprovals`/`approvalMode`, which change the Access Approvals definition) adds a version with author and time. An item pins the version current at its import's rule time ("items in flight keep their version"). Role grants live on the roles, not in the definition: a grant change applies immediately, also to items in flight, and is audited in Activity, not in the version history |
+| **Recipient group** | replay state `groups[id]` = `{ id, name, description, members: [{ name, email, gpn? }], by, at, eventId? }`, set whole by `group_upsert`, removed by `group_remove { id }`. Groups are our own distribution lists, built in Settings \u203a People from the HR directory; an account picks them in the account panel as `{ group: id }` in its hand-set list. A list row whose e-mail is empty and whose `person` equals a group name (case-insensitive) expands to the group too. Expansion happens in `resolveRecipients` (de-duplicated by e-mail, `groups: [{ id, name }]` on the result); a missing or empty group counts as nobody, so the next level applies. Ids match `^[a-z0-9-]+$`, names are unique (case-insensitive), members need a valid e-mail. `group_remove` of a group used by a hand-set override is refused (`group is used by: \u2039labels\u203a`) and replay marks a racing remove `invalid` / `group-in-use`. A member counts as left when a directory exists and neither its GPN nor its e-mail is in it (shown in the card, not removed). Admin only |
 | **Recipient override** | replay state `recipientOverrides[accountKey]` = `{ to: [{ name, email } \\| { group }], label, by, at, eventId }`, set by `recipients_set`, removed by `recipients_reset`. Resolution per account (`core/recipients.js`, first level with a To recipient wins, never merged): set by hand, then the recipient list (source kind `recipient`: rows matching `sourceRef`, else `account` (+ `platform` if the row has one), else `safe`), then the rule (setting `reminderRule`: `off` default, `modifier`, `owner`, `both`; the person comes from the HR directory by GPN: `modifier` = the rotation's `lastModifiedBy`, `owner` = the trailing 6 to 10 digits after `-` or `_` in `sourceRef`; `both` lists the modifier first, de-duplicated by e-mail; `rule` on the result is the kind of the first person found; technical IDs and GPNs missing from the directory match nobody), then nobody (the digest uses the team mailbox). CC rows of the list apply at every level except nobody; a CC-only match counts as nobody |
 | **Alias** | `alias` \u2192 `canonical` account name (joins the same account across tools) |
 | **Source** | `id`, `name`, `kind` (rotation/request/access/recipient/directory), `headers[]`, `mapping` (field \u2192 column), `rowFilter` (optional list of conditions `{ column, op, value }`, op one of `equals`, `not`, `prefix`, `contains`, `is-true`, `is-false`; all must hold; a column missing from the export blocks the import), `dateFormat`, `statusMap` (raw \u2192 normalized), `staleAfterDays` |
@@ -6042,7 +6169,7 @@ Default roles (editable): **Social Media Lead** (all types, all platforms), **Se
   stamps/_bootstrap.json              first admins { "admins": [{ email, from?, until? }] }, written by the site owner
 ```
 
-Event: `{ id, type, at, by, payload, actor? }`. `actor` is written only by agents (the MCP server in `mcp/`): `{ kind: "agent", name, for }`, `for` being the id of the person the agent acts for. `by` then reads `<agent name> (for <person name>)`. The field is informational; who counts is decided by the stamp's sign-in, as for every event. Types: `workspace_initialized` (payload `{}`, written as the first event into a folder without event files; in stamp mode a marker only, it grants nothing), `settings_set`, `workflow_upsert` (payload = a workflow definition; a new version), `source_upsert`, `source_remove`, `person_upsert`, `person_remove`, `role_upsert`, `role_remove`, `alias_set`, `alias_remove`, `recipients_set` (payload `{ accountKey, to: [{ name, email } | { group }], label }`; replaces the account's hand-set reminder recipients, e-mails stored lower-case; admin only), `recipients_reset` (payload `{ accountKey }`; deletes the hand-set entry so the list applies again; admin only), `note_added`, `item_assigned`, `decision_recorded`, `approval_requested` (sent to the Power Automate approval flow), `approval_completed` (written by that flow), `reminder_sent` (the send log of the rotation-reminder flow, payload `{ kind: "team" | "held", group, to[], cc[], itemKeys[] }`; valid only from a flow account or in demo mode, never a command: `execute` refuses it; it sets Last reminded on its items).
+Event: `{ id, type, at, by, payload, actor? }`. `actor` is written only by agents (the MCP server in `mcp/`): `{ kind: "agent", name, for }`, `for` being the id of the person the agent acts for. `by` then reads `<agent name> (for <person name>)`. The field is informational; who counts is decided by the stamp's sign-in, as for every event. Types: `workspace_initialized` (payload `{}`, written as the first event into a folder without event files; in stamp mode a marker only, it grants nothing), `settings_set`, `workflow_upsert` (payload = a workflow definition; a new version), `source_upsert`, `source_remove`, `person_upsert`, `person_remove`, `role_upsert`, `role_remove`, `alias_set`, `alias_remove`, `recipients_set` (payload `{ accountKey, to: [{ name, email } | { group }], label }`; replaces the account's hand-set reminder recipients, e-mails stored lower-case; admin only), `recipients_reset` (payload `{ accountKey }`; deletes the hand-set entry so the list applies again; admin only), `group_upsert` (payload `{ id, name, description, members }`; admin only), `group_remove` (payload `{ id }`; admin only; invalid with `group-in-use` while an override uses it), `note_added`, `item_assigned`, `decision_recorded`, `approval_requested` (sent to the Power Automate approval flow), `approval_completed` (written by that flow), `reminder_sent` (the send log of the rotation-reminder flow, payload `{ kind: "team" | "held", group, to[], cc[], itemKeys[] }`; valid only from a flow account or in demo mode, never a command: `execute` refuses it; it sets Last reminded on its items).
 
 Import snapshot: `{ id, sourceId, sourceName, kind, importedAt, importedBy, fileName, rowCount, records[] }`.
 
@@ -6105,7 +6232,7 @@ An identity holds `email` (trimmed, lower-cased), `personId` (the person whose e
 | `assign` `{ itemKey, personId }` (`\''` = nobody) | person | `item_assigned` | `only people may do this`, `unknown person` |
 | `send_to_flow` `{ itemKey }` | person | `approval_requested` (request fields, approver e-mails, required approvals) | `only people may do this`, `already sent to approvers`, `no approver email found` |
 | `import` `{ snapshot, source? }` | person (admin when `source` is set) | an import snapshot, plus `source_upsert` when the mapping changed | `only people may do this`, `only admins may change the configuration`, `unknown source`, `import has no records` |
-| configuration: `workspace_initialized`, `settings_set { key, value }`, `workflow_upsert { \u2026definition }`, `source_upsert`/`source_remove`, `person_upsert`/`person_remove`, `role_upsert`/`role_remove`, `alias_set`/`alias_remove`, `recipients_set { accountKey, to, label }`/`recipients_reset { accountKey }` | admin person | the same-named event (payload = the command without `type`) | agents/flows refused; `only admins may change the configuration`; `the admin role is built-in`; `a person holding a role needs an e-mail address`; `each recipient needs an e-mail address or a group`; definition errors |
+| configuration: `workspace_initialized`, `settings_set { key, value }`, `workflow_upsert { \u2026definition }`, `source_upsert`/`source_remove`, `person_upsert`/`person_remove`, `role_upsert`/`role_remove`, `alias_set`/`alias_remove`, `recipients_set { accountKey, to, label }`/`recipients_reset { accountKey }`, `group_upsert { id, name, description, members }`/`group_remove { id }` | admin person | the same-named event (payload = the command without `type`) | agents/flows refused; `only admins may change the configuration`; `the admin role is built-in`; `a person holding a role needs an e-mail address`; `each recipient needs an e-mail address or a group`; `each member needs an e-mail address`; `a group with this name exists`; `group is used by: \u2039labels\u203a`; definition errors |
 
 The admin check mirrors replay at `now`: demo always passes; a person holding `admin`, a bootstrap e-mail valid now, the author-mode bootstrap e-mail; an empty workspace (no people yet, no person behind the actor) passes so its first record can be written. The UI passes "You are" as the actor; in list mode the configuration check uses the signed-in SharePoint account instead.
 
@@ -10871,6 +10998,7 @@ demo.brand.news,SM-101-a,,Jonas Frei,jonas.frei@example.com,To
 ,SM-102-a,,Nora Vogel,nora.vogel@example.com,To
 demo.brand.global,SM-101-a,PasswordWallet-linkedin.com-41000003,Paul Lang,paul.lang@example.com,CC
 demo.brand.clips,SM-101-b,,Ben Kunz,,To
+demo.brand.careers,SM-101-b,,Team Brand Channels,,To
 '''
 
 FILES['samples/sample-requests.json'] = '''{

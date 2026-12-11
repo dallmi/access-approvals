@@ -49,7 +49,16 @@ const CONFIG_COMMANDS = {
   alias_set: (p) => (!p.alias || !p.canonical ? 'alias and canonical name are required' : null),
   alias_remove: (p) => (!p.alias ? 'alias is required' : null),
   recipients_set: (p) => (!p.accountKey ? 'account key is required' : !Array.isArray(p.to) || p.to.some(x => !x || !(String(x.group || '').trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lower(x.email)))) ? 'each recipient needs an e-mail address or a group' : null),
-  recipients_reset: (p) => (!p.accountKey ? 'account key is required' : null)
+  recipients_reset: (p) => (!p.accountKey ? 'account key is required' : null),
+  group_upsert: (p, c) => (!/^[a-z0-9-]+$/.test(String(p.id || '')) ? 'group needs an id (lower-case letters, digits, hyphens)'
+    : !String(p.name || '').trim() ? 'group needs a name'
+    : !Array.isArray(p.members) || p.members.some(x => !x || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lower(x.email))) ? 'each member needs an e-mail address'
+    : Object.values((c && c.groups) || {}).some(g => g.id !== p.id && lower(g.name) === lower(p.name)) ? 'a group with this name exists' : null),
+  group_remove: (p, c) => {
+    if (!p.id) return 'group id is required';
+    const used = Object.values((c && c.recipientOverrides) || {}).filter(o => (o.to || []).some(x => x.group === p.id));
+    return used.length ? 'group is used by: ' + used.map(o => o.label || 'an account').join(', ') : null;
+  }
 };
 
 // May this actor write configuration? Mirrors replay's rule at `now`: admin role, bootstrap e-mail, or the

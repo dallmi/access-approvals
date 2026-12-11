@@ -63,7 +63,7 @@ const KINDS = {
     ['division', 'Division', 'text', ['division', 'divisiondesc']]
   ]}
 };
-const REQUIRED = { rotation: [['account'], ['lastRotated', 'nextDue']], request: [['account'], ['status']], access: [['person'], ['account']], recipient: [['sourceRef', 'account', 'safe'], ['email']], directory: [['gpn'], ['email']] };
+const REQUIRED = { rotation: [['account'], ['lastRotated', 'nextDue']], request: [['account'], ['status']], access: [['person'], ['account']], recipient: [['sourceRef', 'account', 'safe'], ['email', 'person']], directory: [['gpn'], ['email']] };
 const STATUS_LABEL = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', done: 'Done', other: 'Other' };
 
 const $ = s => document.querySelector(s);

@@ -212,11 +212,11 @@ const log = (...a) => console.log(...a);
     const maps = await e.$$eval('#modal [data-map]', xs => Object.fromEntries(xs.map(s => [s.dataset.map, s.value])));
     must(maps.email === 'E-mail' && maps.account === 'Account' && maps.safe === 'Safe' && maps.person === 'Person' && maps.role === 'Role' && maps.sourceRef === 'Name', 'recipients: auto-mapping: ' + JSON.stringify(maps));
     const mt = await e.$eval('#modal', m => m.innerText);
-    must(/6 records will be imported/.test(mt) && /1 rows skipped/.test(mt), 'recipients: preview reports 1 row skipped: ' + mt.slice(-500));
+    must(/8 records will be imported/.test(mt) && !/rows skipped/.test(mt), 'recipients: preview reports 8 records, none skipped (a person without an e-mail may name a group): ' + mt.slice(-500));
     await e.click('[data-action=wizCommit]'); await e.waitForTimeout(500);
     must(/Recipient list/.test(await e.$eval('main', m => m.innerText)), 'recipients: the source is on the Import tab');
     const imp = await e.evaluate(() => window.__aa.data.imports.filter(i => i.sourceName === 'Recipient list').map(i => ({ kind: i.kind, n: i.records.length })));
-    must(JSON.stringify(imp) === '[{"kind":"recipient","n":6}]', 'recipients: one import of six rows: ' + JSON.stringify(imp));
+    must(JSON.stringify(imp) === '[{"kind":"recipient","n":8}]', 'recipients: one import of eight rows: ' + JSON.stringify(imp));
     await e.close();
   }
   // ---- people directory (HR export): sample import, then 100,000 rows stay usable ----
@@ -292,6 +292,70 @@ const log = (...a) => console.log(...a);
     const back = await e.$eval('#drawer', d => d.innerText);
     must(/from list Recipient list/.test(back) && !/set by hand/.test(back) && /Lena Brandt/.test(back), 'picker: Back to list restores the list chips');
     must(!/✎/.test(await cell('demo.brand.global')), 'picker: no pencil after Back to list');
+    await e.close();
+  }
+  // ---- recipient groups: build in Settings, pick on an account, refuse removal while in use ----
+  {
+    const e = await browser.newPage({ viewport: { width: 1360, height: 900 } }); watch(e, 'demo-groups');
+    await e.goto('file://' + APP + '#golden'); await e.click('[data-action=demo]'); await e.waitForTimeout(300);
+    const imp = async (file, name, kind, map) => {
+      await e.click('nav [data-tab=import]'); await e.setInputFiles('#fileIn', S + file); await e.waitForTimeout(500);
+      await e.fill('[data-wiz=newName]', name);
+      if (kind) { await e.selectOption('[data-wiz=kind]', kind); await e.waitForTimeout(200); }
+      for (const [k, h] of Object.entries(map || {})) await e.selectOption('[data-map=' + k + ']', h);
+      await e.click('[data-action=wizCommit]'); await e.waitForTimeout(500);
+    };
+    await imp('sample-vault-rotations.csv', 'Vault export', null, { account: 'USERNAME', platform: 'ADDRESS', safe: 'SAFE', lastRotated: 'LASTMODIFIEDDATE', nextDue: 'RotationTargetDate', status: 'RotationComplianceStatus', sourceRef: 'NAME (Click to open in CyberArk)', lastModifiedBy: 'LASTMODIFIEDBY' });
+    await imp('sample-reminder-recipients.csv', 'Recipient list', 'recipient');
+    await imp('sample-directory.csv', 'HR directory', 'directory');
+    await e.click('nav [data-tab=settings]');
+    must(/Recipient groups/.test(await e.$eval('main', m => m.innerText)) && /No groups yet/.test(await e.$eval('main', m => m.innerText)), 'groups: the card is in Settings, empty');
+    await e.click('[data-action=editGroup]:has-text("New group")'); await e.waitForTimeout(200);
+    await e.fill('#gr-n', 'Team Brand Channels');
+    await e.fill('#gr-d', 'Brand accounts');
+    await e.fill('#grp-input', 'jo');
+    must(!/👥/.test(await e.$eval('#grp-suggest', d => d.innerText)), 'groups: the group editor offers people only');
+    await e.click('#grp-suggest [data-action=grpPick]:has-text("Jonas Frei")'); await e.waitForTimeout(150);
+    await e.fill('#grp-input', 'lena'); await e.keyboard.press('Enter'); await e.waitForTimeout(150);
+    must((await e.$$eval('#grp-chips .chip', cs => cs.length)) === 2, 'groups: two member chips');
+    await e.click('[data-action=saveGroup]'); await e.waitForTimeout(300);
+    const card = await e.$eval('main', m => m.innerText);
+    must(/Team Brand Channels/.test(card) && /2 members/.test(card) && /used by 0 accounts/.test(card), 'groups: the card lists the group: ' + card.slice(card.indexOf('Recipient groups'), card.indexOf('Recipient groups') + 300));
+    must(!/not in the HR directory any more/.test(card), 'groups: nobody has left');
+    must(await e.$eval('[data-action=removeGroup]', b => !b.disabled), 'groups: Remove is enabled while unused');
+    // pick it on an account
+    await e.click('nav [data-tab=rotations]');
+    await e.click('tbody tr:has(td b:text-is("demo.brand.global"))'); await e.waitForTimeout(250);
+    await e.fill('#rcpt-input', 'team brand');
+    const sg = await e.$eval('#rcpt-suggest', d => d.innerText);
+    must(/GROUPS/i.test(sg) && /Team Brand Channels/.test(sg) && /2 members/.test(sg), 'groups: the account picker lists the group: ' + sg);
+    await e.click('#rcpt-suggest [data-action=rcptPick]:has-text("Team Brand Channels")'); await e.waitForTimeout(300);
+    const chip = await e.$eval('#drawer .field:not(.ro) .chip.grp', c => ({ t: c.innerText.replace(/×/, '').trim(), title: c.title }));
+    must(/👥 Team Brand Channels · 2/.test(chip.t) && /Jonas Frei/.test(chip.title) && /Lena Brandt/.test(chip.title), 'groups: group chip with members on hover: ' + JSON.stringify(chip));
+    // an edit keeps the group: add a person next to it
+    await e.fill('#rcpt-input', 'mia'); await e.click('#rcpt-suggest [data-action=rcptPick]:has-text("Mia")'); await e.waitForTimeout(300);
+    const to = await e.evaluate(() => { const ev = window.__aa.data.events.filter(x => x.type === 'recipients_set').pop(); return ev.payload.to; });
+    must(to.length === 3 && to[0].email && to[1].group === 'team-brand-channels' && to[2].email, 'groups: the list started the edit (Lena); adding a person keeps the hand-set group as an entry, not flattened: ' + JSON.stringify(to));
+    await e.click('#drawer .chip:has-text("Mia") .x'); await e.waitForTimeout(300);
+    const to2 = await e.evaluate(() => window.__aa.data.events.filter(x => x.type === 'recipients_set').pop().payload.to);
+    must(to2.length === 2 && to2[1].group === 'team-brand-channels', 'groups: removing a person from a hand-set list keeps the group: ' + JSON.stringify(to2));
+    await e.click('#drawer .chip.grp .x'); await e.waitForTimeout(300);
+    const to3 = await e.evaluate(() => window.__aa.data.events.filter(x => x.type === 'recipients_set').pop().payload.to);
+    must(to3.length === 1 && to3[0].email, 'groups: removing the group chip removes only that entry: ' + JSON.stringify(to3));
+    await e.fill('#rcpt-input', 'team brand'); await e.click('#rcpt-suggest [data-action=rcptPick]:has-text("Team Brand Channels")'); await e.waitForTimeout(300);
+    // the group is in use: Remove is disabled with a tooltip
+    await e.click('nav [data-tab=settings]');
+    const rm = await e.$eval('[data-action=removeGroup]', b => ({ off: b.disabled, tip: b.parentElement.title }));
+    must(rm.off && rm.tip === 'Used by 1 account', 'groups: Remove disabled while in use: ' + JSON.stringify(rm));
+    must(/used by 1 account/.test(await e.$eval('main', m => m.innerText)), 'groups: the card counts the use');
+    // reset the account, then remove the group
+    await e.click('nav [data-tab=rotations]');
+    await e.click('tbody tr:has(td b:text-is("demo.brand.global"))'); await e.waitForTimeout(250);
+    await e.click('[data-action=rcptReset]'); await e.waitForTimeout(300);
+    await e.click('nav [data-tab=settings]');
+    await e.click('[data-action=removeGroup]'); await e.waitForTimeout(300);
+    must(/No groups yet/.test(await e.$eval('main', m => m.innerText)), 'groups: the group is gone after the reset');
+    must(await e.evaluate(() => window.__aa.data.events.some(x => x.type === 'group_remove')), 'groups: group_remove written');
     await e.close();
   }
   {

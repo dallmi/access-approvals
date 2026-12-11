@@ -15,6 +15,19 @@ export function cleanRecipientEntries(to) {
   return out;
 }
 
+// Group members: valid addresses (normalised), de-duplicated by e-mail; the GPN is kept when given.
+export function cleanGroupMembers(members) {
+  const seen = new Set(), out = [];
+  for (const x of Array.isArray(members) ? members : []) {
+    const email = normEmail(x && x.email);
+    if (!emailOk(email) || seen.has(email)) continue;
+    seen.add(email);
+    const gpn = String(x.gpn == null ? '' : x.gpn).trim();
+    out.push({ name: String(x.name || '').trim(), email, ...(gpn ? { gpn } : {}) });
+  }
+  return out;
+}
+
 // De-duplicated by e-mail, first name kept.
 function uniqueByEmail(rows) {
   const seen = new Set(), out = [];
@@ -37,7 +50,9 @@ export function listRecipientsFor(v, item) {
   const bySafe = safe ? rows.filter(r => norm(r.safe) === safe) : [];
   const hit = byRef.length ? byRef : byAccount.length ? byAccount : bySafe;
   const pick = role => uniqueByEmail(hit.filter(r => r.role === role).map(r => ({ name: r.person, email: r.email })));
-  return { to: pick('To'), cc: pick('CC') };
+  // To rows without an e-mail whose person may name a group (resolved in resolveRecipients, which knows the groups)
+  const groupNames = [...new Set(hit.filter(r => r.role === 'To' && !r.email && r.person).map(r => r.person))];
+  return { to: pick('To'), cc: pick('CC'), groupNames };
 }
 
 // Owner GPN: trailing digits after '-' or '_' at the end of the vault object name (the key form comes from gpnKey).
@@ -58,17 +73,33 @@ function ruleRecipients(c, v, item) {
   const to = uniqueByEmail(found);
   return to.length ? { to, via: 'rule', rule: found[0].kind } : { to: [], via: 'none' };
 }
-// Groups (Task 8) are not wired yet.
-const expandEntries = entries => uniqueByEmail(entries.filter(x => x.email));
+// Groups: { group: id } entries become the members of the group (a missing group adds nothing); the result is
+// de-duplicated by e-mail and `groups` lists the groups that were found.
+function expandEntries(c, entries) {
+  const groups = [], rows = [], known = (c && c.groups) || {};
+  for (const x of entries) {
+    if (x.group) {
+      const g = known[x.group];
+      if (g && !groups.some(y => y.id === g.id)) { groups.push({ id: g.id, name: g.name }); rows.push(...(g.members || [])); }
+    } else if (x.email) rows.push(x);
+  }
+  return { to: uniqueByEmail(rows), groups };
+}
+const groupByName = (c, name) => Object.values((c && c.groups) || {}).find(g => norm(g.name) === norm(name));
 
 export function resolveRecipients(c, v, item) {
   const list = listRecipientsFor(v, item);
   const hand = c && c.recipientOverrides ? c.recipientOverrides[item.accountKey] : null;
-  if (hand) return { to: expandEntries(hand.to), cc: list.cc, via: 'hand', setBy: hand.by, setAt: hand.at };
-  if (list.to.length) return { to: list.to, cc: list.cc, via: 'list' };
+  if (hand) {
+    const r = expandEntries(c, hand.to);
+    // a hand-set empty list is deliberate (nobody); entries that expand to nobody (a missing group) fall through
+    if (r.to.length || !hand.to.length) return { to: r.to, cc: list.cc, via: 'hand', groups: r.groups, setBy: hand.by, setAt: hand.at };
+  }
+  const fromList = expandEntries(c, [...list.to, ...list.groupNames.map(n => groupByName(c, n)).filter(Boolean).map(g => ({ group: g.id }))]);
+  if (fromList.to.length) return { to: fromList.to, cc: list.cc, via: 'list', groups: fromList.groups };
   const rule = ruleRecipients(c, v, item);
-  if (rule.to.length) return { to: rule.to, cc: list.cc, via: 'rule', rule: rule.rule };
-  return { to: [], cc: [], via: 'none' };
+  if (rule.to.length) return { to: rule.to, cc: list.cc, via: 'rule', rule: rule.rule, groups: [] };
+  return { to: [], cc: [], via: 'none', groups: [] };
 }
 
 // ---- people picker (account panel) ----
@@ -105,16 +136,18 @@ export function pickerPeople(c, v) {
     const email = normEmail(p.email);
     if (emailOk(email) && !byEmail.has(email)) add({ email, name: p.name || email, from: 'person' });
   }
+  for (const g of Object.values((c && c.groups) || {})) out.push({ group: g.id, name: g.name, count: (g.members || []).length, from: 'group' });
   pickerCache.set(v, { c, out });
   return out;
 }
 
-// Case-insensitive substring on name, e-mail and GPN; name-prefix matches first, then by name (code-point order).
+// Case-insensitive substring on name, e-mail and GPN; groups first, then name-prefix matches, then by name (code-point order).
 export function searchPeople(entries, query, limit = 8) {
   const q = String(query == null ? '' : query).trim().toLowerCase();
   if (q.length < 2) return [];
   const hits = (entries || []).filter(e => [e.name, e.email, e.gpn].some(f => String(f == null ? '' : f).toLowerCase().includes(q)));
   const pre = e => (String(e.name || '').toLowerCase().startsWith(q) ? 0 : 1);
-  hits.sort((a, b) => pre(a) - pre(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const grp = e => (e.group ? 0 : 1);
+  hits.sort((a, b) => grp(a) - grp(b) || pre(a) - pre(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   return hits.slice(0, limit);
 }

@@ -249,41 +249,54 @@ const recipientsCell = i => {
   return `<span class="av-stack">${r.to.slice(0, 3).map(avatar).join('')}</span>${r.to.length > 3 ? ` <span class="muted small" title="${esc(r.to.slice(3).map(personLabel).join(', '))}">+${r.to.length - 3}</span>` : ''}${hand}`;
 };
 const RCPT_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-const rcptMeta = e => e.from === 'directory' && (e.rank || e.division) ? [e.rank, e.division].filter(Boolean).join(' · ') : e.from === 'person' ? 'Tool person' : e.count ? `List: ${e.count} account${e.count > 1 ? 's' : ''}` : '';
+const rcptMeta = e => e.group ? `${e.count} member${e.count === 1 ? '' : 's'}` : e.from === 'directory' && (e.rank || e.division) ? [e.rank, e.division].filter(Boolean).join(' · ') : e.from === 'person' ? 'Tool person' : e.count ? `List: ${e.count} account${e.count > 1 ? 's' : ''}` : '';
+// one picker, two homes: the account panel (people and groups, state ui.rcpt) and the group editor (people only, state ui.grp)
+const PICKERS = {
+  'rcpt-input': { st: () => ui.rcpt, box: '#rcpt-suggest', groups: true, chosen: () => rcptChosen(rcptCurrent()), add: e => rcptAdd(e), last: async () => { const to = rcptCurrent(); if (to.length) await rcptSave(to.slice(0, -1)); } },
+  'grp-input': { st: () => ui.grp, box: '#grp-suggest', groups: false, chosen: () => rcptChosen(ui.grp.members), add: async e => grpAdd(e), last: async () => { if (ui.grp.members.length) { ui.grp.members.pop(); grpDraw(); } } }
+};
+const rcptChosen = es => new Set(es.map(x => (x.group ? 'g:' + x.group : x.email)));
 // suggestions for the typed text (people not yet chosen), plus "Use ‹address›" for a full unknown e-mail
-function rcptHits(chosen) {
-  const q = ui.rcpt.q.trim(), all = pickerPeople(cfg, view);
-  const hits = searchPeople(all.filter(e => !chosen.has(e.email)), q);
+function rcptHits(pk) {
+  const q = pk.st().q.trim(), all = pickerPeople(cfg, view), chosen = pk.chosen();
+  const hits = searchPeople(all.filter(e => (pk.groups || !e.group) && !chosen.has(e.group ? 'g:' + e.group : e.email)), q);
   const mail = normEmail(q);
   if (RCPT_RE.test(q) && !chosen.has(mail) && !all.some(e => e.email === mail)) hits.push({ email: mail, name: mail, from: 'typed' });
   return hits;
 }
-function rcptSuggestHTML(chosen) {
-  const q = ui.rcpt.q.trim();
-  ui.rcpt.hits = q.length >= 2 ? rcptHits(chosen) : [];
+function rcptSuggestHTML(pk) {
+  const st = pk.st(), q = st.q.trim();
+  st.hits = q.length >= 2 ? rcptHits(pk) : [];
   if (q.length < 2) return '';
-  ui.rcpt.hl = Math.min(ui.rcpt.hl, Math.max(ui.rcpt.hits.length - 1, 0));
-  if (!ui.rcpt.hits.length) return '<div class="suggest"><div class="sg muted">No match in the people lists. Type a full e-mail address.</div></div>';
-  return `<div class="suggest">${ui.rcpt.hits.map((e, n) => `<div class="sg ${n === ui.rcpt.hl ? 'hl' : ''}" data-action="rcptPick" data-i="${n}">`
+  st.hl = Math.min(st.hl, Math.max(st.hits.length - 1, 0));
+  if (!st.hits.length) return '<div class="suggest"><div class="sg muted">No match in the people lists. Type a full e-mail address.</div></div>';
+  const anyGroup = st.hits.some(e => e.group);
+  return `<div class="suggest">${st.hits.map((e, n) => (anyGroup && n === 0 ? '<div class="sgh">Groups</div>' : anyGroup && !e.group && st.hits[n - 1].group ? '<div class="sgh">People</div>' : '') + `<div class="sg ${n === st.hl ? 'hl' : ''}" data-action="${pk.groups ? 'rcptPick' : 'grpPick'}" data-i="${n}">`
     + (e.from === 'typed' ? `<span class="av box">@</span><span><div class="n">Use “${esc(e.email)}”</div><div class="e">not in any list yet</div></span>`
+      : e.group ? `<span class="av">👥</span><span><div class="n">${esc(e.name)}</div></span><span class="why">${esc(rcptMeta(e))}</span>`
       : `${avatar(e)}<span><div class="n">${esc(e.name)}</div><div class="e">${esc(e.email)}</div></span><span class="why">${esc(rcptMeta(e))}</span>`) + '</div>').join('')}</div>`;
 }
+// The entries of the account panel: a hand-set list as stored (people and groups, so an edit keeps the groups);
+// anything else starts from the resolved people.
+const rcptEntries = (it, r) => (r.via === 'hand' && cfg.recipientOverrides[it.accountKey] ? cfg.recipientOverrides[it.accountKey].to : r.to);
+const groupChip = (id, x) => { const g = cfg.groups[id];
+  return `<span class="chip grp" title="${esc(g ? (g.members.map(m => m.name || m.email).join('\n') || 'no members') : 'This group no longer exists')}">👥 ${esc(g ? g.name : id)}${g ? ` · ${g.members.length}` : ' (missing)'}${x ? `<span class="x" title="Remove" data-action="rcptRemove" data-group="${esc(id)}">×</span>` : ''}</span>`; };
 // "Reminder to" section of a rotation's account panel
 function rcptSection(it) {
   if (!ui.rcpt || ui.rcpt.key !== it.key) ui.rcpt = { key: it.key, q: '', hl: 0, hits: [] };
-  const r = resolveRecipients(cfg, view, it), admin = canConfigure(), chosen = new Set(r.to.map(x => x.email));
-  const chip = (p, x) => `<span class="chip">${avatar(p)}${esc(p.name || p.email)}${x ? `<span class="x" title="Remove" data-action="rcptRemove" data-email="${esc(p.email)}">×</span>` : ''}</span>`;
+  const r = resolveRecipients(cfg, view, it), admin = canConfigure(), entries = rcptEntries(it, r), chosen = new Set(r.to.map(x => x.email));
+  const chip = (p, x) => p.group ? groupChip(p.group, x) : `<span class="chip">${avatar(p)}${esc(p.name || p.email)}${x ? `<span class="x" title="Remove" data-action="rcptRemove" data-email="${esc(p.email)}">×</span>` : ''}</span>`;
   const row = r.to.find(x => x.email) && view.recipients.find(x => x.role === 'To' && chosen.has(normEmail(x.email)));
   const src = row && (view.sources.find(x => x.src.id === row.sourceId) || {}).src;
   const line = r.via === 'hand' ? `<span class="src hand">✎ set by hand by ${esc(r.setBy || 'unknown')}, ${fmtTs(r.setAt)}</span>${admin ? ' <button class="btn link" data-action="rcptReset">Back to list</button>' : ''}`
-    : r.via === 'list' ? `<span class="src">from list ${esc(src ? src.name : 'Recipient list')}, imported ${fmtDate(row && row.importedAt)}</span>`
+    : r.via === 'list' ? `<span class="src">from list ${esc(src ? src.name : 'Recipient list')}, imported ${fmtDate(row ? row.importedAt : (view.recipients[0] || {}).importedAt)}</span>`
     : r.via === 'rule' ? `<span class="src">via rule: ${r.rule === 'owner' ? 'owner' : 'last modifier'}</span>`
     : '<span class="src">no person found: goes to the team mailbox</span>';
   const ccs = [cfg.settings.reminderTeamMailbox, ...r.cc.map(x => x.email)].filter(Boolean);
   const last = [...cfg.reminders].reverse().find(x => x.kind !== 'test' && (x.itemKeys || []).includes(it.key));
   return `<h4>Reminder to ${line}</h4>
-    <div class="field">${r.to.map(p => chip(p, admin)).join('')}${r.to.length || !admin ? '' : '<span class="muted small">nobody yet</span>'}
-      ${admin ? `<input id="rcpt-input" type="text" value="${esc(ui.rcpt.q)}" placeholder="Add a name or e-mail" autocomplete="off"><div id="rcpt-suggest">${rcptSuggestHTML(chosen)}</div>` : ''}</div>
+    <div class="field">${entries.map(p => chip(p, admin)).join('')}${entries.length || !admin ? '' : '<span class="muted small">nobody yet</span>'}
+      ${admin ? `<input id="rcpt-input" type="text" value="${esc(ui.rcpt.q)}" placeholder="Add a name, group or e-mail" autocomplete="off"><div id="rcpt-suggest">${rcptSuggestHTML(PICKERS['rcpt-input'])}</div>` : ''}</div>
     <h4>Copy (CC)</h4><div class="field ro">${ccs.length ? ccs.map(m => `<span class="chip cc">${esc(m)}</span>`).join('') : '<span class="muted small">none</span>'}</div>
     <h4>Last reminded</h4><div class="muted small">${last ? `${fmtTs(last.at)} · to ${esc(list(last.to).join(', ') || '—')}${list(last.cc).length ? ' · cc ' + esc(list(last.cc).join(', ')) : ''}` : 'not yet'}</div>`;
 }
@@ -293,8 +306,62 @@ async function rcptSave(to) {
   const r = await run({ type: 'recipients_set', accountKey: it.accountKey, to, label: it.accountName });
   if (!r.error) { toast('Recipients saved'); const el = $('#rcpt-input'); if (el) el.focus(); }
 }
-const rcptCurrent = () => { const it = view.byKey.get(ui.drawer); return it ? resolveRecipients(cfg, view, it).to : []; };
-const rcptAdd = e => rcptSave([...rcptCurrent(), { name: e.name, email: e.email }]);
+const rcptCurrent = () => { const it = view.byKey.get(ui.drawer); return it ? rcptEntries(it, resolveRecipients(cfg, view, it)) : []; };
+const rcptAdd = e => rcptSave([...rcptCurrent(), e.group ? { group: e.group } : { name: e.name, email: e.email }]);
+
+/* ---------- recipient groups (Settings › People): named sets of people, built from the HR directory ---------- */
+const groupUse = id => Object.values(cfg.recipientOverrides).filter(o => (o.to || []).some(x => x.group === id)).length;
+// members that left: a directory exists and neither the GPN nor the e-mail is in it
+function leftMembers(members) {
+  const dir = directoryOf(view); if (!dir.size) return [];
+  const mails = new Set([...dir.values()].map(p => normEmail(p.email)));
+  return members.filter(m => !(gpnKey(m.gpn) && dir.has(gpnKey(m.gpn))) && !mails.has(normEmail(m.email)));
+}
+function vGroups() {
+  const gs = Object.values(cfg.groups).sort(byName);
+  const rows = gs.map(g => {
+    const used = groupUse(g.id), left = leftMembers(g.members).length;
+    return `<tr><td><b>${esc(g.name)}</b>${g.description ? `<br><span class="muted small">${esc(g.description)}</span>` : ''}${left ? `<br><span class="src hand">${left} member${left === 1 ? '' : 's'} not in the HR directory any more</span>` : ''}</td>
+      <td><span class="av-stack">${g.members.slice(0, 5).map(avatar).join('')}</span>${g.members.length > 5 ? ` <span class="muted small">+${g.members.length - 5}</span>` : ''}</td>
+      <td>${g.members.length} member${g.members.length === 1 ? '' : 's'}</td><td>used by ${used} account${used === 1 ? '' : 's'}</td>
+      <td style="white-space:nowrap"><button class="btn sm" data-action="editGroup" data-id="${esc(g.id)}">Edit</button> <span ${used ? `title="Used by ${used} account${used === 1 ? '' : 's'}"` : ''}><button class="btn sm" data-action="removeGroup" data-id="${esc(g.id)}" ${used ? 'disabled' : ''}>Remove</button></span></td></tr>`;
+  }).join('');
+  return `<div class="card"><h2>Recipient groups <button class="btn sm primary" data-action="editGroup">New group</button></h2>
+    ${gs.length ? `<table><thead><tr><th>Group</th><th></th><th>Members</th><th>Use</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted small">No groups yet. A group is a named set of people from the HR directory that can be picked as a reminder recipient.</p>'}
+    <p class="hint" style="margin-top:.5rem">Changing a group changes the reminders of every account that uses it, from the next digest on. Groups are edited here; on an account you only pick them.</p></div>`;
+}
+function editGroup(id) {
+  const g = cfg.groups[id];
+  ui.grp = { id: id || '', name: g ? g.name : '', description: g ? g.description : '', members: g ? g.members.map(m => ({ ...m })) : [], q: '', hl: 0, hits: [] };
+  openModal(`<h3>${id ? 'Edit group' : 'New group'}</h3><div class="form">
+    <label for="gr-n">Name</label><input id="gr-n" type="text" value="${esc(ui.grp.name)}">
+    <label for="gr-d">Description</label><input id="gr-d" type="text" value="${esc(ui.grp.description)}">
+    <label>Members</label><div class="field" id="grp-field"></div>
+  </div><div class="actions"><button class="btn" data-action="modalNo">Cancel</button><button class="btn primary" data-action="saveGroup">Save</button></div>`);
+  grpDraw();
+}
+// the member chips and the input; the input keeps its focus because only the chips are redrawn
+function grpDraw() {
+  const f = $('#grp-field'); if (!f) return;
+  const q = ui.grp.q, had = !!$('#grp-input');
+  const chips = ui.grp.members.map(m => `<span class="chip">${avatar(m)}${esc(m.name || m.email)}<span class="x" title="Remove" data-action="grpRemove" data-email="${esc(m.email)}">×</span></span>`).join('') || '<span class="muted small">nobody yet</span>';
+  if (!had) f.innerHTML = `<span id="grp-chips"></span><input id="grp-input" type="text" value="${esc(q)}" placeholder="Add a name or e-mail" autocomplete="off"><div id="grp-suggest"></div>`;
+  $('#grp-chips').innerHTML = chips;
+  $('#grp-suggest').innerHTML = rcptSuggestHTML(PICKERS['grp-input']);
+  const el = $('#grp-input'); if (el) { if (el.value !== q) el.value = q; el.focus(); }
+}
+function grpAdd(e) {
+  const dir = directoryOf(view), hit = e.gpn ? e : [...dir.values()].find(p => normEmail(p.email) === e.email);
+  ui.grp.members.push({ name: e.from === 'typed' ? '' : e.name, email: e.email, ...(hit && hit.gpn ? { gpn: String(hit.gpn) } : {}) });
+  ui.grp.q = ''; ui.grp.hl = 0; grpDraw();
+}
+async function saveGroup() {
+  const g = ui.grp, name = $('#gr-n').value.trim();
+  if (!name) { toast('Name is required'); return; }
+  const id = g.id || (() => { const base = slug(name); return cfg.groups[base] ? base + '-' + uid().slice(0, 4) : base; })();
+  const r = await run({ type: 'group_upsert', id, name, description: $('#gr-d').value.trim(), members: g.members });
+  if (!r.error) { closeModal(); ui.grp = null; toast('Group saved'); }
+}
 
 /* ---------- rotations ---------- */
 const ROT_COLS = [
@@ -447,6 +514,8 @@ function describeEvent(e) {
     case 'alias_set': return `set alias ${p.alias} → ${p.canonical}`;
     case 'recipients_set': return `set the reminder recipients of ${p.label || p.accountKey}: ${(p.to || []).map(x => x.group ? 'group ' + x.group : x.name || x.email).join(', ') || 'nobody'}`;
     case 'recipients_reset': return `reset the reminder recipients of ${p.label || p.accountKey} to the list`;
+    case 'group_upsert': return `saved recipient group ${p.name} (${list(p.members).length} members)`;
+    case 'group_remove': return `removed a recipient group`;
     case 'alias_remove': return `removed alias ${p.alias}`;
     default: return e.type;
   }
@@ -524,6 +593,7 @@ function vGeneral() {
       ${roles.length ? `<table><thead><tr><th>Role</th><th>Request types</th><th>Platforms</th><th class="num">People</th><th></th></tr></thead><tbody>${roles.map(r => { const g = grantOf(r, AA, 'decide'); return `<tr><td><b>${esc(r.name)}</b>${r.builtIn ? ' <span class="tag">Built-in</span>' : ''}<br><span class="muted small">${esc(r.description || '')}</span></td>${g ? `<td>${matchTags(g.match && g.match.requestType)}</td><td>${matchTags(g.match && g.match.platform)}</td>` : '<td colspan="2"><span class="muted small">no Access Approvals grant</span></td>'}<td class="num">${people.filter(p => (p.roles || []).includes(r.id)).length}</td><td>${r.builtIn ? '' : `<button class="btn sm" data-action="editRole" data-id="${esc(r.id)}">Edit</button>`}</td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">No roles.</div>'}
       <p class="hint" style="margin-top:.5rem">A request can be approved by anyone holding a role whose request types and platforms both match it. Nobody can approve a request for themselves. All grants per workflow stage: Settings › Workflows.</p></div>
   </div>
+  ${vGroups()}
   <div class="grid2">
     <div class="card"><h2>Rules and thresholds</h2>
       <div class="form">
@@ -1030,7 +1100,12 @@ document.addEventListener('click', async e => {
       case 'open': renderDrawer(a.dataset.key); break;
       case 'closeDrawer': closeDrawer(); break;
       case 'rcptPick': { const h = ui.rcpt.hits[+a.dataset.i]; if (h) await rcptAdd(h); break; }
-      case 'rcptRemove': await rcptSave(rcptCurrent().filter(x => x.email !== a.dataset.email)); break;
+      case 'rcptRemove': await rcptSave(rcptCurrent().filter(x => (a.dataset.group ? x.group !== a.dataset.group : x.email !== a.dataset.email))); break;
+      case 'grpPick': { const h = ui.grp.hits[+a.dataset.i]; if (h) grpAdd(h); break; }
+      case 'grpRemove': ui.grp.members = ui.grp.members.filter(m => m.email !== a.dataset.email); grpDraw(); break;
+      case 'editGroup': editGroup(a.dataset.id); break;
+      case 'saveGroup': await saveGroup(); break;
+      case 'removeGroup': if (!(await run({ type: 'group_remove', id: a.dataset.id })).error) toast('Group removed'); break;
       case 'rcptReset': { const it = view.byKey.get(ui.drawer); if (it && !(await run({ type: 'recipients_reset', accountKey: it.accountKey })).error) toast('Back to the list'); break; }
       case 'demo': await useStore(new DemoStore()); break;
       case 'connect': { const h = await window.showDirectoryPicker({ id: 'access-approvals', mode: 'readwrite' }); await openFolder(h); break; }
@@ -1127,23 +1202,22 @@ document.addEventListener('click', e => {
   renderView();
 });
 document.addEventListener('input', e => {
-  if (e.target.id === 'rcpt-input') {
-    ui.rcpt.q = e.target.value; ui.rcpt.hl = 0;
-    $('#rcpt-suggest').innerHTML = rcptSuggestHTML(new Set(rcptCurrent().map(x => x.email))); return;
-  }
+  const pk = PICKERS[e.target.id];
+  if (pk) { pk.st().q = e.target.value; pk.st().hl = 0; $(pk.box).innerHTML = rcptSuggestHTML(pk); return; }
+  if (ui.grp && e.target.id === 'gr-n') ui.grp.name = e.target.value;
   const f = e.target.dataset.filter;
   if (f) { const [tab, k] = f.split(':'); (ui.f[tab] = ui.f[tab] || {})[k] = e.target.value; renderView(); return; }
   if (wiz && e.target.dataset.rf === 'value') { wiz.rowFilter[+e.target.dataset.i].value = e.target.value; const b = document.querySelector('[data-action="wizCommit"]'); if (b) b.disabled = wizBlocked(); return; }
   if (wiz && e.target.dataset.wiz === 'newName') { wiz.newName = e.target.value; const b = document.querySelector('[data-action="wizCommit"]'); if (b) b.disabled = wizBlocked(); }
 });
 document.addEventListener('keydown', async e => {
-  if (e.target.id !== 'rcpt-input') return;
-  const hits = ui.rcpt.hits, move = d => { e.preventDefault(); if (hits.length) { ui.rcpt.hl = (ui.rcpt.hl + d + hits.length) % hits.length; $('#rcpt-suggest').innerHTML = rcptSuggestHTML(new Set(rcptCurrent().map(x => x.email))); } };
+  const pk = PICKERS[e.target.id]; if (!pk) return;
+  const st = pk.st(), hits = st.hits, move = d => { e.preventDefault(); if (hits.length) { st.hl = (st.hl + d + hits.length) % hits.length; $(pk.box).innerHTML = rcptSuggestHTML(pk); } };
   if (e.key === 'ArrowDown') move(1);
   else if (e.key === 'ArrowUp') move(-1);
-  else if (e.key === 'Enter') { e.preventDefault(); if (hits[ui.rcpt.hl]) await rcptAdd(hits[ui.rcpt.hl]); }
-  else if (e.key === 'Escape') { ui.rcpt.q = ''; e.target.value = ''; $('#rcpt-suggest').innerHTML = ''; }
-  else if (e.key === 'Backspace' && !e.target.value) { const to = rcptCurrent(); if (to.length) await rcptSave(to.slice(0, -1)); }
+  else if (e.key === 'Enter') { e.preventDefault(); if (hits[st.hl]) await pk.add(hits[st.hl]); }
+  else if (e.key === 'Escape') { st.q = ''; e.target.value = ''; $(pk.box).innerHTML = ''; }
+  else if (e.key === 'Backspace' && !e.target.value) await pk.last();
 });
 document.addEventListener('change', async e => {
   const t = e.target, ch = t.dataset.change;

@@ -54,8 +54,10 @@ export function deriveAccess(c, imports, now) {
     if (src.kind === 'recipient') {
       recordList(latest).forEach(r => {
         const email = normEmail(r.email);
-        if (!EMAIL_RE.test(email)) return;
-        out.recipients.push({ key: itemKey(c, src, r), sourceId: src.id, importedAt: latest.importedAt, sourceRef: String(r.sourceRef || '').trim(), account: String(r.account || '').trim(), accountKey: r.account ? accountKey(c, r.account, r.platform) : '', platform: String(r.platform || '').trim(), safe: String(r.safe || '').trim(), person: String(r.person || '').trim(), email, role: roleOf(r.role) });
+        const person = String(r.person || '').trim();
+        // a row without a valid e-mail stays when it names a person: it may name a group (resolved with the groups)
+        if (!EMAIL_RE.test(email) && !person) return;
+        out.recipients.push({ key: itemKey(c, src, r), sourceId: src.id, importedAt: latest.importedAt, sourceRef: String(r.sourceRef || '').trim(), account: String(r.account || '').trim(), accountKey: r.account ? accountKey(c, r.account, r.platform) : '', platform: String(r.platform || '').trim(), safe: String(r.safe || '').trim(), person, email: EMAIL_RE.test(email) ? email : '', role: roleOf(r.role) });
       });
       continue;
     }
