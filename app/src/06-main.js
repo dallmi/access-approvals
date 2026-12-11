@@ -30,7 +30,7 @@ function buildDemo() {
   const rotRecords = accounts.map((a, i) => {
     const due = offsets[i % offsets.length] + Math.floor(rnd() * 4);
     const interval = a.platform === 'X' ? 60 : 90;
-    const r = { account: a.account, platform: a.platform, spokesperson: a.sp, owner: pick(owners), lastRotated: day(due - interval), status: due < 0 ? 'Overdue' : 'Active', sourceRef: 'OBJ-' + (1000 + i) };
+    const r = { account: a.account, platform: a.platform, spokesperson: a.sp, owner: pick(owners), lastRotated: day(Math.min(due - interval, -1)), status: due < 0 ? 'Overdue' : 'Active', sourceRef: 'OBJ-' + (1000 + i) };
     if (i % 4 !== 0) r.nextDue = day(due);
     return r;
   });
@@ -64,6 +64,26 @@ function buildDemo() {
   ev('approval_requested', { itemKey: 'req:portal:REQ-4108', approverEmails: ['anna.keller@example.com', 'marc.weber@example.com', 'lea.brunner@example.com'] }, ts(-1, 9), 'Lea Brunner');
   ev('approval_completed', { itemKey: 'req:portal:REQ-4108', outcome: 'approved', responses: [{ name: 'Marc Weber', email: 'marc.weber@example.com', response: 'Approve', comments: 'Approved for the conference week.', at: ts(-1, 11) }] }, ts(-1, 11), 'Power Automate');
   ev('approval_requested', { itemKey: 'req:portal:REQ-4109', approverEmails: ['anna.keller@example.com', 'marc.weber@example.com'] }, ts(0, 8), 'Lea Brunner');
+  ev('settings_set', { key: 'reminderTeamMailbox', value: 'social-media-team@example.com' }, new Date(Date.now() - 30 * 864e5).toISOString());
+  // History for the rotation overview: the password before the current one, a weekly export for 20 weeks, and the
+  // reminder the flow logged every Monday for what was due within 30 days. One week is held (no fresh export).
+  const today = isoDate(new Date()), keyOf = r => `rot:vault:${r.account.replace(/^@/, '')}|${norm(r.platform)}`;
+  const dueAt = r => r.nextDue || addDays(r.lastRotated, r.platform === 'X' ? 60 : 90);
+  const before = rotRecords.map((r, i) => {
+    const interval = r.platform === 'X' ? 60 : 90, prevDue = addDays(r.lastRotated, [9, 13, 4, -4, 17, 2, 21, -1, 11, 6][i % 10]);
+    const b = { ...r, lastRotated: addDays(prevDue, -interval), status: 'Active' };
+    if (r.nextDue) b.nextDue = prevDue; else delete b.nextDue;
+    return b;
+  });
+  const stateOn = d => rotRecords.map((r, i) => (d < r.lastRotated ? before[i] : r));
+  const lastMonday = addDays(today, -((toDate(today).getDay() + 6) % 7 || 7)), heldWeek = addDays(lastMonday, -7 * 9);
+  for (let w = 19; w >= 0; w--) {
+    const monday = addDays(lastMonday, -7 * w), friday = addDays(monday, -3), at = monday + 'T07:00:00.000Z';
+    if (monday === heldWeek) { ev('reminder_sent', { kind: 'held', reason: 'stale-import', group: null, to: [], cc: [], itemKeys: [] }, at, 'Power Automate'); continue; }
+    if (friday < addDays(today, -2)) imports.push({ id: uid(), sourceId: 'vault', sourceName: 'Credential vault export', kind: 'rotation', importedAt: friday + 'T09:00:00.000Z', importedBy: 'Tom Fischer', fileName: 'vault_export.xlsx', rowCount: rotRecords.length, records: stateOn(friday) });
+    const keys = stateOn(monday).filter(r => daysUntil(dueAt(r), toDate(monday)) <= 30).map(keyOf);
+    if (keys.length) ev('reminder_sent', { kind: 'team', group: null, to: ['social-media-team@example.com'], cc: [], itemKeys: keys }, at, 'Power Automate');
+  }
   return { events, imports };
 }
 

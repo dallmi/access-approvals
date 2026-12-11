@@ -1,4 +1,5 @@
 const { chromium } = require('playwright');
+const { nav } = require('./nav.js');
 const { stampAll } = require('./fake-stamps.js');
 const path = require('path'); const ROOT = path.join(__dirname, '..'); require('fs').mkdirSync(path.join(__dirname, 'output'), { recursive: true }); process.chdir(path.join(__dirname, 'output'));
 const http = require('http'); const fs = require('fs');
@@ -12,16 +13,16 @@ const log = (...a) => console.log(...a);
   // ---- demo
   const d = await browser.newPage({ viewport: { width: 1360, height: 900 } }); watch(d, 'demo');
   await d.goto('file://' + APP); await d.click('[data-action=demo]');
-  await d.click('nav [data-tab=requests]');
+  await nav(d, 'requests');
   log('demo pills:', await d.$$eval('tbody tr', rs => rs.map(r => r.cells[0].innerText + '=' + (r.querySelector('[data-col=status]').innerText || '-')).join(' | ')));
-  await d.click('nav [data-tab=settings]'); await d.selectOption('#s-mode', 'flow'); await d.click('[data-action=saveSettings]'); await d.waitForTimeout(200);
-  await d.click('nav [data-tab=home]');
+  await nav(d, 'settings'); await d.selectOption('#s-mode', 'flow'); await d.click('[data-action=saveSettings]'); await d.waitForTimeout(200);
+  await nav(d, 'home');
   const homeTitle = await d.$eval('.page-title', e => e.textContent);
   log('flow-mode home:', homeTitle, '| cards:', await d.$$eval('.req', r => r.length), '| cards offering Send:', await d.$$eval('.req [data-action=sendApproval]', b => b.length));
   // N1: the demo requests are pinned to local mode, so none of them is "not sent" although the global mode is flow
   if (await d.$$eval('.req [data-action=sendApproval]', b => b.length) !== 0) throw new Error('N1: a request pinned to local mode is listed as not sent');
   if (/not with the approvers yet/.test(homeTitle)) throw new Error('N1: the home screen counts requests pinned to local mode as not sent');
-  await d.click('nav [data-tab=requests]'); await d.click('tbody tr'); await d.waitForTimeout(200);
+  await nav(d, 'requests'); await d.click('tbody tr'); await d.waitForTimeout(200);
   // U1: the demo requests were imported while the mode was local, so their pinned definition is local: no Send button,
   // although the global setting now says flow (an item keeps the mode it was imported under)
   if (await d.$('[data-action=sendApproval]')) throw new Error('U1: an item pinned to local mode offers no Send to approvers after the global mode changes');
@@ -42,23 +43,23 @@ const log = (...a) => console.log(...a);
   }
   await a.selectOption('#s-mode', 'flow'); await a.click('[data-action=saveSettings]'); await a.waitForTimeout(200);
   await stamp();
-  await a.click('nav [data-tab=import]'); await a.setInputFiles('#fileIn', S + 'sample-requests.json'); await a.waitForTimeout(400);
+  await nav(a, 'import'); await a.setInputFiles('#fileIn', S + 'sample-requests.json'); await a.waitForTimeout(400);
   await a.selectOption('[data-wiz=kind]', 'request'); await a.waitForTimeout(150); await a.fill('[data-wiz=newName]', 'Request portal'); await a.click('[data-action=wizCommit]'); await a.waitForTimeout(400);
   await stamp();
-  await a.click('nav [data-tab=requests]'); await a.click('tbody tr'); await a.waitForTimeout(200);
+  await nav(a, 'requests'); await a.click('tbody tr'); await a.waitForTimeout(200);
   const reqId = await a.$eval('#drawer dl dd', e => e.textContent);
   if (!(await a.$('[data-action=sendApproval]'))) throw new Error('U1: an open request pinned to flow mode offers Send to approvers');
   log('folder: opened', reqId, '| approvers hint:', await a.$eval('#drawer', e => (e.innerText.match(/approval for ([^.]*)/) || [])[1]));
   await a.click('[data-action=sendApproval]'); await a.waitForTimeout(300);
   await stamp();
   // U2: "who could approve" uses the decide checks: a request in flow mode shows the flow reason, not "may decide"
-  await a.click('[data-action=closeDrawer]'); await a.click('nav [data-tab=settings]'); await a.click('[data-action=settingsTab][data-sub=workflows]');
+  await a.click('[data-action=closeDrawer]'); await nav(a, 'settings'); await a.click('[data-action=settingsTab][data-sub=workflows]');
   const opts = await a.$$eval('#wf-who option', o => o.map(x => x.value).filter(Boolean));
   await a.selectOption('#wf-who', opts[0]); await a.waitForTimeout(150);
   const whoOut = await a.$eval('#wf-who-out', e => e.innerText);
   if (!/decided via Power Automate|already sent to approvers/.test(whoOut) || /may decide/.test(whoOut)) throw new Error('U2: who could approve shows the flow reason: ' + whoOut);
   log('who could (U2):', whoOut.replace(/\n/g, ' | '));
-  await a.click('nav [data-tab=requests]'); await a.click('tbody tr'); await a.waitForTimeout(200);   // back to the request
+  await nav(a, 'requests'); await a.click('tbody tr'); await a.waitForTimeout(200);   // back to the request
   const ev = await a.evaluate(async () => { const r = await (await navigator.storage.getDirectory()).getDirectoryHandle('flowtest'); const e = await r.getDirectoryHandle('events'); for await (const [n, h] of e.entries()) { const j = JSON.parse(await (await h.getFile()).text()); if (j.type === 'approval_requested') return { n, j }; } });
   log('request file:', ev.n, '| payload keys:', Object.keys(ev.j.payload).join(','), '| emails:', ev.j.payload.approverEmails.join(';'));
   // simulate the flow: file name exactly as the flow expression builds it (7 fractional digits)
@@ -84,7 +85,7 @@ const log = (...a) => console.log(...a);
   log('responder line:', await a.$eval('#drawer', e => (e.innerText.match(/Marc Weber[^\n]*/) || ['-'])[0]));
   await a.click('[data-action=closeDrawer]'); await a.check('[data-change=showAll]');
   log('list pill:', await a.$$eval('tbody tr', rs => rs.map(r => r.querySelector('[data-col=status]').innerText).filter(Boolean).join(' | ')));
-  await a.click('nav [data-tab=activity]'); log('activity:', await a.$eval('tbody tr', r => r.innerText.replace(/\t/g, ' ')));
+  await nav(a, 'activity'); log('activity:', await a.$eval('tbody tr', r => r.innerText.replace(/\t/g, ' ')));
   log('ERRORS:', errors.length ? errors : 'none');
   await browser.close(); srv.close();
 })().catch(e => { console.error('TEST FAILED', e); process.exit(1); });

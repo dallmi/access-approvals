@@ -4,6 +4,7 @@
 // writes the identity stamps): a browser is recognised by the sign-in on its own files, a new browser writes one
 // marker event, and after a restart the person is known at once.
 const { chromium } = require('playwright');
+const { nav } = require('./nav.js');
 const assert = require('assert');
 const { stampAll } = require('./fake-stamps.js');
 const path = require('path'); const ROOT = path.join(__dirname, '..'); require('fs').mkdirSync(path.join(__dirname, 'output'), { recursive: true }); process.chdir(path.join(__dirname, 'output'));
@@ -21,15 +22,15 @@ const FOLDER = 'hometest', ANNA = 'anna@example.com', LEA = 'lea@example.com';
   // ================= demo =================
   const d = await browser.newPage({ viewport: { width: 1360, height: 900 } }); watch(d, 'demo');
   await d.goto('file://' + APP); await d.click('[data-action=demo]');
-  // the tool opens on the queue of a persona, not on a page of numbers
-  assert.equal(await d.$eval('nav button.active', e => e.dataset.tab), 'home');
+  // the demo's first persona has requests to decide: the tool opens on her queue, not on a page of numbers
+  assert.equal(await d.$eval('nav button.active', e => e.dataset.tab), 'approvals', 'a person with decisions waiting starts on them');
   assert.ok(await d.$eval('[data-change=me]', s => !!s.value), 'the demo starts with a persona');
   assert.equal(await count(d, '.kpi'), 0, 'no KPI tiles: the counts live in the navigation');
   assert.ok(!(await text(d, '#hdr')).includes('NOTHING'), 'no all-caps in the header');
 
   await d.selectOption('[data-change=me]', 'p-lea');
   assert.equal(await text(d, '.page-title'), '3 requests wait for your decision');
-  assert.equal(await d.$eval('nav [data-tab=home] .count', e => e.textContent), '3');
+  assert.equal(await d.$eval('nav [data-tab=approvals] .count', e => e.textContent), '3');
   // every card: who and what, why this person, exactly one Approve and one Reject, a way to the details
   for (const card of await d.$$('.req')) {
     assert.equal((await card.$$('[data-action=decide][data-decision=approved]')).length, 1);
@@ -64,8 +65,8 @@ const FOLDER = 'hometest', ANNA = 'anna@example.com', LEA = 'lea@example.com';
   // approve: one click; leaving the page writes it at once
   await d.click('.req [data-action=decide][data-decision=approved]');
   assert.equal(await count(d, '.acts.done'), 1);
-  await d.click('nav [data-tab=requests]');
-  assert.equal(await d.$eval('nav [data-tab=home] .count', e => e.textContent), '1', 'the approval was written when the page was left');
+  await nav(d, 'requests');
+  assert.equal(await d.$eval('nav [data-tab=approvals] .count', e => e.textContent), '1', 'the approval was written when the page was left');
   // one status per request; "waiting for me" exists in one place only (the home screen)
   const heads = await d.$$eval('thead th', t => t.map(x => x.innerText.trim()));
   assert.equal(heads.filter(h => /status/i.test(h)).length, 1, 'one status column: ' + heads);
@@ -89,55 +90,109 @@ const FOLDER = 'hometest', ANNA = 'anna@example.com', LEA = 'lea@example.com';
   assert.ok((await text(d, '#drawer')).includes('None of your roles may decide this request.'), '… and the drawer says why');
   await d.keyboard.press('Escape');
   await d.keyboard.press('Control+k'); await d.keyboard.type('settings'); await d.keyboard.press('Enter');
-  assert.equal(await d.$eval('nav button.active', e => e.dataset.tab), 'settings', 'search jumps to a page');
+  assert.equal(await d.$eval('nav button.active', e => e.innerText.trim()), 'Settings ▾', 'search jumps to a page');
 
   // admins also look after the team; people without a role get a calm empty state
-  await d.selectOption('[data-change=me]', 'p-anna'); await d.click('nav [data-tab=home]');
+  await d.selectOption('[data-change=me]', 'p-anna'); await nav(d, 'approvals');
   assert.ok((await text(d, '.side')).includes('Team'), 'team block for the admin');
   assert.ok((await text(d, '.side')).includes('needs a fresh export'), 'stale import in the team block');
   await d.screenshot({ path: 'h-home-admin.png', fullPage: true });
 
-  // ---- passwords to rotate (use case 1): due accounts by bucket, the people per account, the last reminder ----
+  // ---- rotation overview (use case 1): where every password stands, the record in a panel, few controls ----
   {
-    const due = () => text(d, '.due');
-    assert.ok(await d.$('.queue .due'), 'an admin sees the passwords to rotate, below the requests');
-    assert.deepEqual(await d.$$eval('.due h3', h => h.map(x => x.dataset.bucket)), ['overdue', 'week', 'month'], 'most urgent bucket first');
-    assert.ok(/Overdue · \d+/.test(await due()) && /Due within 7 days · \d+/.test(await due()) && /Due within 30 days · \d+/.test(await due()), 'each bucket with its count');
-    assert.ok((await d.$$eval('.due ul', l => l.map(u => u.children.length))).every(n => n >= 1 && n <= 5), 'at most five accounts per bucket');
-    assert.ok((await due()).includes('Reminders go to the team mailbox'), 'how reminders travel is said once, not per row');
-    const cells = await d.$eval('.due li button', b => [...b.children].map(c => c.dataset.col + '=' + c.innerText.replace(/\s*\n\s*/g, ' / ')));
-    assert.equal(cells.length, 4, 'due, account, people, last reminder: ' + cells.join(' | '));
-    assert.ok(/^due=\d+ d overdue$/.test(cells[0]), cells[0]);
-    assert.ok(/^account=\S+ \/ \S+/.test(cells[1]), 'account with its platform: ' + cells[1]);
-    assert.ok(/^people=Team mailbox \/ no person found · owner \S+/.test(cells[2]), 'nobody found: the team mailbox, and the owner is shown: ' + cells[2]);
-    assert.equal(cells[3], 'reminded=Not reminded yet');
-    assert.ok(!/rotations? overdue/.test(await text(d, '.side')), 'overdue rotations are not repeated in the team block');
-    assert.ok(!/NaN|undefined|null/.test(await due()), 'no NaN/undefined/null');
-    // the row opens the account; a recipient set there shows on the home screen
-    const firstKey = await d.$eval('.due li button', b => b.dataset.key);
-    await d.click('.due li button');
-    assert.equal(await d.$eval('#drawer', e => e.dataset.key), firstKey, 'the row opens its account');
-    await d.fill('#rcpt-input', 'lena.brandt@example.com'); await d.waitForTimeout(150); await d.keyboard.press('Enter'); await d.waitForTimeout(300);
-    await d.click('[data-action=closeDrawer]');
-    const people = await text(d, `.due li button[data-key="${firstKey}"] [data-col=people]`);
-    assert.ok(people.includes('lena.brandt@example.com') && people.includes('set by hand') && people.includes('owner'), 'a person set by hand, and still the owner: ' + people);
-    // more than five in a bucket: one link to the Rotations tab, filtered to that bucket
-    await d.click('.due [data-action=goto][data-preset="b:month"]');
-    assert.equal(await d.$eval('nav button.active', e => e.dataset.tab), 'rotations');
-    assert.equal(await d.$eval('#f-rotations-b', e => e.value), 'month', 'the Rotations tab opens filtered to the bucket');
-    await d.click('nav [data-tab=home]');
-    // an approver without Admin or Importer is not shown the team's rotations …
-    await d.selectOption('[data-change=me]', 'p-lea');
-    assert.equal(await count(d, '.due'), 0, 'Lea: no rotations on her home screen');
-    // … only an account assigned to her
-    await d.selectOption('[data-change=me]', 'p-anna');
-    await d.click('.due li button'); await d.selectOption('[data-change=assign]', 'p-jon'); await d.waitForTimeout(300); await d.click('[data-action=closeDrawer]');
-    await d.selectOption('[data-change=me]', 'p-jon');
-    assert.equal(await count(d, '.due li'), 1, 'Jon sees the one account assigned to him');
-    assert.ok((await due()).includes('assigned to you'));
-    assert.equal(await text(d, '.page-title'), '1 password is due for rotation', 'no request waits for Jon: the rotation is the headline');
-    await d.selectOption('[data-change=me]', 'p-anna');
-    await d.click('.due li button'); await d.selectOption('[data-change=assign]', ''); await d.waitForTimeout(300); await d.click('[data-action=closeDrawer]');
+    const rowsN = () => count(d, 'table.rot tbody tr');
+    await nav(d, 'home');
+    assert.ok(/^\d+ passwords? (is|are) overdue, \d+ more (is|are) due within 30 days$/.test(await text(d, '.page-title')), 'the headline says what is due: ' + await text(d, '.page-title'));
+    assert.deepEqual(await d.$$eval('#nav > button', b => b.map(x => x.dataset.tab)), ['home', 'approvals', 'report', 'setup'], 'four entries for an admin; the rest is behind More');
+    assert.equal(await count(d, '#fbar .preset'), 4, 'four presets in the filter bar');
+    assert.equal(await count(d, '#fbar select'), 0, 'the other filters are folded away');
+    assert.ok((await text(d, '.auto')).startsWith('Runs by itself. On Mon '), 'what happens without anybody doing anything: ' + await text(d, '.auto'));
+    const attention = await rowsN();
+    assert.equal(String(attention), await d.$eval('#fbar .preset.on b', e => e.textContent), 'the active preset shows its count');
+    await d.click('[data-action=preset][data-v=overdue]');
+    assert.ok(await rowsN() < attention && (await d.$$eval('table.rot [data-col=due] .pill', p => p.map(x => x.innerText))).every(t => /overdue/.test(t)), 'Overdue narrows the list');
+    await d.click('[data-action=preset][data-v=all]');
+    assert.equal(await rowsN(), 30, 'All shows every account');
+    // more filters open on demand; an active one shows as a tag that can be clicked away
+    await d.click('[data-action=moreFilters]');
+    await d.selectOption('#f-home-platform', 'X');
+    assert.ok((await d.$$eval('table.rot [data-col=account] small', c => c.map(x => x.innerText))).every(t => t.startsWith('X')), 'the platform filter applies');
+    await d.click('[data-action=moreFilters]');
+    assert.equal(await text(d, '#fbar .ftag'), 'X ×', 'folded again, the filter stays visible as a tag');
+    await d.click('#fbar .ftag');
+    assert.equal(await rowsN(), 30);
+    await d.click('[data-action=preset][data-v=attention]');
+    // a row: due, reminders so far as dots, the last reminder with its recipient, the next step
+    const cells = await d.$eval('table.rot tbody tr', r => Object.fromEntries([...r.cells].map(c => [c.dataset.col, c.innerText.replace(/\s*\n\s*/g, ' / ')])));
+    assert.ok(/^\d+ d overdue \/ due \d+ \w+/.test(cells.due), cells.due);
+    assert.ok(/^\d+$/.test(cells.reminders) && await d.$('table.rot tbody tr .dots i'), 'reminders as dots with their number: ' + cells.reminders);
+    assert.ok(/^\d+ \w+ \/ to Team mailbox$/.test(cells.last), 'the last reminder and who got it: ' + cells.last);
+    assert.ok(/^Mon \d+ \w+ \/ reminder \d+ to the team mailbox$/.test(cells.next), 'the next step with its date: ' + cells.next);
+    assert.ok(!/NaN|undefined|null/.test(await text(d, '#view')), 'no NaN/undefined/null');
+    // the record opens in a panel beside the list
+    const firstKey = await d.$eval('table.rot tbody tr', r => r.dataset.key);
+    await d.click('table.rot tbody tr');
+    assert.equal(await d.$eval('#drawer', e => e.dataset.key), firstKey);
+    assert.ok(await d.$('table.rot tbody tr.cur'), 'the open row stays marked in the list');
+    const panel = await text(d, '#drawer');
+    assert.ok(/Next: Mon \d+ \w+ · reminder \d+ to the team mailbox/.test(panel), 'the next step leads the panel');
+    assert.ok(/What was done/.test(panel) && /Reminder 1 to Team mailbox/.test(panel) && /days before the due date/.test(panel) && /Due date passed/.test(panel), 'the record of this due date: ' + panel.slice(0, 600));
+    assert.ok(/Reminders 2 to \d+/.test(panel), 'a long weekly run is folded');
+    await d.click('#drawer [data-action=tlOpen]');
+    assert.ok(/Reminder 3 to Team mailbox/.test(await text(d, '#drawer')), '… and opens on demand');
+    // arrow keys walk through the list, the panel follows
+    await d.keyboard.press('ArrowDown');
+    assert.notEqual(await d.$eval('#drawer', e => e.dataset.key), firstKey, 'arrow down opens the next account');
+    assert.ok((await text(d, '#drawer .p-foot')).includes('2 of '), 'position in the list');
+    await d.keyboard.press('ArrowUp');
+    assert.equal(await d.$eval('#drawer', e => e.dataset.key), firstKey);
+    // a note becomes part of the record
+    await d.fill('#noteText', 'Called the owner, rotation planned for Friday'); await d.click('#drawer [data-action=addNote]'); await d.waitForTimeout(200);
+    assert.ok(/Note by Anna Keller[\s\S]*Called the owner, rotation planned for Friday/.test(await text(d, '#drawer .tl')), 'the note is in the timeline');
+    // the password before this one
+    await d.click('#drawer [data-action=otherCycle]');
+    assert.ok(/closed/.test(await text(d, '#drawer .p-next')) && /Password rotated/.test(await text(d, '#drawer .tl')), 'the earlier due date with its outcome');
+    const [rec] = await Promise.all([d.waitForEvent('download'), d.click('[data-action=exportRecord]')]);
+    const recCsv = fs.readFileSync(await rec.path(), 'utf8');
+    assert.ok(/Password rotated/.test(recCsv) && /Reminder 1/.test(recCsv) && /Called the owner/.test(recCsv), 'the exported record holds both due dates and the note');
+    await d.keyboard.press('Escape');
+    assert.ok(!(await d.$eval('#drawer', e => e.classList.contains('open'))) && !(await d.$('table.rot tbody tr.cur')), 'Esc closes the panel');
+    const [dl] = await Promise.all([d.waitForEvent('download'), d.click('#fbar [data-action=csv]')]);
+    assert.ok(/Next step on/.test(fs.readFileSync(await dl.path(), 'utf8').split('\n')[0]), 'Export this view');
+    await d.screenshot({ path: 'h-overview.png', fullPage: true });
+
+    // ---- audit report: one row per due date of a period, also the passwords rotated long ago ----
+    await nav(d, 'report');
+    assert.ok(/^Audit report · /.test(await text(d, '.page-title')));
+    const nums = await d.$$eval('.nums div', n => n.map(x => x.innerText.replace(/\s*\n\s*/g, ' ')));
+    assert.ok(/^\d+ passwords came due$/.test(nums[0]) && /^\d+ rotated before the due date$/.test(nums[1]) && /^\d+ reminders sent$/.test(nums[2]) && /^\d+ of \d+ reminded with the first weekly run inside 30 days$/.test(nums[3]), nums.join(' | '));
+    assert.equal(String(await rowsN()), nums[0].split(' ')[0], 'one row per due date');
+    const results = await d.$$eval('table.rot [data-col=result]', c => c.map(x => x.innerText));
+    assert.ok(results.some(t => /early$/.test(t)) && results.some(t => /overdue$/.test(t)), 'rotated passwords and open ones side by side: ' + results.join(','));
+    await d.click('table.rot tbody tr:has([data-col=result] .p-green)');
+    assert.ok(/closed/.test(await text(d, '#drawer .p-next')), 'a row of the report opens the record of that due date');
+    await d.keyboard.press('Escape');
+    await d.click('[data-action=preset][data-v=year]');
+    assert.ok(await rowsN() >= Number(nums[0].split(' ')[0]), 'the whole year holds at least the quarter');
+    const [au] = await Promise.all([d.waitForEvent('download'), d.click('#fbar [data-action=csv]')]);
+    assert.ok(/Reminded with the first weekly run/.test(fs.readFileSync(await au.path(), 'utf8').split('\n')[0]), 'Export for audit');
+    await d.screenshot({ path: 'h-report.png', fullPage: true });
+
+    // ---- set-up: three steps; every other page one click further away ----
+    await nav(d, 'setup');
+    assert.equal(await count(d, '.sstep'), 3);
+    assert.ok(/Data[\s\S]*Team[\s\S]*Reminders/.test(await text(d, '#view')) && /Every Monday, from 30 days before the due date/.test(await text(d, '#view')));
+    await d.click('.sstep [data-tab=import]');
+    assert.equal(await d.$eval('.navmore > button', e => e.innerText.trim()), 'Import ▾', 'a page behind More names itself in the navigation');
+    await d.click('nav [data-action=moreNav]');
+    assert.deepEqual(await d.$$eval('#navmenu button', b => b.map(x => x.dataset.tab)), ['requests', 'rotations', 'access', 'accounts', 'performance', 'import', 'activity', 'settings']);
+    await d.keyboard.press('Escape'); await d.click('h1');
+    assert.equal(await count(d, '#navmenu'), 0, 'a click elsewhere closes the menu');
+    // a team member: no Set-up, the same overview
+    await d.selectOption('[data-change=me]', 'p-jon'); await nav(d, 'home');
+    assert.deepEqual(await d.$$eval('#nav > button', b => b.map(x => x.dataset.tab)), ['home', 'approvals', 'report']);
+    assert.equal(await rowsN(), attention, 'everybody sees the passwords');
+    await nav(d, 'approvals');
   }
   await d.selectOption('[data-change=me]', 'p-jon');
   assert.equal(await text(d, '.page-title'), 'Nothing waits for your decision');
@@ -154,28 +209,31 @@ const FOLDER = 'hometest', ANNA = 'anna@example.com', LEA = 'lea@example.com';
     const r = await browser.newPage({ viewport: { width: 1360, height: 900 } }); watch(r, 'demo-rotations');
     await r.goto('file://' + APP + '#golden'); await r.click('[data-action=demo]'); await r.selectOption('[data-change=me]', 'p-anna');
     // remove every source that is not a rotation export
-    await r.click('nav [data-tab=import]');
+    await nav(r, 'import');
     for (;;) {
       const row = await r.$('#view tr:has([data-action=removeSource]):not(:has-text("Rotation"))');
       if (!row) break;
       await (await row.$('[data-action=removeSource]')).click(); await r.click('[data-action=modalYes]'); await r.waitForTimeout(200);
     }
     assert.ok(await r.evaluate(() => window.__aa.view().sources.every(x => x.src.kind === 'rotation')), 'only rotation sources are left');
-    await r.click('nav [data-tab=home]');
-    assert.ok(/^\d+ passwords are due for rotation$/.test(await text(r, '.page-title')), 'the rotations are the headline: ' + await text(r, '.page-title'));
-    assert.equal(await count(r, '.req'), 0);
+    await nav(r, 'home');
+    assert.deepEqual(await r.$$eval('#nav > button', b => b.map(x => x.dataset.tab)), ['home', 'report', 'setup'], 'no Approvals entry without requests');
+    assert.ok(/overdue/.test(await text(r, '.page-title')), 'the rotations are the headline: ' + await text(r, '.page-title'));
+    await r.click('nav [data-action=moreNav]');
+    assert.deepEqual(await r.$$eval('#navmenu button', b => b.map(x => x.dataset.tab)), ['rotations', 'accounts', 'import', 'activity', 'settings'], 'More holds only pages that have data');
+    await r.click('h1');
     await r.screenshot({ path: 'h-home-rotations.png', fullPage: true });
     // nothing due: say so, with the horizon
     await r.evaluate(() => { window.__aa.data.imports.forEach(i => (i.records || []).forEach(x => { x.nextDue = '2099-01-01'; })); window.__aa.refresh(); });
     assert.equal(await text(r, '.page-title'), 'No password is due within 30 days');
-    assert.equal(await count(r, '.due'), 0);
-    // a new import with far fewer accounts than the one before: the team block says so
+    assert.ok((await text(r, '.empty')).includes('No account matches'), 'nothing needs attention');
+    // a new import with far fewer accounts than the one before: the overview says so
     await r.evaluate(() => {
-      const last = window.__aa.data.imports.filter(i => i.kind === 'rotation').pop();
+      const last = window.__aa.data.imports.filter(i => i.kind === 'rotation').sort((a, b) => (a.importedAt < b.importedAt ? -1 : 1)).pop();
       window.__aa.data.imports.push({ ...last, id: last.id + '-cut', importedAt: new Date().toISOString(), records: last.records.slice(0, Math.ceil(last.records.length / 2)), rowCount: Math.ceil(last.records.length / 2) });
       window.__aa.refresh();
     });
-    assert.ok(/lost \d+ of \d+ accounts/.test(await text(r, '.side')), 'an export that lost many accounts is flagged: ' + await text(r, '.side'));
+    assert.ok(/lost \d+ of \d+ accounts against the import before/.test(await text(r, '.banner.warn')), 'an export that lost many accounts is flagged: ' + await text(r, '#view'));
     await r.close();
   }
 
@@ -208,7 +266,7 @@ const FOLDER = 'hometest', ANNA = 'anna@example.com', LEA = 'lea@example.com';
   await stampAll(a, FOLDER, LEA);   // the flow stamps the marker with the sign-in of that computer: Lea's
   assert.equal(await who(), 'Lea Brunner · sign-in confirmed');
   assert.equal(await count(a, '[data-change=me]'), 0);
-  await a.click('nav [data-tab=activity]');
+  await nav(a, 'activity');
   assert.ok((await text(a, '#view')).includes('opened the tool in a new browser (sign-in check)'), 'the marker is visible in Activity');
   // after a restart (the Monday case): known at once, nothing is written, nothing to wait for
   await a.reload(); await a.waitForTimeout(700);

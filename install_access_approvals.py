@@ -81,7 +81,7 @@ This prototype becomes the first workflow of the **Approval Desk**, one approval
 
 Open `app/access-approvals.html` in Edge or Chrome and click **Open demo**. The demo uses invented data and nothing is saved. Good things to try:
 
-- The demo opens on **Waiting for you**: the requests the chosen person may decide, oldest first, each with **Approve** and **Reject** on the card. In the top right, set **View as \u2192 Lea Brunner** (an approver) or **Anna Keller** (an admin, who also sees what the team has to look after: the passwords due for rotation with the person reminded and the last reminder, and a Team block). Approve one request (it can be taken back for five seconds), reject another (it asks for the reason), then open **Details** to add a note or assign it.
+- The demo has both kinds of data. **Overview** shows every password: what is overdue, the reminders sent so far, the last one and the next step; click a row for the record of that account. **Audit report** shows what was done for every password that came due in a period. **Approvals** is the queue of requests the chosen person may decide, each with **Approve** and **Reject** (an approval can be taken back for five seconds, a rejection asks for the reason). In the top right, set **View as \u2192 Anna Keller** (an admin, who also gets **Set-up**) or **Lea Brunner** (an approver, who starts on her queue). Every other page is behind **More**.
 - **Search** (Ctrl K) jumps to any request, account, person or page.
 - **Import:** drag a file from `samples/` onto the page. The import assistant recognises the columns.
 - **Settings:** roles (who may approve what), people, thresholds, aliases, and **Workflows** (stages, grants, required approvals, version history, "Who could approve?").
@@ -200,14 +200,15 @@ FILES['app/access-approvals.html'] = '''<!DOCTYPE html>
 *,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
 body{font-family:var(--font-sans);background:var(--bg);color:var(--grey-6);line-height:1.5;-webkit-font-smoothing:antialiased;font-size:14px}
 button,input,select,textarea{font-family:inherit;font-size:.82rem}
-header{background:var(--white);border-bottom:2px solid var(--primary);box-shadow:var(--shadow-card);padding:.6rem 2rem;display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;position:sticky;top:0;z-index:20}
+header{background:var(--white);border-bottom:2px solid var(--primary);box-shadow:var(--shadow-card);padding:.6rem 2rem;display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap}
+.topbar{position:sticky;top:0;z-index:20;background:var(--white);box-shadow:var(--shadow-card)}
 header h1{font-size:1.2rem;font-weight:300;color:var(--black);padding-left:.75rem;border-left:3px solid var(--primary);white-space:nowrap}
 header h1 b{font-weight:600}
 .hdr-right{display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;font-size:.78rem}
 .mode{font-size:.72rem;font-weight:600;padding:.15rem .5rem;border-radius:var(--radius);white-space:nowrap}
 .mode.demo{background:var(--surface-alt);color:var(--bronze-1)}
 .mode.folder,.mode.lists{background:var(--success-bg);color:var(--success)}
-nav{background:var(--white);border-bottom:1px solid var(--grey-1);display:flex;overflow-x:auto;padding:0 1.25rem}
+nav{background:var(--white);border-bottom:1px solid var(--grey-1);display:flex;flex-wrap:wrap;padding:0 1.25rem}
 nav button{padding:.7rem 1.1rem;background:none;border:none;border-bottom:2px solid transparent;margin-bottom:-1px;cursor:pointer;color:var(--grey-4);font-weight:500;white-space:nowrap}
 nav button:hover{color:var(--grey-6)}
 nav button.active{color:var(--black);border-bottom-color:var(--primary);font-weight:600}
@@ -215,6 +216,65 @@ nav .count{display:inline-block;min-width:1.3rem;padding:0 .3rem;margin-left:.35
 nav .count.hot{background:var(--danger-bg);color:var(--danger)}
 nav .spacer{flex:1;min-width:1.5rem}
 nav button.sec{font-size:.78rem;padding:.7rem .7rem}
+.navmore{position:relative}
+.navmenu{position:absolute;right:0;top:100%;z-index:30;background:var(--white);border:1px solid var(--grey-2);box-shadow:0 6px 16px rgba(0,0,0,.10);display:grid;min-width:11rem;padding:.25rem 0}
+.navmenu button{text-align:left;border-bottom:0;margin:0;padding:.5rem .9rem;display:flex;justify-content:space-between;gap:1rem}
+.navmenu button.active{border-bottom:0;box-shadow:inset 3px 0 0 var(--primary)}
+.navmenu button:hover{background:var(--row-alt)}
+/* filter bar: presets first, the rest behind Filters */
+.fbar{border-bottom:1px solid var(--grey-1);padding:.45rem 2rem;display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.fbar:empty{display:none}
+.fbar .spacer{flex:1}
+.preset{border:1px solid var(--grey-1);background:var(--white);color:var(--grey-5);border-radius:var(--radius);padding:.3rem .7rem;font-size:.78rem;cursor:pointer}
+.preset:hover{border-color:var(--grey-4)}
+.preset.on{background:var(--primary);border-color:var(--primary);color:var(--white);font-weight:600}
+.preset b{font-weight:600;margin-left:.3rem}
+.ftag{display:inline-flex;align-items:center;gap:.3rem;padding:.2rem .5rem;background:var(--info-bg);color:var(--info);border-radius:var(--radius);font-size:.74rem;border:0;cursor:pointer}
+.fmore{flex-basis:100%;display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;padding-top:.45rem;border-top:1px solid var(--surface);margin-top:.15rem}
+.fmore select{font-size:.78rem;border:1px solid var(--grey-1);border-radius:var(--radius);padding:.25rem .4rem;background:var(--white);color:var(--grey-6)}
+/* rotation overview and audit report */
+.auto{background:var(--white);border:1px solid var(--grey-1);border-left:3px solid var(--bronze-1);border-radius:var(--radius);padding:.6rem 1rem;font-size:.84rem}
+.auto.hold{border-left-color:var(--warning)}
+.auto b{color:var(--black);font-weight:600}
+.tools{display:flex;justify-content:space-between;align-items:center;gap:1rem;font-size:.8rem;color:var(--grey-4);flex-wrap:wrap}
+.card.wide{overflow-x:auto;padding:.4rem .9rem .6rem}
+table.rot{min-width:680px}
+table.rot td{vertical-align:top}
+table.rot td small{display:block;font-size:.74rem;color:var(--grey-4)}
+table.rot td b{color:var(--black);font-weight:600}
+tbody tr.cur td{background:var(--surface-alt)}
+tbody tr.cur td:first-child{box-shadow:inset 3px 0 0 var(--primary)}
+.dots{display:flex;align-items:center;gap:3px;min-height:1rem;flex-wrap:wrap}
+.dots i{width:8px;height:8px;border-radius:50%;background:var(--grey-3);display:block}
+.dots i.h{background:var(--white);border:2px solid var(--grey-6)}
+.dots i.due{width:2px;height:14px;border-radius:0;background:var(--grey-6);margin:0 2px}
+.legend{display:flex;gap:1rem;flex-wrap:wrap;align-items:center}
+.legend>span{display:inline-flex;align-items:center;gap:.3rem}
+.nums{display:grid;grid-template-columns:repeat(4,1fr);gap:.75rem}
+.nums div{background:var(--white);border:1px solid var(--grey-1);border-radius:var(--radius);padding:.7rem .9rem;font-size:.78rem;color:var(--grey-4)}
+.nums b{display:block;font-size:1.5rem;font-weight:300;color:var(--black);line-height:1.15}
+.sstep{display:grid;grid-template-columns:2rem 1fr auto;gap:.9rem;align-items:center;padding:.8rem .2rem}
+.sstep+.sstep{border-top:1px solid var(--surface)}
+.sstep .n{width:1.7rem;height:1.7rem;border-radius:50%;background:var(--success-bg);color:var(--success);display:flex;align-items:center;justify-content:center;font-weight:600;font-size:.8rem}
+.sstep .n.todo{background:var(--warning-bg);color:var(--warning-text)}
+.sstep b{color:var(--black);font-weight:600;display:block}.sstep small{font-size:.78rem;color:var(--grey-4)}
+/* the record of an account in the panel */
+#drawer .p-head{margin:-.25rem 0 .9rem;padding:0 4.5rem .7rem 0;border-bottom:2px solid var(--primary)}
+#drawer .p-next{background:var(--row-alt);border:1px solid var(--grey-1);border-radius:var(--radius);padding:.8rem 1rem;display:grid;gap:.45rem}
+#drawer .p-next .big{font-size:.95rem;color:var(--black)}
+#drawer .sec h4{display:flex;justify-content:space-between;align-items:baseline;gap:.75rem;flex-wrap:wrap}
+#drawer .sec h4 small{font-weight:400;font-size:.72rem;color:var(--grey-4)}
+#drawer .p-foot{display:flex;justify-content:space-between;gap:1rem;font-size:.74rem;color:var(--grey-4);margin-top:1rem;padding-top:.5rem;border-top:1px solid var(--surface)}
+#drawer details.acct-more{margin-top:1.1rem;border-top:1px solid var(--grey-1);padding-top:.6rem}
+#drawer details.acct-more summary{cursor:pointer;font-size:.8rem;font-weight:600;color:var(--black);margin-bottom:.5rem}
+.tl{list-style:none;border-left:2px solid var(--grey-1);margin:.2rem 0 .4rem .4rem}
+.tl li{position:relative;padding:.1rem 0 .8rem 1.1rem;font-size:.82rem;display:grid;grid-template-columns:6.4rem 1fr;gap:.5rem}
+.tl li::before{content:"";position:absolute;left:-6px;top:.35rem;width:10px;height:10px;border-radius:50%;background:var(--white);border:2px solid var(--grey-3)}
+.tl li.late::before{border-color:var(--danger)}.tl li.next::before{border-style:dashed}
+.tl li.hand::before{background:var(--grey-6);border-color:var(--grey-6)}
+.tl li.rot::before{border-color:var(--success);background:var(--success-bg)}
+.tl b{color:var(--black);font-weight:600}.tl small{display:block;font-size:.76rem;color:var(--grey-4)}
+.tl time{color:var(--grey-4);font-size:.78rem}
 .search{display:inline-flex;align-items:center;gap:.6rem;padding:.28rem .5rem .28rem .65rem;border:1px solid var(--grey-1);border-radius:var(--radius);background:var(--white);color:var(--grey-4);cursor:pointer}
 .search:hover{border-color:var(--grey-3);color:var(--grey-6)}
 kbd{font-family:inherit;font-size:.68rem;padding:0 .3rem;border:1px solid var(--grey-1);border-radius:var(--radius);color:var(--grey-4);background:var(--row-alt)}
@@ -281,7 +341,7 @@ fieldset.plain{border:0;padding:0;margin:0;min-width:0;display:grid;gap:1rem}
 :disabled{cursor:not-allowed;opacity:.65}
 .card h4{font-size:.8rem;font-weight:600;color:var(--black);margin:.9rem 0 .4rem}
 @media(max-width:900px){.wf-grid{grid-template-columns:1fr}}
-#drawer{position:fixed;top:0;right:0;bottom:0;width:min(480px,100%);background:var(--white);border-left:3px solid var(--primary);box-shadow:-4px 0 16px rgba(0,0,0,.08);transform:translateX(105%);transition:transform .2s;z-index:40;overflow-y:auto;padding:1.25rem 1.5rem}
+#drawer{position:fixed;top:0;right:0;bottom:0;width:min(540px,100%);background:var(--white);border-left:1px solid var(--grey-2);box-shadow:-6px 0 24px rgba(0,0,0,.10);transform:translateX(105%);transition:transform .2s;z-index:40;overflow-y:auto;padding:1.25rem 1.5rem}
 #drawer.open{transform:none}
 #drawer h3{font-size:1.15rem;font-weight:300;color:var(--black);margin-bottom:.2rem}
 #drawer h4{font-size:.8rem;font-weight:600;color:var(--black);margin:1.1rem 0 .4rem;padding-bottom:.3rem;border-bottom:1px solid var(--grey-1)}
@@ -351,7 +411,7 @@ fieldset.plain{border:0;padding:0;margin:0;min-width:0;display:grid;gap:1rem}
 #pal-list li.sel{background:var(--surface)}
 #pal-list li.none{cursor:default;color:var(--grey-4)}
 #pal-list small{color:var(--grey-4);white-space:nowrap}
-@media(max-width:900px){.home{grid-template-columns:1fr}.landing .opt{flex-direction:column;align-items:flex-start}}
+@media(max-width:900px){.nums{grid-template-columns:1fr 1fr}.fbar{padding-left:1rem;padding-right:1rem}.home{grid-template-columns:1fr}.landing .opt{flex-direction:column;align-items:flex-start}}
 @media(max-width:600px){header,main{padding-left:1rem;padding-right:1rem}.due .rows button{grid-template-columns:1fr;gap:.2rem}header h1{white-space:normal;font-size:1.05rem}nav{padding:0 .25rem}.req{padding:.85rem 1rem}.req-head{flex-direction:column;gap:.2rem}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.acts.done .bar{animation:none}}
 #toast{position:fixed;bottom:1rem;left:50%;transform:translateX(-50%);background:var(--grey-6);color:var(--white);padding:.5rem 1rem;font-size:.8rem;border-radius:var(--radius);opacity:0;transition:opacity .2s;z-index:60;pointer-events:none}
@@ -379,11 +439,14 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.76rem;background:var
 </style>
 </head>
 <body>
+<div class="topbar">
 <header>
   <h1><b>Access Approvals</b> \u00b7 Spokesperson accounts</h1>
   <div class="hdr-right" id="hdr"></div>
 </header>
 <nav id="nav"></nav>
+<div class="fbar" id="fbar"></div>
+</div>
 <main id="view"></main>
 <aside id="drawer" aria-label="Details"></aside>
 <div id="overlay"><div id="modal" role="dialog" aria-modal="true"></div></div>
@@ -1579,6 +1642,107 @@ function personGroups(items, { team, teamMailbox, test, testTo }) {
   });
   return out;
 }
+// Password-rotation history (use case 1): what the team can show for every account.
+// Per rotation item: the due dates it went through ("cycles"), when a new password was seen in an export, and the
+// reminders the flow logged for each due date. Built from the imports of the rotation sources and the send log.
+// Pure: no DOM, no I/O; time comes in as `now`.
+
+// The weekly run of the reminder flow (power-automate/definitions/rotation-reminder.json): Monday, 08:00.
+const REMINDER_WEEKDAY = 1, REMINDER_HOUR = 8;
+
+const dayOf = ts => isoTime(ts).slice(0, 10);
+const dueOf = (c, r) => r.nextDue || (r.lastRotated ? addDays(r.lastRotated, rotationDays(c, r.platform)) : null);
+const daysBetween = (from, to) => Math.round((toDate(to) - toDate(from)) / DAY);
+// the first weekly run on or after a day
+const runOnOrAfter = day => addDays(day, (REMINDER_WEEKDAY - toDate(day).getDay() + 7) % 7);
+// the first run that reminds for a due date: the first weekly run inside the lead time
+const firstRunFor = (due, leadDays) => runOnOrAfter(addDays(due, -leadDays));
+
+// A new password: a later last-rotation date; without that column, a later due date.
+const rotated = (cur, r, due) => (r.lastRotated && cur.lastRotated ? r.lastRotated > cur.lastRotated : !!(due && cur.due && due > cur.due));
+
+// Map: item key -> cycles, oldest first. A cycle is one due date:
+// { due, lastRotated, firstSeenAt, rotatedOn, seenAt, reminders: [{ at, day, to, cc, kinds, byHand }], held: [day] }.
+// `rotatedOn` is the new last-rotation date (the import day when the export has none); `seenAt` the import that showed it.
+function rotationHistory(c, v) {
+  const out = new Map();
+  for (const x of (v && v.sources) || []) {
+    if (x.src.kind !== 'rotation') continue;
+    for (const imp of x.imports || []) {
+      const at = isoTime(imp.importedAt);
+      for (const r of recordList(imp)) {
+        const key = itemKey(c, x.src, r), due = dueOf(c, r), cycles = out.get(key) || [], cur = cycles[cycles.length - 1];
+        const fresh = () => ({ due, lastRotated: r.lastRotated || null, firstSeenAt: at, rotatedOn: null, seenAt: null, reminders: [], held: [] });
+        if (!cur) cycles.push(fresh());
+        else if (rotated(cur, r, due)) {
+          cur.rotatedOn = r.lastRotated && r.lastRotated !== cur.lastRotated ? r.lastRotated : at.slice(0, 10);
+          cur.seenAt = at; cycles.push(fresh());
+        } else if (due) cur.due = due;   // a corrected date or a changed interval: the same password
+        out.set(key, cycles);
+      }
+    }
+  }
+  const lead = Number(c.settings.reminderLeadDays), leadDays = Number.isFinite(lead) ? lead : 30;
+  const open = (cy, at) => cy.firstSeenAt <= at && (!cy.seenAt || at < cy.seenAt);
+  for (const r of [...(c.reminders || [])].sort((a, b) => codeOrder(isoTime(a.at), isoTime(b.at)))) {
+    const at = isoTime(r.at), day = at.slice(0, 10);
+    if (r.kind === 'test') continue;   // a test mail reached nobody real
+    if (r.kind === 'held') {
+      // a held week concerns every password that was inside its lead time and not rotated yet
+      out.forEach(cycles => { const cy = cycles.find(x => open(x, at)); if (cy && cy.due && day >= addDays(cy.due, -leadDays) && !cy.held.includes(day)) cy.held.push(day); });
+      continue;
+    }
+    for (const key of list(r.itemKeys)) {
+      const cycles = out.get(String(key)); if (!cycles) continue;
+      // the due date that was open when the mail went out; a mail from before the first import belongs to the first one
+      const cy = cycles.find(x => !x.seenAt || at < x.seenAt) || cycles[cycles.length - 1];
+      let e = cy.reminders.find(x => x.day === day);   // one run can log several mails for an account (one per person)
+      if (!e) { e = { at, day, to: [], cc: [], kinds: [], byHand: false }; cy.reminders.push(e); }
+      list(r.to).forEach(t => { if (!e.to.includes(t)) e.to.push(t); });
+      list(r.cc).forEach(t => { if (!e.cc.includes(t) && !e.to.includes(t)) e.cc.push(t); });
+      if (r.kind && !e.kinds.includes(r.kind)) e.kinds.push(r.kind);
+      if (r.kind === 'manual') e.byHand = true;
+    }
+  }
+  return out;
+}
+
+// The day of the next weekly run. On the run's weekday it is today until the run's hour has passed or a mail was logged.
+function nextRun(c, now) {
+  const today = isoDate(now), add = (REMINDER_WEEKDAY - toDate(today).getDay() + 7) % 7;
+  const ran = (c.reminders || []).some(r => dayOf(r.at) === today) || now.getHours() > REMINDER_HOUR;
+  return addDays(today, add === 0 && ran ? 7 : add);
+}
+
+// What the weekly flow does next for an item: { date, n, first, held }.
+// `held`: the next run would hold the reminders because the exports will be too old by then (freshUntil of the digest).
+function nextReminder(c, it, cycles, now, freshUntil) {
+  if (!it || !it.due) return null;
+  const lead = Number(c.settings.reminderLeadDays), run = nextRun(c, now), first = firstRunFor(it.due, Number.isFinite(lead) ? lead : 30);
+  const date = first > run ? first : run, cy = cycles && cycles[cycles.length - 1], n = cy ? cy.reminders.length : 0;
+  return { date, n: n + 1, first: n === 0, held: date === run && !(freshUntil && freshUntil >= run) };
+}
+
+// The audit view: one row per due date that fell into [from, to] and is not in the future.
+// daysBefore: how long before the due date the first reminder went out. onSchedule: it went out with the first weekly
+// run inside the lead time (null when the tool did not hold the account yet at that time).
+function auditRows(c, v, hist, from, to, now) {
+  const today = isoDate(now), end = to < today ? to : today, rows = [];
+  const lead = Number(c.settings.reminderLeadDays), leadDays = Number.isFinite(lead) ? lead : 30;
+  for (const it of (v && v.rotations) || []) {
+    (hist.get(it.key) || []).forEach((cy, cycle) => {
+      if (!cy.due || cy.due < from || cy.due > end) return;
+      const f = cy.reminders[0], firstRun = firstRunFor(cy.due, leadDays), tracked = cy.firstSeenAt.slice(0, 10) <= firstRun;
+      rows.push({
+        key: it.key, cycle, due: cy.due, firstReminder: f ? f.day : null, daysBefore: f ? daysBetween(f.day, cy.due) : null,
+        onSchedule: tracked ? !!f && f.day <= firstRun : null, reminders: cy.reminders.length, held: cy.held.length,
+        rotatedOn: cy.rotatedOn, daysEarly: cy.rotatedOn ? daysBetween(cy.rotatedOn, cy.due) : null,
+        daysOverdue: cy.rotatedOn ? null : daysBetween(cy.due, today)
+      });
+    });
+  }
+  return rows.sort((a, b) => codeOrder(a.due, b.due) || codeOrder(a.key, b.key));
+}
 
 function approverEmailsFor(c, req) {
   const exclude = new Set([req.requestedFor, req.requestedBy].filter(Boolean).map(norm));
@@ -2280,7 +2444,7 @@ const BUNDLED_WORKFLOWS = [
     }
   }
 ];  // filled by scripts/build_app.py from workflows/*.json
-const ui = { tab: 'home', f: {}, sort: {}, drawer: null, showAll: false, sheet: 0, rejecting: null, pending: null };
+const ui = { tab: 'home', f: {}, sort: {}, drawer: null, showAll: false, sheet: 0, rejecting: null, pending: null, more: false, navMore: false, cycle: null, rows: [], tlOpen: null, acctMore: false };
 
 const me = () => cfg && cfg.people[localStorage.getItem('aa_me') || \''] || null;
 
@@ -2511,15 +2675,22 @@ function renderHeader() {
     ${who}
     <button class="btn sm" data-action="leave">${store.mode === 'demo' ? 'Leave demo' : store.mode === 'lists' ? 'Disconnect' : 'Switch folder'}</button>`;
 }
-// left: the work; right (quieter): looking things up and managing the tool
-const TABS = [['home', 'Waiting for you'], ['requests', 'Requests'], ['rotations', 'Rotations'], ['access', 'Access']];
-const TABS_MORE = [['accounts', 'Accounts'], ['performance', 'Performance'], ['import', 'Import'], ['activity', 'Activity'], ['settings', 'Settings']];
+// Few entries for everybody: the overview, approvals when requests are imported, the audit report, set-up for those
+// who look after the tool. Every other page stays one click further away, behind More.
+const hasKind = k => view.sources.some(x => x.src.kind === k);
+const navTabs = () => [['home', view.rotations.length ? 'Overview' : 'Waiting for you'],
+  ...(view.rotations.length && hasKind('request') ? [['approvals', 'Approvals']] : []),
+  ...(view.rotations.length ? [['report', 'Audit report']] : []),
+  ...(coordinator() ? [['setup', 'Set-up']] : [])];
+const navMore = () => [...(hasKind('request') ? [['requests', 'Requests']] : []), ['rotations', 'Rotation table'], ...(hasKind('access') ? [['access', 'Access']] : []), ['accounts', 'Accounts'],
+  ...(hasKind('request') ? [['performance', 'Performance']] : []), ['import', 'Import'], ['activity', 'Activity'], ['settings', 'Settings']];
 function renderNav() {
   const n = $('#nav');
   if (!store) { n.innerHTML = \''; return; }
   const v = view, queue = v.sources.length ? homeQueue(me()) : [];
   const counts = {
-    home: [queue.length, true],
+    home: [v.rotations.length ? v.rotations.filter(r => r.bucket === 'overdue').length : queue.length, true],
+    approvals: [queue.length, true],
     requests: [openRequests().length, false],
     rotations: [v.rotations.filter(r => r.bucket === 'overdue' || r.bucket === 'week').length, true],
     access: [v.access.filter(a => a.bucket === 'expired' || a.bucket === 'week').length, true],
@@ -2529,15 +2700,18 @@ function renderNav() {
     const c = counts[id];
     return `<button class="${ui.tab === id ? 'active' : \''}${sec ? ' sec' : \''}" data-action="tab" data-tab="${id}" ${ui.tab === id ? 'aria-current="page"' : \''}>${label}${c && c[0] ? `<span class="count ${c[1] ? 'hot' : \''}">${c[0]}</span>` : \''}</button>`;
   };
-  n.innerHTML = TABS.map(btn(false)).join(\'') + '<span class="spacer"></span>' + TABS_MORE.map(btn(true)).join(\'');
+  const more = navMore(), inMore = more.some(([id]) => id === ui.tab);
+  n.innerHTML = navTabs().map(btn(false)).join(\'') + `<span class="spacer"></span><div class="navmore"><button class="sec ${inMore ? 'active' : \''}" data-action="moreNav" aria-haspopup="true" aria-expanded="${!!ui.navMore}">${inMore ? esc(more.find(([id]) => id === ui.tab)[1]) : 'More'} \u25be</button>${ui.navMore ? `<div class="navmenu" id="navmenu">${more.map(btn(true)).join(\'')}</div>` : \''}</div>`;
 }
 function renderView() {
   const el = $('#view');
   const act = document.activeElement, actId = act && act.id, pos = act && act.selectionStart;
   if (!store) { el.innerHTML = landingHTML(); return; }
-  const fn = { home: vHome, performance: vPerformance, rotations: vRotations, requests: vRequests, access: vAccess, accounts: vAccounts, import: vImport, activity: vActivity, settings: vSettings }[ui.tab];
+  renderFbar();
+  const fn = { home: () => (view.rotations.length ? vOverview() : vHome()), approvals: vHome, report: vReport, setup: vSetup, performance: vPerformance, rotations: vRotations, requests: vRequests, access: vAccess, accounts: vAccounts, import: vImport, activity: vActivity, settings: vSettings }[ui.tab];
   el.innerHTML = (store.identity === 'stamp' && cfg.admin.via === 'no-bootstrap' ? '<div class="banner warn">No admin is set up yet. The site owner must create stamps/_bootstrap.json \u2014 see the identity flow guide (power-automate/identity-stamp-flow.md). Until then no configuration change counts.</div>' : \'')
-    + fn();
+    + (fn || vHome)();
+  markOpenRow();
   if (actId) { const n = document.getElementById(actId); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch {} } }
 }
 
@@ -2690,7 +2864,7 @@ function rcptState(it) {
 const groupChip = (id, x) => { const g = cfg.groups[id];
   return `<span class="chip grp" title="${esc(g ? (g.members.map(m => m.name || m.email).join('\\n') || 'no members') : 'This group no longer exists')}">\U0001f465 ${esc(g ? g.name : id)}${g ? ` \u00b7 ${g.members.length}` : ' (missing)'}${x ? `<span class="x" title="Remove" data-action="rcptRemove" data-group="${esc(id)}">\u00d7</span>` : \''}</span>`; };
 // "Reminder to" section of a rotation's account panel
-function rcptSection(it) {
+function rcptSection(it, inPanel) {
   if (!ui.rcpt || ui.rcpt.key !== it.key) ui.rcpt = { key: it.key, q: \'', hl: 0, hits: [] };
   const { r, entries, pending } = rcptState(it), admin = canConfigure(), chosen = new Set(r.to.map(x => x.email));
   const chip = (p, x) => p.group ? groupChip(p.group, x) : `<span class="chip">${avatar(p)}${esc(p.name || p.email)}${x ? `<span class="x" title="Remove" data-action="rcptRemove" data-email="${esc(p.email)}">\u00d7</span>` : \''}</span>`;
@@ -2707,7 +2881,7 @@ function rcptSection(it) {
     <div class="field">${entries.map(p => chip(p, admin)).join(\'')}${entries.length || !admin ? \'' : '<span class="muted small">nobody yet</span>'}
       ${admin ? `<input id="rcpt-input" type="text" value="${esc(ui.rcpt.q)}" placeholder="Add a name, group or e-mail" autocomplete="off"><div id="rcpt-suggest">${rcptSuggestHTML(PICKERS['rcpt-input'])}</div>` : \''}</div>
     <h4>Copy (CC)</h4><div class="field ro">${ccs.length ? ccs.map(m => `<span class="chip cc">${esc(m)}</span>`).join(\'') : '<span class="muted small">none</span>'}</div>
-    <h4>Last reminded</h4><div class="muted small">${last ? `${fmtTs(last.at)} \u00b7 to ${esc(list(last.to).join(', ') || '\u2014')}${list(last.cc).length ? ' \u00b7 cc ' + esc(list(last.cc).join(', ')) : \''}` : 'not yet'}</div>`;
+    ${inPanel ? \'' : `<h4>Last reminded</h4><div class="muted small">${last ? `${fmtTs(last.at)} \u00b7 to ${esc(list(last.to).join(', ') || '\u2014')}${list(last.cc).length ? ' \u00b7 cc ' + esc(list(last.cc).join(', ')) : \''}` : 'not yet'}</div>`}`;
 }
 async function rcptSave(to) {
   const it = view.byKey.get(ui.drawer); if (!it) return;
@@ -3171,7 +3345,7 @@ function renderDrawer(key) {
     const head = k === 'request'
       ? `<h3>${esc(reqTitle(it))}</h3><p class="meta">${esc(reqMeta(it))}</p><p class="state">${reqStatusPill(it)} <span class="muted small">${esc(ageText(it))}</span></p>${reqActions(it, 'drawer')}${ctx.length ? `<h4>Good to know</h4><ul class="ctx">${ctx.map(c => `<li>${c}</li>`).join(\'')}</ul>` : \''}<h4>Details</h4>`
       : `<h3>${esc(k === 'access' ? it.person : it.accountName)}</h3>`;
-    body = `<p class="muted small">${esc(KINDS[k].single)}</p>${head}
+    body = k === 'rotation' ? rotationPanel(it, kv2(facts), people, hist) : `<p class="muted small">${esc(KINDS[k].single)}</p>${head}
       ${kv2(facts)}${decision}
       ${k === 'rotation' ? rcptSection(it) : \''}
       <h4>Assigned to</h4><select data-change="assign" style="width:100%"><option value="">\u2014 nobody \u2014</option>${people.map(p => `<option value="${esc(p.id)}" ${it.assigned && it.assigned.id === p.id ? 'selected' : \''}>${esc(p.name)}</option>`).join(\'')}</select>
@@ -3183,6 +3357,7 @@ function renderDrawer(key) {
   d.innerHTML = `<button class="btn sm close" data-action="closeDrawer">Close</button>${body}`;
   d.dataset.key = key;
   d.classList.add('open');
+  markOpenRow();
 }
 // the decisions recorded on an item, oldest first, each with its badges (counted or not)
 const decisionEvents = key => data.events.filter(e => e.type === 'decision_recorded' && e.payload && e.payload.itemKey === key).sort((a, b) => String(a.at).localeCompare(String(b.at)));
@@ -3192,7 +3367,7 @@ function importNote(it) {
   if (!latest || !bs.length || (cfg.importTrust[latest.id] || {}).status === 'verified') return \'';
   return `<div class="note">The import this request comes from: ${pills(bs)}<div class="meta">Decisions are judged only against confirmed imports.</div></div>`;
 }
-function closeDrawer() { ui.drawer = null; ui.rcpt = null; $('#drawer').classList.remove('open'); }
+function closeDrawer() { ui.drawer = null; ui.rcpt = null; ui.cycle = null; $('#drawer').classList.remove('open'); markOpenRow(); }
 
 /* ---------- modal ---------- */
 let modalResolve = null;
@@ -3382,7 +3557,8 @@ async function importConfig(file) {
 }
 function exportCSV(tab) {
   let rows;
-  if (tab === 'rotations') rows = [['Account', 'Platform', 'Safe', 'Spokesperson', 'Owner', 'Last rotated', 'Next due', 'Days left', 'Status', 'Last reminded', 'Assigned', 'Source'], ...view.rotations.map(i => [i.accountName, i.platform, i.safe, i.spokesperson, i.owner, i.lastRotated, i.due, i.daysLeft, BUCKET[i.bucket][0], lastRemindedOf(i).slice(0, 10), i.assigned ? i.assigned.name : \'', i.sourceName])];
+  if (tab === 'home' || tab === 'report') rows = rotationCSV(tab);
+  else if (tab === 'rotations') rows = [['Account', 'Platform', 'Safe', 'Spokesperson', 'Owner', 'Last rotated', 'Next due', 'Days left', 'Status', 'Last reminded', 'Assigned', 'Source'], ...view.rotations.map(i => [i.accountName, i.platform, i.safe, i.spokesperson, i.owner, i.lastRotated, i.due, i.daysLeft, BUCKET[i.bucket][0], lastRemindedOf(i).slice(0, 10), i.assigned ? i.assigned.name : \'', i.sourceName])];
   else if (tab === 'requests') rows = [['Request', 'Account', 'Platform', 'Type', 'Requested for', 'Requested by', 'Requested on', 'Age (days)', 'Source status', 'Approver roles', 'Recorded here', 'Assigned', 'Source'], ...view.requests.map(i => [i.requestId, i.accountName, i.platform, i.requestType, i.requestedFor, i.requestedBy, i.requestedAt, i.age, STATUS_LABEL[i.status], i.roles.map(r => r.name).join('; '), i.local.state, i.assigned ? i.assigned.name : \'', i.sourceName])];
   else if (tab === 'access') rows = [['Person', 'Account', 'Platform', 'Access role', 'Granted', 'Expires', 'Days left', 'Source'], ...view.access.map(i => [i.person, i.accountName, i.platform, i.accessRole, i.grantedAt, i.expiresAt, i.daysLeft, i.sourceName])];
   else rows = [['When', 'Who', 'What', 'Sign-in'], ...activityRows().map(r => [r.at, r.by, r.text, badgeText(r.badges)])];
@@ -3400,6 +3576,7 @@ async function useStore(s) {
   ui.tab = 'home'; ui.rejecting = null; ui.pending = null;
   // the demo has no sign-in: start as the persona with the most to decide
   if (store.identity === 'demo') { derive(); if (!me()) { const best = Object.values(cfg.people).map(p => [openRequests().filter(r => mayDecide(r, p)).length, p]).sort((a, b) => b[0] - a[0] || a[1].name.localeCompare(b[1].name))[0]; if (best) localStorage.setItem('aa_me', best[1].id); } }
+  derive(); if (view.rotations.length && hasKind('request') && homeQueue(me()).length) ui.tab = 'approvals';
   refresh(); scheduleDigest();  // a freshly opened tool writes a current digest
   clearInterval(pollTimer);
   if (store.shared) pollTimer = setInterval(poll, 15000);
@@ -3487,11 +3664,21 @@ async function openLists(site) {
    ========================================================================= */
 document.addEventListener('click', async e => {
   const a = e.target.closest('[data-action]');
+  if (ui.navMore && !(a && a.dataset.action === 'moreNav')) { ui.navMore = false; if (!a || a.dataset.action !== 'tab') renderNav(); }
   if (!a) { if (e.target.id === 'overlay') closeModal(false); return; }
   const act = a.dataset.action;
   try {
     switch (act) {
-      case 'tab': await flushPending(); ui.tab = a.dataset.tab; ui.rejecting = null; closeDrawer(); refresh(); window.scrollTo(0, 0); break;
+      case 'tab': await flushPending(); ui.tab = a.dataset.tab; ui.rejecting = null; ui.navMore = false; ui.more = false; closeDrawer(); refresh(); window.scrollTo(0, 0); break;
+      case 'moreNav': ui.navMore = !ui.navMore; renderNav(); break;
+      case 'preset': (ui.f[a.dataset.tab] = ui.f[a.dataset.tab] || {})[a.dataset.k] = a.dataset.v; closeDrawer(); renderView(); break;
+      case 'clearFilter': (ui.f[a.dataset.tab] || {})[a.dataset.k] = \''; renderView(); break;
+      case 'resetFilters': ui.f[a.dataset.tab] = { view: 'all' }; renderView(); break;
+      case 'moreFilters': ui.more = !ui.more; renderFbar(); break;
+      case 'openCycle': ui.cycle = { key: a.dataset.key, i: +a.dataset.cycle }; renderDrawer(a.dataset.key); break;
+      case 'otherCycle': ui.cycle = { key: a.dataset.key, i: +a.dataset.i }; renderDrawer(a.dataset.key); break;
+      case 'tlOpen': ui.tlOpen = a.dataset.k; renderDrawer(ui.drawer); break;
+      case 'exportRecord': exportRecord(); break;
       case 'goto': {
         await flushPending();
         ui.tab = a.dataset.tab; ui.f[ui.tab] = {};
@@ -3499,7 +3686,7 @@ document.addEventListener('click', async e => {
         if (pr.startsWith('b:')) ui.f[ui.tab].b = pr.slice(2);
         closeDrawer(); refresh(); window.scrollTo(0, 0); break;
       }
-      case 'open': renderDrawer(a.dataset.key); break;
+      case 'open': ui.cycle = null; renderDrawer(a.dataset.key); break;
       case 'closeDrawer': closeDrawer(); break;
       case 'rcptPick': { const h = ui.rcpt.hits[+a.dataset.i]; if (h) await rcptAdd(h); break; }
       case 'rcptRemove': await rcptSave(rcptCurrent().filter(x => (a.dataset.group ? x.group !== a.dataset.group : x.email !== a.dataset.email))); break;
@@ -3678,6 +3865,8 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (e.key === 'Escape') { if ($('#overlay').classList.contains('open')) { closeModal(false); wiz = null; } else if (ui.rejecting) { ui.rejecting = null; refresh(); } else closeDrawer(); }
+  // with a record open, the arrow keys walk through the list behind it
+  else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && ui.drawer && !$('#overlay').classList.contains('open') && !/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && stepRecord(e.key === 'ArrowDown' ? 1 : -1)) e.preventDefault();
 });
 document.addEventListener('click', e => { if (e.target.id === 'palette') closePalette(); });
 
@@ -3820,23 +4009,13 @@ function teamRows(mine) {
     .forEach(r => rows.push({ a: 'open', key: r.key, text: reqTitle(r), next: `${ageText(r)} \u00b7 ${r.local.state === 'sent' ? 'with the approvers in Teams/Outlook' : 'waits for ' + (r.roles.map(x => x.name).join(', ') || 'nobody: no role matches')}` }));
   const exp = view.access.filter(a => a.bucket === 'expired').length;
   if (exp) rows.push({ a: 'goto', tab: 'access', preset: 'b:expired', text: `${plural(exp, 'access entry', 'access entries')} expired`, next: 'People who still hold access past its end date' });
-  shrunkImports().forEach(x => rows.push({ a: 'tab', tab: 'import', text: `${x.name} lost ${x.removed} of ${plural(x.before, 'account')}`, next: 'Compared with the import before \u00b7 check that the export was complete' }));
   view.sources.filter(x => x.stale).forEach(x => rows.push({ a: 'tab', tab: 'import', text: `${x.src.name} needs a fresh export`, next: x.latest ? `Last import ${ago(x.latest.importedAt)} \u00b7 stale after ${plural(Number(x.src.staleAfterDays || s.staleAfterDays), 'day')}` : 'Never imported' }));
   return rows;
 }
 const rowButton = r => `<li><button data-action="${r.a}" ${r.key ? `data-key="${esc(r.key)}"` : \''} ${r.tab ? `data-tab="${r.tab}"` : \''} data-preset="${esc(r.preset || \'')}"><span>${esc(r.text)}</span><span class="next">${esc(r.next)}</span></button></li>`;
 
-/* ---------- rotations on the home screen: what is due, who answers for it, when it was last reminded ---------- */
-const DUE_SHOWN = 5, SHRUNK_SHARE = 0.2, SHRUNK_MIN = 3;
-const DUE_BUCKETS = ['overdue', 'week', 'month'];
-const dueLabel = b => b === 'overdue' ? 'Overdue' : `Due within ${plural(Number(cfg.settings[b === 'week' ? 'warnDays' : 'dueSoonDays']), 'day')}`;
-// Admins and Importers look after every account; everybody else sees the accounts assigned to them.
-function homeRotations(person) {
-  const team = coordinator();
-  const due = view.rotations.filter(r => DUE_BUCKETS.includes(r.bucket) && (team || (!!person && !!r.assigned && r.assigned.id === person.id)))
-    .sort((a, b) => a.daysLeft - b.daysLeft || String(a.accountName).localeCompare(String(b.accountName)));
-  return { team, due };
-}
+/* ---------- helpers for the rotation overview (05c-rotation.js) ---------- */
+const SHRUNK_SHARE = 0.2, SHRUNK_MIN = 3;
 // A rotation export that lost a large share of its accounts against the import before: exports are capped at a row
 // limit, so an unscoped download comes in incomplete. Accounts do not leave the vault when their password is rotated.
 function shrunkImports() {
@@ -3845,39 +4024,13 @@ function shrunkImports() {
 }
 // the account's owner: the person behind the personnel number in the vault object name, else the export's owner column
 const ownerName = it => { const p = directoryOf(view).get(ownerGpnOf(it.sourceRef)); return (p && p.name) || String(it.owner || \'').trim(); };
-function dueRow(it) {
-  const r = resolveRecipients(cfg, view, it), names = r.to.map(p => p.name || p.email), owner = ownerName(it), last = lastRemindedOf(it);
-  const who = names.length ? names.slice(0, 2).join(', ') + (names.length > 2 ? ` +${names.length - 2}` : \'') : 'Team mailbox';
-  const how = names.length ? { hand: 'set by hand', list: 'from the recipient list', rule: r.rule === 'owner' ? 'owner' : 'last modifier' }[r.via] : 'no person found';
-  const more = [how, owner && !names.includes(owner) ? `owner ${owner}` : \'', r.cc.length ? `copy to ${r.cc.map(p => p.name || p.email).join(', ')}` : \''].filter(Boolean).join(' \u00b7 ');
-  return `<li><button data-action="open" data-key="${esc(it.key)}">
-    <span data-col="due">${bucketPill(it.bucket, it.daysLeft)}</span>
-    <span data-col="account"><b>${esc(it.accountName)}</b><span class="next">${esc([it.platform, it.safe].filter(Boolean).join(' \u00b7 ') || '\u2014')}</span></span>
-    <span data-col="people">${esc(who)}<span class="next">${esc(more)}</span></span>
-    <span data-col="reminded">${last ? 'Reminded ' + fmtDate(last) : 'Not reminded yet'}</span>
-  </button></li>`;
-}
-function dueCard(rot) {
-  if (!rot.due.length) return \'';
-  const groups = DUE_BUCKETS.map(b => [b, rot.due.filter(r => r.bucket === b)]).filter(([, l]) => l.length);
-  const mode = cfg.settings.reminderRecipients === 'person' ? 'Reminders go to the people shown' : 'Reminders go to the team mailbox';
-  return `<section class="card due" aria-label="Passwords to rotate"><h2>Passwords to rotate <small>${rot.team ? esc(mode) : 'assigned to you'}</small></h2>
-    ${groups.map(([b, l]) => `<h3 data-bucket="${b}">${esc(dueLabel(b))} <span class="muted">\u00b7 ${l.length}</span></h3>
-      <ul class="rows">${l.slice(0, DUE_SHOWN).map(dueRow).join(\'')}</ul>
-      ${l.length > DUE_SHOWN ? `<p><button class="btn link" data-action="goto" data-tab="rotations" data-preset="b:${b}">Show all ${l.length} in Rotations</button></p>` : \''}`).join(\'')}
-  </section>`;
-}
-
 function vHome() {
   if (!view.sources.length) return `<div class="card"><h2>Welcome</h2><p>No data yet. Start in <button class="btn link" data-action="tab" data-tab="import">Import</button>: drop the export of a source tool. Then add your team and roles in <button class="btn link" data-action="tab" data-tab="settings">Settings</button>.</p></div>`;
   const w = whoState(), person = me(), queue = homeQueue(person), open = openRequests().length;
   const toSend = queue.filter(notSent).length, n = queue.length;
-  const rot = homeRotations(person), hasRequests = view.sources.some(x => x.src.kind === 'request');
   let title, lead = \'';
   if (n && toSend === n) title = `${plural(n, 'request')} ${n === 1 ? 'is' : 'are'} not with the approvers yet`;
   else if (n) title = `${plural(n, 'request')} ${n === 1 ? 'waits' : 'wait'} for ${toSend ? 'you' : 'your decision'}`;
-  else if (rot.due.length) title = `${plural(rot.due.length, 'password')} ${rot.due.length === 1 ? 'is' : 'are'} due for rotation`;
-  else if (rot.team && view.rotations.length && !hasRequests) title = `No password is due within ${plural(Number(cfg.settings.dueSoonDays), 'day')}`;
   else if (flowMode()) title = 'Every open request is with the approvers';
   else if (person) title = 'Nothing waits for your decision';
   else if (w.kind === 'unlisted') { title = 'You are not on the team list yet'; lead = `Your sign-in ${esc(w.email)} is confirmed, but no person carries this address. ${canConfigure() ? 'Add yourself in <button class="btn link" data-action="tab" data-tab="settings">Settings</button>.' : 'Ask an admin to add you in Settings \u203a People.'}`; }
@@ -3887,13 +4040,11 @@ function vHome() {
   const fu = followUps(person), team = coordinator() ? teamRows(queue) : null;
   const side = (fu.length ? `<div class="card"><h2>Decided by you <small>until the source tool shows it</small></h2><ul class="rows">${fu.map(f => rowButton({ a: 'open', key: f.it.key, text: `${f.verb} \u00b7 ${reqTitle(f.it)}`, next: f.next })).join(\'')}</ul></div>` : \'')
     + (team ? `<div class="card"><h2>Team <small>needs attention</small></h2>${team.length ? `<ul class="rows">${team.map(rowButton).join(\'')}</ul>` : '<p class="muted small">Nothing needs attention.</p>'}</div>` : \'');
-  // held rotation reminders concern the people who import: shown above everything else, to them only
-  return `${coordinator() ? holdBanner() : \''}<div class="home ${side ? \'' : 'solo'}">
+  return `<div class="home ${side ? \'' : 'solo'}">
     <section class="queue" aria-label="Waiting for you">
       <h1 class="page-title">${esc(title)}</h1>${lead ? `<p class="subtitle">${lead}</p>` : \''}
       ${shown.map(reqCard).join(\'')}
       ${queue.length > shown.length ? `<p><button class="btn link" data-action="tab" data-tab="requests">Show all ${queue.length} in Requests</button></p>` : \''}
-      ${dueCard(rot)}
     </section>
     ${side ? `<aside class="side" aria-label="Follow-ups">${side}</aside>` : \''}
   </div>`;
@@ -3924,7 +4075,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 const pal = { items: [], sel: 0 };
 function palResults(q) {
   const out = [], add = (label, hint, go) => out.push({ label, hint, go });
-  const pages = [...TABS, ...TABS_MORE].filter(([, l]) => textMatch(q, l));
+  const pages = [...navTabs(), ...navMore()].filter(([, l]) => textMatch(q, l));
   if (!q) { homeQueue(me()).slice(0, 5).forEach(r => add(reqTitle(r), 'waits for you', { open: r.key })); pages.forEach(([id, l]) => add(l, 'page', { tab: id })); return out; }
   view.requests.filter(r => textMatch(q, r.requestId, r.accountName, r.requestedFor, r.requestedBy, r.requestType)).sort(byAge).slice(0, 5)
     .forEach(r => add(`${reqTitle(r)} \u00b7 ${r.accountName}`, [r.requestId, reqStatus(r)[1]].filter(Boolean).join(' \u00b7 '), { open: r.key }));
@@ -3946,6 +4097,233 @@ async function palGo(i) {
   if (x.go.tab) { await flushPending(); ui.tab = x.go.tab; if (x.go.q) ui.f[ui.tab] = { q: x.go.q }; closeDrawer(); refresh(); window.scrollTo(0, 0); }
   else renderDrawer(x.go.open);
 }
+/* =========================================================================
+   Password rotation first (use case 1): overview, audit report, set-up, and the record of an account in the panel.
+   Everything here reads what the tool already holds: the imports of the rotation sources and the send log.
+   ========================================================================= */
+const viewMemo = new WeakMap();
+const memo = (k, fn) => { let m = viewMemo.get(view); if (!m) viewMemo.set(view, m = {}); return k in m ? m[k] : (m[k] = fn()); };
+const rotHist = () => memo('hist', () => rotationHistory(cfg, view));
+const remNow = () => memo('rr', () => rotationReminders(cfg, view, new Date()));
+const cyclesOf = it => rotHist().get(it.key) || [];
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+// "7 Dec", with the year when it is not this year; wd: "Mon 14 Dec"
+const fmtDay = (s, wd) => { if (!s) return '\u2014'; const d = toDate(s); return (wd ? WEEKDAYS[d.getDay()] + ' ' : \'') + d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }); };
+// an address of the send log as a name, where the tool knows one
+const mailNames = () => memo('names', () => { const m = new Map(); pickerPeople(cfg, view).forEach(p => { if (p.email) m.set(normEmail(p.email), p.name || p.email); }); list(cfg.settings.reminderTeamMailbox).forEach(e => m.set(normEmail(e), 'Team mailbox')); return m; });
+const mailName = e => mailNames().get(normEmail(e)) || e;
+const sentTo = r => `to ${esc(r.to.map(mailName).join(', ') || '\u2014')}${r.cc.length ? ' \u00b7 copy ' + esc(r.cc.map(mailName).join(', ')) : \''}`;
+// the person who answers for the account (what per-person mode resolves to), and who the next mail goes to
+const respOf = it => { const r = resolveRecipients(cfg, view, it); return r.to.length ? r.to.map(p => p.name || p.email).join(', ') : 'Team mailbox'; };
+const remindedWho = it => (remNow().mode === 'person' && resolveRecipients(cfg, view, it).to.length ? respOf(it) : 'the team mailbox');
+const nextOf = it => nextReminder(cfg, it, cyclesOf(it), new Date(), remNow().freshUntil);
+const nextText = (it, nx) => `${nx.first ? 'first reminder' : 'reminder ' + nx.n} to ${remindedWho(it)}`;
+const DUE_NOW = ['overdue', 'week', 'month'];
+const rotStage = it => { const c = cyclesOf(it), cy = c[c.length - 1]; return cy && cy.reminders.length ? 'reminded' : DUE_NOW.includes(it.bucket) ? 'none' : \''; };
+// the reminders of one due date as dots; the bar marks the due date, a ring a reminder sent by hand
+function dotsOf(cy) {
+  let out = \'', passed = false;
+  cy.reminders.forEach(r => { if (!passed && cy.due && r.day > cy.due) { out += '<i class="due" title="Due date"></i>'; passed = true; } out += `<i class="${r.byHand ? 'h' : \''}" title="${esc(fmtDay(r.day) + ' \u00b7 ' + r.to.map(mailName).join(', '))}"></i>`; });
+  return `<span class="dots">${out}</span>`;
+}
+
+/* ---------- the filter bar, in the top bar ---------- */
+const ROT_VIEWS = { attention: i => DUE_NOW.includes(i.bucket), overdue: i => i.bucket === 'overdue', due: i => i.bucket === 'week' || i.bucket === 'month', all: () => true };
+const REM_STAGES = [['none', 'Not reminded yet'], ['reminded', 'Reminded']];
+const PERIODS = [['quarter', 'This quarter'], ['last', 'Last quarter'], ['year', 'This year']];
+const rotView = () => (ROT_VIEWS[fval('home', 'view')] ? fval('home', 'view') : 'attention');
+const overviewShown = () => ui.tab === 'home' && view.rotations.length > 0;
+function overviewRows() {
+  const pl = fval('home', 'platform'), sf = fval('home', 'safe'), rs = fval('home', 'resp'), rem = fval('home', 'rem');
+  return view.rotations.filter(i => ROT_VIEWS[rotView()](i) && (!pl || i.platform === pl) && (!sf || i.safe === sf) && (!rem || rotStage(i) === rem) && (!rs || respOf(i) === rs))
+    .sort((a, b) => (a.daysLeft == null ? 1e9 : a.daysLeft) - (b.daysLeft == null ? 1e9 : b.daysLeft) || String(a.accountName).localeCompare(String(b.accountName)));
+}
+function renderFbar() {
+  const el = $('#fbar'); if (!el) return;
+  if (!store || !(overviewShown() || ui.tab === 'report')) { el.innerHTML = \''; return; }
+  const tab = ui.tab, keys = tab === 'home' ? ['rem', 'platform', 'safe', 'resp'] : ['platform', 'safe'];
+  const pre = (k, v, l, n) => `<button class="preset ${(tab === 'home' ? rotView() : fval('report', 'period') || 'quarter') === v ? 'on' : \''}" data-action="preset" data-tab="${tab}" data-k="${k}" data-v="${v}">${l}${n == null ? \'' : `<b>${n}</b>`}</button>`;
+  const text = k => (k === 'rem' ? (REM_STAGES.find(x => x[0] === fval(tab, k)) || [])[1] : fval(tab, k));
+  const tagsHTML = keys.filter(k => fval(tab, k)).map(k => `<button class="ftag" data-action="clearFilter" data-tab="${tab}" data-k="${k}" title="Remove this filter">${esc(text(k))} \u00d7</button>`).join(\'');
+  const extra = keys.filter(k => fval(tab, k)).length, rot = view.rotations;
+  const selects = [tab === 'home' ? selectFilter(tab, 'rem', 'Reminders', REM_STAGES) : \'', selectFilter(tab, 'platform', 'Platform', platforms(rot)), safesOf(rot).length ? selectFilter(tab, 'safe', 'Safe', safesOf(rot)) : \'',
+    tab === 'home' ? selectFilter(tab, 'resp', 'Responsible', [...new Set(rot.map(respOf))].sort().map(x => [x, x])) : \''].join(\'');
+  el.innerHTML = (tab === 'home'
+    ? pre('view', 'attention', 'Needs attention', rot.filter(ROT_VIEWS.attention).length) + pre('view', 'overdue', 'Overdue', rot.filter(ROT_VIEWS.overdue).length) + pre('view', 'due', `Due within ${esc(cfg.settings.dueSoonDays)} days`, rot.filter(ROT_VIEWS.due).length) + pre('view', 'all', 'All', rot.length)
+    : PERIODS.map(([v, l]) => pre('period', v, l)).join(\''))
+    + `<span class="spacer"></span>${tagsHTML}<button class="btn sm" data-action="moreFilters" aria-expanded="${!!ui.more}">Filters${extra ? ' \u00b7 ' + extra : \''} ${ui.more ? '\u25b4' : '\u25be'}</button>
+      <button class="btn sm" data-action="csv" data-tab="${tab}">${tab === 'home' ? 'Export this view' : 'Export for audit'}</button>
+      ${ui.more ? `<div class="fmore">${selects}</div>` : \''}`;
+}
+
+/* ---------- overview: where every password stands today ---------- */
+function vOverview() {
+  const rot = view.rotations, s = cfg.settings, over = rot.filter(ROT_VIEWS.overdue).length, due = rot.filter(ROT_VIEWS.due).length, rows = overviewRows(), rr = remNow();
+  ui.rows = rows.map(i => ({ key: i.key }));
+  const title = over || due ? [over ? `${plural(over, 'password')} ${over === 1 ? 'is' : 'are'} overdue` : \'', due ? `${over ? due + ' more' : plural(due, 'password')} ${due === 1 ? 'is' : 'are'} due within ${s.dueSoonDays} days` : \''].filter(Boolean).join(', ')
+    : `No password is due within ${s.dueSoonDays} days`;
+  const latest = view.sources.filter(x => x.src.kind === 'rotation' && x.latest).map(x => x.latest.importedAt).sort().pop();
+  const today = isoDate(new Date()), run = nextRun(cfg, new Date()), inRun = rot.filter(i => { const nx = nextOf(i); return nx && nx.date === run; });
+  const staleNow = !(rr.freshUntil && rr.freshUntil >= today), heldNext = !staleNow && inRun.some(i => nextOf(i).held);
+  const people = new Set(inRun.map(remindedWho));
+  const auto = !inRun.length ? `<b>Runs by itself.</b> No reminder is due on ${fmtDay(run, true)}.`
+    : staleNow ? `<b>On hold.</b> The reminders for ${plural(inRun.length, 'account')} wait for a fresh export.`
+    : heldNext ? `<b>On hold from ${fmtDay(run, true)}.</b> By then the export is older than ${rr.maxImportAgeDays} days, so the reminders for ${plural(inRun.length, 'account')} would not go out. Import a fresh export before then.`
+    : `<b>Runs by itself.</b> On ${fmtDay(run, true)} the weekly reminder goes out for ${plural(inRun.length, 'account')}, to ${rr.mode === 'person' && !(people.size === 1 && people.has('the team mailbox')) ? plural(people.size, 'recipient') : 'the team mailbox'}.`;
+  const warn = coordinator() ? holdBanner() + shrunkImports().map(x => `<div class="banner warn">${esc(x.name)} lost ${x.removed} of ${plural(x.before, 'account')} against the import before. Check that the export was complete.</div>`).join(\'') : \'';
+  return `${warn}<h1 class="page-title">${esc(title)}</h1>
+    <p class="subtitle">Where every password stands today \u00b7 ${plural(rot.length, 'account')}${latest ? ' \u00b7 last export ' + ago(latest) : \''}</p>
+    <div class="auto ${staleNow || heldNext ? 'hold' : \''}"><span>${auto}${cfg.reminders.length ? \'' : ' No reminder is on record yet: the weekly flow has to be set up once.'}</span></div>
+    <div class="tools"><span>${plural(rows.length, 'account')}${rows.length !== rot.length ? ' of ' + rot.length : \''} \u00b7 click a row for its record</span>
+      <span class="legend"><span><span class="dots"><i></i></span>reminder</span><span><span class="dots"><i class="due"></i></span>due date</span></span></div>
+    <div class="card wide">${rows.length ? `<table class="rot"><thead><tr><th>Account</th><th>Password due</th><th>Reminders</th><th>Last reminder</th><th>Next step</th></tr></thead><tbody>
+      ${rows.map(i => { const c = cyclesOf(i), cy = c[c.length - 1], r = cy ? cy.reminders : [], last = r[r.length - 1], nx = nextOf(i);
+        return `<tr class="click" data-action="open" data-key="${esc(i.key)}">
+          <td data-col="account"><b>${esc(i.accountName)}</b><small>${esc([i.platform, i.safe].filter(Boolean).join(' \u00b7 ') || '\u2014')}</small></td>
+          <td data-col="due">${bucketPill(i.bucket, i.daysLeft)}<small>${i.due ? 'due ' + fmtDay(i.due) : 'no date in the export'}</small></td>
+          <td data-col="reminders">${r.length ? dotsOf(cy) : \''}<small>${r.length || (DUE_NOW.includes(i.bucket) ? 'not reminded yet' : '\u2014')}</small></td>
+          <td data-col="last">${last ? fmtDay(last.day) + `<small>${sentTo(last)}</small>` : '\u2014'}</td>
+          <td data-col="next">${nx ? fmtDay(nx.date, true) + `<small>${esc(nextText(i, nx))}${nx.held ? ' \u00b7 on hold without a fresh export' : \''}</small>` : '\u2014'}</td></tr>`; }).join(\'')}
+      </tbody></table>` : `<div class="empty">No account matches. <button class="btn link" data-action="resetFilters" data-tab="home">Show all accounts</button></div>`}</div>`;
+}
+
+/* ---------- audit report: every password that came due in a period ---------- */
+function reportPeriod() {
+  const p = fval('report', 'period') || 'quarter', t = new Date(), y = t.getFullYear();
+  if (p === 'year') return [`${y}-01-01`, `${y}-12-31`];
+  const d = new Date(y, (Math.floor(t.getMonth() / 3) - (p === 'last' ? 1 : 0)) * 3, 1);
+  return [isoDate(d), isoDate(new Date(d.getFullYear(), d.getMonth() + 3, 0))];
+}
+function reportRows() {
+  const [from, to] = reportPeriod(), pl = fval('report', 'platform'), sf = fval('report', 'safe');
+  return auditRows(cfg, view, rotHist(), from, to, new Date()).map(r => ({ ...r, it: view.byKey.get(r.key) })).filter(r => r.it && (!pl || r.it.platform === pl) && (!sf || r.it.safe === sf));
+}
+const resultPill = r => r.daysEarly == null ? `<span class="pill p-red">${r.daysOverdue} d overdue</span>` : r.daysEarly >= 0 ? `<span class="pill p-green">${r.daysEarly} d early</span>` : `<span class="pill p-amber">${-r.daysEarly} d late</span>`;
+function vReport() {
+  const [from, to] = reportPeriod(), rows = reportRows(), lead = remNow().leadDays;
+  ui.rows = rows.map(r => ({ key: r.key, cycle: r.cycle }));
+  const early = rows.filter(r => r.daysEarly != null && r.daysEarly >= 0).length, sent = rows.reduce((n, r) => n + r.reminders, 0);
+  const judged = rows.filter(r => r.onSchedule !== null), ok = judged.filter(r => r.onSchedule).length, held = rows.filter(r => r.held).length;
+  const num = (v, l) => `<div><b>${v}</b>${l}</div>`;
+  return `<h1 class="page-title">Audit report \u00b7 ${fmtDay(from)} to ${fmtDate(to)}</h1>
+    <p class="subtitle">Every password that came due in this period, also the ones rotated long ago, and what was done about each. One row per due date.</p>
+    <div class="nums">${num(rows.length, rows.length === 1 ? 'password came due' : 'passwords came due')}${num(early, 'rotated before the due date')}${num(sent, sent === 1 ? 'reminder sent' : 'reminders sent')}${num(`${ok} of ${judged.length}`, `reminded with the first weekly run inside ${lead} days`)}</div>
+    ${rows.length - judged.length ? `<p class="subtitle">${plural(rows.length - judged.length, 'due date')} ${rows.length - judged.length === 1 ? 'is' : 'are'} not judged: the tool did not hold the account yet when its first reminder was due.</p>` : \''}
+    ${held ? `<p class="subtitle">For ${plural(held, 'due date')} the reminders were held for at least one week because the export was too old.</p>` : \''}
+    <div class="card wide">${rows.length ? `<table class="rot"><thead><tr><th>Account</th><th>Due</th><th>First reminder</th><th>Reminders</th><th>Rotated</th><th>Result</th></tr></thead><tbody>
+      ${rows.map(r => { const cy = cyclesOf(r.it)[r.cycle];
+        return `<tr class="click" data-action="openCycle" data-key="${esc(r.key)}" data-cycle="${r.cycle}">
+          <td data-col="account"><b>${esc(r.it.accountName)}</b><small>${esc([r.it.platform, r.it.safe].filter(Boolean).join(' \u00b7 ') || '\u2014')}</small></td>
+          <td data-col="due">${fmtDay(r.due)}</td>
+          <td data-col="first">${r.firstReminder ? fmtDay(r.firstReminder) + `<small>${r.daysBefore >= 0 ? r.daysBefore + ' days before' : -r.daysBefore + ' days after the due date'}${r.held ? ' \u00b7 held ' + plural(r.held, 'week') : \''}</small>` : '\u2014'}</td>
+          <td data-col="reminders">${r.reminders ? dotsOf(cy) : \''}<small>${r.reminders}</small></td>
+          <td data-col="rotated">${r.rotatedOn ? fmtDay(r.rotatedOn) : '\u2014'}</td><td data-col="result">${resultPill(r)}</td></tr>`; }).join(\'')}
+      </tbody></table>` : `<div class="empty">${view.rotations.length ? 'No password came due in this period.' : 'No rotation data imported yet.'}</div>`}</div>`;
+}
+
+/* ---------- the record of an account, in the panel ---------- */
+// Everything on record for one due date, oldest first: reminders, held weeks, the due date passing, notes, the rotation.
+function recordEvents(it, ci) {
+  const cycles = cyclesOf(it), cy = cycles[ci], ev = [], today = isoDate(new Date());
+  if (!cy) return ev;
+  cy.reminders.forEach((r, n) => ev.push({ at: r.at, day: r.day, kind: 'reminder', n: n + 1, what: r.byHand ? 'Reminder sent by hand' : 'Reminder ' + (n + 1), to: r.to, cc: r.cc, html: `<b>${r.byHand ? 'Reminder sent by hand' : 'Reminder ' + (n + 1)}</b> ${sentTo(r)}${n === 0 && cy.due ? `<small>${daysBetween(r.day, cy.due) >= 0 ? daysBetween(r.day, cy.due) + ' days before the due date' : 'after the due date'}</small>` : \''}` }));
+  cy.held.forEach(d => ev.push({ at: d + 'T00:00:01', day: d, kind: 'held', cls: 'late', what: 'Reminders held: the export was too old', html: '<b>Reminders held</b> this week<small>the export was too old</small>' }));
+  if (cy.due && cy.due <= today && (!cy.rotatedOn || cy.rotatedOn > cy.due)) ev.push({ at: cy.due + 'T23:59:59', day: cy.due, kind: 'due', cls: 'late', what: 'Due date passed', html: '<b>Due date passed</b>' });
+  (it.notes || []).filter(n => { const at = isoTime(n.at), i = cycles.findIndex(x => !x.seenAt || at < x.seenAt); return (i < 0 ? cycles.length - 1 : i) === ci; })
+    .forEach(n => ev.push({ at: isoTime(n.at), day: isoTime(n.at).slice(0, 10), kind: 'note', cls: 'hand', what: 'Note by ' + n.by + ': ' + n.text, html: `<b>Note</b> by ${esc(n.by)}<small>${esc(n.text)}</small>` }));
+  if (cy.rotatedOn) { const d = cy.due ? daysBetween(cy.rotatedOn, cy.due) : null; ev.push({ at: cy.rotatedOn + 'T23:59:58', day: cy.rotatedOn, kind: 'rotated', cls: 'rot', what: 'Password rotated', html: `<b>Password rotated</b>${d == null ? \'' : d >= 0 ? ' \u00b7 ' + d + ' days before the due date' : ' \u00b7 ' + -d + ' days late'}<small>seen in the export of ${fmtDay(cy.seenAt.slice(0, 10))}</small>` }); }
+  return ev.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+}
+// long weekly runs fold into one line until opened
+function timelineHTML(it, ci) {
+  const ev = recordEvents(it, ci), out = [], key = it.key + '#' + ci, open = ui.tlOpen === key;
+  const li = (e, when) => `<li class="${e.cls || \''}"><time>${when || fmtDay(e.day)}</time><span>${e.html}</span></li>`;
+  for (let i = 0; i < ev.length; i++) {
+    let j = i; while (ev[j + 1] && ev[j].kind === 'reminder' && ev[j + 1].kind === 'reminder' && ev[j].n > 1) j++;
+    if (!open && ev[i].kind === 'reminder' && ev[i].n > 1 && j - i >= 2) {
+      out.push(li({ html: `<b>Reminders ${ev[i].n} to ${ev[j].n}</b> ${sentTo(ev[i])}<small>every week \u00b7 <button class="btn link" data-action="tlOpen" data-k="${esc(key)}">show each</button></small>` }, `${fmtDay(ev[i].day)} \u2013 ${fmtDay(ev[j].day)}`));
+      i = j;
+    } else out.push(li(ev[i]));
+  }
+  const last = cyclesOf(it).length - 1, nx = ci === last ? nextOf(it) : null;
+  if (nx) out.push(`<li class="next"><time>${fmtDay(nx.date, true)}</time><span><b>Next:</b> ${esc(nextText(it, nx))}<small>${nx.held ? 'on hold unless a fresh export is imported before then' : 'unless the next export shows a new password'}</small></span></li>`);
+  return out.length ? `<ul class="tl">${out.join(\'')}</ul>` : '<p class="muted small">Nothing on record yet.</p>';
+}
+function rotationPanel(it, factsHTML, people, hist) {
+  const cycles = cyclesOf(it), last = cycles.length - 1, ci = ui.cycle && ui.cycle.key === it.key && ui.cycle.i >= 0 && ui.cycle.i <= last ? ui.cycle.i : last, cy = cycles[ci], isCur = ci === last;
+  const nx = nextOf(it), owner = ownerName(it), other = cycles[isCur ? last - 1 : last];
+  const pos = (ui.rows || []).findIndex(r => r.key === it.key && (r.cycle == null || r.cycle === ci));
+  const top = !cy ? \'' : isCur ? `<div class="p-next"><span>${bucketPill(it.bucket, it.daysLeft)} <span class="muted small">${it.due ? 'due ' + fmtDate(it.due) : 'no due date in the export'}</span></span>
+      <span class="big">${nx ? `Next: ${fmtDay(nx.date, true)} \u00b7 ${esc(nextText(it, nx))}` : 'No reminders: the export has no due date for this account'}</span>
+      ${nx && nx.held ? '<span class="muted small">On hold unless a fresh export is imported before then.</span>' : \''}</div>`
+    : `<div class="p-next"><span><span class="pill p-grey">closed</span> <span class="muted small">due ${fmtDate(cy.due)} \u00b7 rotated ${fmtDate(cy.rotatedOn)}</span></span>
+      <span class="big">This password was rotated ${daysBetween(cy.rotatedOn, cy.due) >= 0 ? daysBetween(cy.rotatedOn, cy.due) + ' days before' : -daysBetween(cy.rotatedOn, cy.due) + ' days after'} its due date</span></div>`;
+  return `<div class="p-head"><h3>${esc(it.accountName)}${it.platform ? ' \u00b7 ' + esc(it.platform) : \''}</h3><p class="muted small">${esc([it.safe, owner ? 'owner ' + owner : \''].filter(Boolean).join(' \u00b7 ') || KINDS.rotation.single)}</p></div>
+    ${top}
+    <div class="sec who">${rcptSection(it, true)}</div>
+    <div class="sec"><h4>What was done <small>${cy ? `${plural(cy.reminders.length, 'reminder')} for the password due ${fmtDay(cy.due)}` : \''}</small></h4>
+      ${cy ? timelineHTML(it, ci) : '<p class="muted small">Nothing on record yet.</p>'}
+      <div class="toolbar" style="justify-content:space-between;margin:.2rem 0 0">${other ? `<button class="btn link" data-action="otherCycle" data-key="${esc(it.key)}" data-i="${isCur ? last - 1 : last}">${isCur ? `Before that: password due ${fmtDay(other.due)}, rotated ${fmtDay(other.rotatedOn)}` : `Now: password due ${fmtDay(other.due)}`}</button>` : '<span></span>'}
+        <button class="btn sm" data-action="exportRecord">Export this record</button></div></div>
+    <div class="sec"><h4>Add to the record</h4>
+      <textarea id="noteText" placeholder="Add a note \u2014 e.g. 'Rotated on 12 Dec, waiting for the export to update'"></textarea>
+      <div class="toolbar" style="margin-top:.4rem"><button class="btn sm" data-action="addNote">Add note</button></div></div>
+    <details class="acct-more" ${ui.acctMore ? 'open' : \''}><summary>Account details</summary>
+      ${factsHTML}
+      <h4>Assigned to</h4><select data-change="assign" style="width:100%"><option value="">\u2014 nobody \u2014</option>${people.map(p => `<option value="${esc(p.id)}" ${it.assigned && it.assigned.id === p.id ? 'selected' : \''}>${esc(p.name)}</option>`).join(\'')}</select>
+      <h4>Team activity</h4>${hist.length ? hist.map(e => `<div class="note">${esc(describeEvent(e))}<div class="meta">${esc(e.by)} \u00b7 ${fmtTs(e.at)}</div></div>`).join(\'') : '<p class="muted small">No team activity on this item.</p>'}
+    </details>
+    <p class="p-foot"><span>\u2191 \u2193 next account \u00b7 Esc close</span><span>${pos >= 0 ? `${pos + 1} of ${ui.rows.length}` : \''}</span></p>`;
+}
+// the row of the open record stays marked in the list behind the panel
+function markOpenRow() {
+  document.querySelectorAll('#view tr.cur').forEach(r => r.classList.remove('cur'));
+  if (!ui.drawer) return;
+  const cyc = ui.cycle && ui.cycle.key === ui.drawer ? ui.cycle.i : null;
+  const row = [...document.querySelectorAll('#view tr[data-key]')].find(r => r.dataset.key === ui.drawer && (r.dataset.cycle == null || cyc == null || +r.dataset.cycle === cyc));
+  if (row) { row.classList.add('cur'); row.scrollIntoView({ block: 'nearest' }); }
+}
+// arrow keys walk through the list while the panel is open
+function stepRecord(d) {
+  const rows = ui.rows || []; if (!ui.drawer || !rows.length) return false;
+  const cyc = ui.cycle && ui.cycle.key === ui.drawer ? ui.cycle.i : null;
+  const i = rows.findIndex(r => r.key === ui.drawer && (r.cycle == null || cyc == null || r.cycle === cyc)), n = rows[i + d];
+  if (i < 0 || !n) return false;
+  ui.cycle = n.cycle == null ? null : { key: n.key, i: n.cycle };
+  renderDrawer(n.key);
+  return true;
+}
+function exportRecord() {
+  const it = view.byKey.get(ui.drawer); if (!it) return;
+  const rows = [['Date', 'Password due', 'What', 'To', 'Copy']];
+  cyclesOf(it).forEach((cy, ci) => recordEvents(it, ci).forEach(e => rows.push([e.day, cy.due || \'', e.what, (e.to || []).join(', '), (e.cc || []).join(', ')])));
+  download(`record-${slug(it.accountName)}-${slug(it.platform || 'account')}-${isoDate(new Date())}.csv`, toCSV(rows), 'text/csv');
+}
+function rotationCSV(tab) {
+  if (tab === 'home') return [['Account', 'Platform', 'Safe', 'Due', 'Days left', 'Responsible', 'Reminders', 'Last reminder', 'Last reminder to', 'Next step', 'Next step on'], ...overviewRows().map(i => {
+    const c = cyclesOf(i), r = c.length ? c[c.length - 1].reminders : [], l = r[r.length - 1], nx = nextOf(i);
+    return [i.accountName, i.platform, i.safe, i.due, i.daysLeft, respOf(i), r.length, l ? l.day : \'', l ? l.to.join(', ') : \'', nx ? nextText(i, nx) : \'', nx ? nx.date : \'']; })];
+  return [['Account', 'Platform', 'Safe', 'Due', 'First reminder', 'Days before due', 'Reminders', 'Weeks held', 'Reminded with the first weekly run', 'Rotated', 'Days early (negative: late)', 'Days overdue'], ...reportRows().map(r =>
+    [r.it.accountName, r.it.platform, r.it.safe, r.due, r.firstReminder, r.daysBefore, r.reminders, r.held, r.onSchedule == null ? 'not judged' : r.onSchedule ? 'yes' : 'no', r.rotatedOn, r.daysEarly, r.daysOverdue])];
+}
+
+/* ---------- set-up: the three things that keep the reminders running ---------- */
+function vSetup() {
+  const rs = view.sources.filter(x => x.src.kind === 'rotation'), rr = remNow(), people = Object.values(cfg.people);
+  const holds = r => people.filter(p => (p.roles || []).includes(r)).length, lastMail = cfg.reminders[cfg.reminders.length - 1];
+  const step = (n, ok, title, text, btn, tab) => `<div class="sstep"><span class="n ${ok ? \'' : 'todo'}">${n}</span><span><b>${title}</b><small>${text}</small></span><button class="btn sm" data-action="tab" data-tab="${tab}">${btn}</button></div>`;
+  const data = rs.length ? rs.map(x => `${esc(x.src.name)} \u00b7 ${x.latest ? 'last import ' + ago(x.latest.importedAt) + ' \u00b7 ' + plural(x.latest.rowCount, 'account') : 'never imported'}${x.stale ? ' \u00b7 needs a fresh export' : \''}`).join('<br>') : 'No password export imported yet';
+  const rem = `Every Monday, from ${rr.leadDays} days before the due date \u00b7 to ${rr.mode === 'person' ? 'the responsible person, team mailbox in copy' : 'the team mailbox'} \u00b7 held when the export is older than ${rr.maxImportAgeDays} days`
+    + (rr.test ? `<br>Test: every mail goes to ${esc(rr.testRecipient)} only` : \'') + (rr.teamMailbox.length ? \'' : '<br>No team mailbox set yet')
+    + `<br>${lastMail ? 'Last mail on record: ' + fmtDay(isoTime(lastMail.at).slice(0, 10)) : 'No mail on record yet: the weekly flow has to be set up once'}`;
+  return `<h1 class="page-title">Set-up</h1><p class="subtitle">Three things keep the reminders running. Everything else has a sensible default.</p>
+    <div class="card">${step(1, rs.length > 0 && !rs.some(x => x.stale), 'Data', data, 'Import a new file', 'import')}
+      ${step(2, people.length > 0, 'Team', `${plural(people.length, 'person', 'people')} \u00b7 ${holds(ADMIN_ROLE)} may change the set-up \u00b7 ${holds(IMPORTER_ROLE)} may import`, 'Edit team', 'settings')}
+      ${step(3, rr.teamMailbox.length > 0 && !rr.test && !!lastMail, 'Reminders', rem, 'Change', 'settings')}</div>
+    <p class="subtitle"><button class="btn link" data-action="tab" data-tab="settings">Expert settings</button> \u00b7 thresholds, aliases, recipient lists and groups, workflows, backup</p>`;
+}
+// remember whether the account details were open (toggle does not bubble: capture)
+document.addEventListener('toggle', e => { if (e.target.classList && e.target.classList.contains('acct-more')) ui.acctMore = e.target.open; }, true);
 /* =========================================================================
    Demo data (invented)
    ========================================================================= */
@@ -3978,7 +4356,7 @@ function buildDemo() {
   const rotRecords = accounts.map((a, i) => {
     const due = offsets[i % offsets.length] + Math.floor(rnd() * 4);
     const interval = a.platform === 'X' ? 60 : 90;
-    const r = { account: a.account, platform: a.platform, spokesperson: a.sp, owner: pick(owners), lastRotated: day(due - interval), status: due < 0 ? 'Overdue' : 'Active', sourceRef: 'OBJ-' + (1000 + i) };
+    const r = { account: a.account, platform: a.platform, spokesperson: a.sp, owner: pick(owners), lastRotated: day(Math.min(due - interval, -1)), status: due < 0 ? 'Overdue' : 'Active', sourceRef: 'OBJ-' + (1000 + i) };
     if (i % 4 !== 0) r.nextDue = day(due);
     return r;
   });
@@ -4012,6 +4390,26 @@ function buildDemo() {
   ev('approval_requested', { itemKey: 'req:portal:REQ-4108', approverEmails: ['anna.keller@example.com', 'marc.weber@example.com', 'lea.brunner@example.com'] }, ts(-1, 9), 'Lea Brunner');
   ev('approval_completed', { itemKey: 'req:portal:REQ-4108', outcome: 'approved', responses: [{ name: 'Marc Weber', email: 'marc.weber@example.com', response: 'Approve', comments: 'Approved for the conference week.', at: ts(-1, 11) }] }, ts(-1, 11), 'Power Automate');
   ev('approval_requested', { itemKey: 'req:portal:REQ-4109', approverEmails: ['anna.keller@example.com', 'marc.weber@example.com'] }, ts(0, 8), 'Lea Brunner');
+  ev('settings_set', { key: 'reminderTeamMailbox', value: 'social-media-team@example.com' }, new Date(Date.now() - 30 * 864e5).toISOString());
+  // History for the rotation overview: the password before the current one, a weekly export for 20 weeks, and the
+  // reminder the flow logged every Monday for what was due within 30 days. One week is held (no fresh export).
+  const today = isoDate(new Date()), keyOf = r => `rot:vault:${r.account.replace(/^@/, \'')}|${norm(r.platform)}`;
+  const dueAt = r => r.nextDue || addDays(r.lastRotated, r.platform === 'X' ? 60 : 90);
+  const before = rotRecords.map((r, i) => {
+    const interval = r.platform === 'X' ? 60 : 90, prevDue = addDays(r.lastRotated, [9, 13, 4, -4, 17, 2, 21, -1, 11, 6][i % 10]);
+    const b = { ...r, lastRotated: addDays(prevDue, -interval), status: 'Active' };
+    if (r.nextDue) b.nextDue = prevDue; else delete b.nextDue;
+    return b;
+  });
+  const stateOn = d => rotRecords.map((r, i) => (d < r.lastRotated ? before[i] : r));
+  const lastMonday = addDays(today, -((toDate(today).getDay() + 6) % 7 || 7)), heldWeek = addDays(lastMonday, -7 * 9);
+  for (let w = 19; w >= 0; w--) {
+    const monday = addDays(lastMonday, -7 * w), friday = addDays(monday, -3), at = monday + 'T07:00:00.000Z';
+    if (monday === heldWeek) { ev('reminder_sent', { kind: 'held', reason: 'stale-import', group: null, to: [], cc: [], itemKeys: [] }, at, 'Power Automate'); continue; }
+    if (friday < addDays(today, -2)) imports.push({ id: uid(), sourceId: 'vault', sourceName: 'Credential vault export', kind: 'rotation', importedAt: friday + 'T09:00:00.000Z', importedBy: 'Tom Fischer', fileName: 'vault_export.xlsx', rowCount: rotRecords.length, records: stateOn(friday) });
+    const keys = stateOn(monday).filter(r => daysUntil(dueAt(r), toDate(monday)) <= 30).map(keyOf);
+    if (keys.length) ev('reminder_sent', { kind: 'team', group: null, to: ['social-media-team@example.com'], cc: [], itemKeys: keys }, at, 'Power Automate');
+  }
   return { events, imports };
 }
 
@@ -6842,7 +7240,7 @@ Stage 1 is built (Plan 5, Tasks 1-5, 2026-12-10). What the tool does with the Cy
 - **Digest key `rotationReminders`**: mode `team`, `teamMailbox`, `leadDays`, `freshUntil` (latest import date + 14 days, the oldest of all feeding sources), `feedingSources`, `groups` by safe in safe order, and the flat `accounts`.
 - **Weekly flow** `power-automate/rotation-reminder-flow.md` (definition `power-automate/definitions/rotation-reminder.json`): every Monday one mail to the team mailbox, grouped by safe, with safe, account, due date and days left or overdue, CyberArk's own `RotationComplianceStatus` shown as is. Without a team mailbox it falls back to the digest's `teamEmails`. From a stale import it sends a warning to the team instead of reminders.
 - **Send log**: the flow writes a `reminder_sent` event per mail; it shows in Activity and fills Last reminded. While reminders are on hold, the tool shows a banner on the home screen of admins and Importers.
-- **Home screen** (R8, the team's view): admins and Importers see *Passwords to rotate* on the home screen: the accounts that are overdue, due within 7 days and due within 30 days (the limits come from the settings), at most five per group with a link to the filtered Rotations tab. Each row shows the days left or overdue, account, platform and safe, the person the reminder resolves to and how (set by hand, recipient list, last modifier or owner; else the team mailbox), the owner (shown, not mailed unless the rule says so), copies, and the date of the last reminder. A row opens the account panel. Other people see only the accounts assigned to them. The Team block also warns when a rotation export lost a fifth or more of its accounts (at least three) against the import before, which is how an unscoped, capped download shows.
+- **Overview, record and audit report** (R8, the team's view; built 2026-12-11): the tool opens on the **Overview** of every password: days left or overdue, the reminders so far as dots, the last reminder with its recipients, and the next step with its date (the next Monday run, or the first run inside the lead time). Four presets in the top bar (Needs attention, Overdue, Due within 30 days, All); reminder state, platform, safe and responsible person are behind *Filters*. A row opens the **record** in a panel: who is reminded, and everything on record for that due date in order (each reminder, held weeks, the due date passing, the team's notes, the rotation as seen in an export), plus the password before. The **Audit report** lists every due date of a period (this quarter, last quarter, this year), also passwords rotated long ago: first reminder and how many days ahead, number of reminders, rotation date, days early or late, and whether the first reminder went out with the first weekly run. Both lists and each record export as CSV. All of this is derived from the imports and the send log (`core/history.js`); nothing new is stored. A rotation is recognised when a later export shows a later last-rotation date (or, without that column, a later due date). Admins and Importers also see a warning when a rotation export lost a fifth or more of its accounts (at least three) against the import before.
 - Reminder cadence and stop rule: first reminder at the lead time, then every Monday, also while overdue, until the next import shows a new due date.
 
 An invented sample with the 26 catalogue columns is in `samples/sample-vault-rotations.csv`. The browser test `stage 1 end to end with the sample` imports it with the filter `Team equals Social Media` (an example value; the real one comes from the export), `SAFE starts with SM-`, `Deleted is no / false / empty` and checks the digest.

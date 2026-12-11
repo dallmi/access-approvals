@@ -104,15 +104,22 @@ function renderHeader() {
     ${who}
     <button class="btn sm" data-action="leave">${store.mode === 'demo' ? 'Leave demo' : store.mode === 'lists' ? 'Disconnect' : 'Switch folder'}</button>`;
 }
-// left: the work; right (quieter): looking things up and managing the tool
-const TABS = [['home', 'Waiting for you'], ['requests', 'Requests'], ['rotations', 'Rotations'], ['access', 'Access']];
-const TABS_MORE = [['accounts', 'Accounts'], ['performance', 'Performance'], ['import', 'Import'], ['activity', 'Activity'], ['settings', 'Settings']];
+// Few entries for everybody: the overview, approvals when requests are imported, the audit report, set-up for those
+// who look after the tool. Every other page stays one click further away, behind More.
+const hasKind = k => view.sources.some(x => x.src.kind === k);
+const navTabs = () => [['home', view.rotations.length ? 'Overview' : 'Waiting for you'],
+  ...(view.rotations.length && hasKind('request') ? [['approvals', 'Approvals']] : []),
+  ...(view.rotations.length ? [['report', 'Audit report']] : []),
+  ...(coordinator() ? [['setup', 'Set-up']] : [])];
+const navMore = () => [...(hasKind('request') ? [['requests', 'Requests']] : []), ['rotations', 'Rotation table'], ...(hasKind('access') ? [['access', 'Access']] : []), ['accounts', 'Accounts'],
+  ...(hasKind('request') ? [['performance', 'Performance']] : []), ['import', 'Import'], ['activity', 'Activity'], ['settings', 'Settings']];
 function renderNav() {
   const n = $('#nav');
   if (!store) { n.innerHTML = ''; return; }
   const v = view, queue = v.sources.length ? homeQueue(me()) : [];
   const counts = {
-    home: [queue.length, true],
+    home: [v.rotations.length ? v.rotations.filter(r => r.bucket === 'overdue').length : queue.length, true],
+    approvals: [queue.length, true],
     requests: [openRequests().length, false],
     rotations: [v.rotations.filter(r => r.bucket === 'overdue' || r.bucket === 'week').length, true],
     access: [v.access.filter(a => a.bucket === 'expired' || a.bucket === 'week').length, true],
@@ -122,15 +129,18 @@ function renderNav() {
     const c = counts[id];
     return `<button class="${ui.tab === id ? 'active' : ''}${sec ? ' sec' : ''}" data-action="tab" data-tab="${id}" ${ui.tab === id ? 'aria-current="page"' : ''}>${label}${c && c[0] ? `<span class="count ${c[1] ? 'hot' : ''}">${c[0]}</span>` : ''}</button>`;
   };
-  n.innerHTML = TABS.map(btn(false)).join('') + '<span class="spacer"></span>' + TABS_MORE.map(btn(true)).join('');
+  const more = navMore(), inMore = more.some(([id]) => id === ui.tab);
+  n.innerHTML = navTabs().map(btn(false)).join('') + `<span class="spacer"></span><div class="navmore"><button class="sec ${inMore ? 'active' : ''}" data-action="moreNav" aria-haspopup="true" aria-expanded="${!!ui.navMore}">${inMore ? esc(more.find(([id]) => id === ui.tab)[1]) : 'More'} ▾</button>${ui.navMore ? `<div class="navmenu" id="navmenu">${more.map(btn(true)).join('')}</div>` : ''}</div>`;
 }
 function renderView() {
   const el = $('#view');
   const act = document.activeElement, actId = act && act.id, pos = act && act.selectionStart;
   if (!store) { el.innerHTML = landingHTML(); return; }
-  const fn = { home: vHome, performance: vPerformance, rotations: vRotations, requests: vRequests, access: vAccess, accounts: vAccounts, import: vImport, activity: vActivity, settings: vSettings }[ui.tab];
+  renderFbar();
+  const fn = { home: () => (view.rotations.length ? vOverview() : vHome()), approvals: vHome, report: vReport, setup: vSetup, performance: vPerformance, rotations: vRotations, requests: vRequests, access: vAccess, accounts: vAccounts, import: vImport, activity: vActivity, settings: vSettings }[ui.tab];
   el.innerHTML = (store.identity === 'stamp' && cfg.admin.via === 'no-bootstrap' ? '<div class="banner warn">No admin is set up yet. The site owner must create stamps/_bootstrap.json — see the identity flow guide (power-automate/identity-stamp-flow.md). Until then no configuration change counts.</div>' : '')
-    + fn();
+    + (fn || vHome)();
+  markOpenRow();
   if (actId) { const n = document.getElementById(actId); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch {} } }
 }
 
@@ -283,7 +293,7 @@ function rcptState(it) {
 const groupChip = (id, x) => { const g = cfg.groups[id];
   return `<span class="chip grp" title="${esc(g ? (g.members.map(m => m.name || m.email).join('\n') || 'no members') : 'This group no longer exists')}">👥 ${esc(g ? g.name : id)}${g ? ` · ${g.members.length}` : ' (missing)'}${x ? `<span class="x" title="Remove" data-action="rcptRemove" data-group="${esc(id)}">×</span>` : ''}</span>`; };
 // "Reminder to" section of a rotation's account panel
-function rcptSection(it) {
+function rcptSection(it, inPanel) {
   if (!ui.rcpt || ui.rcpt.key !== it.key) ui.rcpt = { key: it.key, q: '', hl: 0, hits: [] };
   const { r, entries, pending } = rcptState(it), admin = canConfigure(), chosen = new Set(r.to.map(x => x.email));
   const chip = (p, x) => p.group ? groupChip(p.group, x) : `<span class="chip">${avatar(p)}${esc(p.name || p.email)}${x ? `<span class="x" title="Remove" data-action="rcptRemove" data-email="${esc(p.email)}">×</span>` : ''}</span>`;
@@ -300,7 +310,7 @@ function rcptSection(it) {
     <div class="field">${entries.map(p => chip(p, admin)).join('')}${entries.length || !admin ? '' : '<span class="muted small">nobody yet</span>'}
       ${admin ? `<input id="rcpt-input" type="text" value="${esc(ui.rcpt.q)}" placeholder="Add a name, group or e-mail" autocomplete="off"><div id="rcpt-suggest">${rcptSuggestHTML(PICKERS['rcpt-input'])}</div>` : ''}</div>
     <h4>Copy (CC)</h4><div class="field ro">${ccs.length ? ccs.map(m => `<span class="chip cc">${esc(m)}</span>`).join('') : '<span class="muted small">none</span>'}</div>
-    <h4>Last reminded</h4><div class="muted small">${last ? `${fmtTs(last.at)} · to ${esc(list(last.to).join(', ') || '—')}${list(last.cc).length ? ' · cc ' + esc(list(last.cc).join(', ')) : ''}` : 'not yet'}</div>`;
+    ${inPanel ? '' : `<h4>Last reminded</h4><div class="muted small">${last ? `${fmtTs(last.at)} · to ${esc(list(last.to).join(', ') || '—')}${list(last.cc).length ? ' · cc ' + esc(list(last.cc).join(', ')) : ''}` : 'not yet'}</div>`}`;
 }
 async function rcptSave(to) {
   const it = view.byKey.get(ui.drawer); if (!it) return;
@@ -764,7 +774,7 @@ function renderDrawer(key) {
     const head = k === 'request'
       ? `<h3>${esc(reqTitle(it))}</h3><p class="meta">${esc(reqMeta(it))}</p><p class="state">${reqStatusPill(it)} <span class="muted small">${esc(ageText(it))}</span></p>${reqActions(it, 'drawer')}${ctx.length ? `<h4>Good to know</h4><ul class="ctx">${ctx.map(c => `<li>${c}</li>`).join('')}</ul>` : ''}<h4>Details</h4>`
       : `<h3>${esc(k === 'access' ? it.person : it.accountName)}</h3>`;
-    body = `<p class="muted small">${esc(KINDS[k].single)}</p>${head}
+    body = k === 'rotation' ? rotationPanel(it, kv2(facts), people, hist) : `<p class="muted small">${esc(KINDS[k].single)}</p>${head}
       ${kv2(facts)}${decision}
       ${k === 'rotation' ? rcptSection(it) : ''}
       <h4>Assigned to</h4><select data-change="assign" style="width:100%"><option value="">— nobody —</option>${people.map(p => `<option value="${esc(p.id)}" ${it.assigned && it.assigned.id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
@@ -776,6 +786,7 @@ function renderDrawer(key) {
   d.innerHTML = `<button class="btn sm close" data-action="closeDrawer">Close</button>${body}`;
   d.dataset.key = key;
   d.classList.add('open');
+  markOpenRow();
 }
 // the decisions recorded on an item, oldest first, each with its badges (counted or not)
 const decisionEvents = key => data.events.filter(e => e.type === 'decision_recorded' && e.payload && e.payload.itemKey === key).sort((a, b) => String(a.at).localeCompare(String(b.at)));
@@ -785,7 +796,7 @@ function importNote(it) {
   if (!latest || !bs.length || (cfg.importTrust[latest.id] || {}).status === 'verified') return '';
   return `<div class="note">The import this request comes from: ${pills(bs)}<div class="meta">Decisions are judged only against confirmed imports.</div></div>`;
 }
-function closeDrawer() { ui.drawer = null; ui.rcpt = null; $('#drawer').classList.remove('open'); }
+function closeDrawer() { ui.drawer = null; ui.rcpt = null; ui.cycle = null; $('#drawer').classList.remove('open'); markOpenRow(); }
 
 /* ---------- modal ---------- */
 let modalResolve = null;
@@ -975,7 +986,8 @@ async function importConfig(file) {
 }
 function exportCSV(tab) {
   let rows;
-  if (tab === 'rotations') rows = [['Account', 'Platform', 'Safe', 'Spokesperson', 'Owner', 'Last rotated', 'Next due', 'Days left', 'Status', 'Last reminded', 'Assigned', 'Source'], ...view.rotations.map(i => [i.accountName, i.platform, i.safe, i.spokesperson, i.owner, i.lastRotated, i.due, i.daysLeft, BUCKET[i.bucket][0], lastRemindedOf(i).slice(0, 10), i.assigned ? i.assigned.name : '', i.sourceName])];
+  if (tab === 'home' || tab === 'report') rows = rotationCSV(tab);
+  else if (tab === 'rotations') rows = [['Account', 'Platform', 'Safe', 'Spokesperson', 'Owner', 'Last rotated', 'Next due', 'Days left', 'Status', 'Last reminded', 'Assigned', 'Source'], ...view.rotations.map(i => [i.accountName, i.platform, i.safe, i.spokesperson, i.owner, i.lastRotated, i.due, i.daysLeft, BUCKET[i.bucket][0], lastRemindedOf(i).slice(0, 10), i.assigned ? i.assigned.name : '', i.sourceName])];
   else if (tab === 'requests') rows = [['Request', 'Account', 'Platform', 'Type', 'Requested for', 'Requested by', 'Requested on', 'Age (days)', 'Source status', 'Approver roles', 'Recorded here', 'Assigned', 'Source'], ...view.requests.map(i => [i.requestId, i.accountName, i.platform, i.requestType, i.requestedFor, i.requestedBy, i.requestedAt, i.age, STATUS_LABEL[i.status], i.roles.map(r => r.name).join('; '), i.local.state, i.assigned ? i.assigned.name : '', i.sourceName])];
   else if (tab === 'access') rows = [['Person', 'Account', 'Platform', 'Access role', 'Granted', 'Expires', 'Days left', 'Source'], ...view.access.map(i => [i.person, i.accountName, i.platform, i.accessRole, i.grantedAt, i.expiresAt, i.daysLeft, i.sourceName])];
   else rows = [['When', 'Who', 'What', 'Sign-in'], ...activityRows().map(r => [r.at, r.by, r.text, badgeText(r.badges)])];
@@ -993,6 +1005,7 @@ async function useStore(s) {
   ui.tab = 'home'; ui.rejecting = null; ui.pending = null;
   // the demo has no sign-in: start as the persona with the most to decide
   if (store.identity === 'demo') { derive(); if (!me()) { const best = Object.values(cfg.people).map(p => [openRequests().filter(r => mayDecide(r, p)).length, p]).sort((a, b) => b[0] - a[0] || a[1].name.localeCompare(b[1].name))[0]; if (best) localStorage.setItem('aa_me', best[1].id); } }
+  derive(); if (view.rotations.length && hasKind('request') && homeQueue(me()).length) ui.tab = 'approvals';
   refresh(); scheduleDigest();  // a freshly opened tool writes a current digest
   clearInterval(pollTimer);
   if (store.shared) pollTimer = setInterval(poll, 15000);
@@ -1080,11 +1093,21 @@ async function openLists(site) {
    ========================================================================= */
 document.addEventListener('click', async e => {
   const a = e.target.closest('[data-action]');
+  if (ui.navMore && !(a && a.dataset.action === 'moreNav')) { ui.navMore = false; if (!a || a.dataset.action !== 'tab') renderNav(); }
   if (!a) { if (e.target.id === 'overlay') closeModal(false); return; }
   const act = a.dataset.action;
   try {
     switch (act) {
-      case 'tab': await flushPending(); ui.tab = a.dataset.tab; ui.rejecting = null; closeDrawer(); refresh(); window.scrollTo(0, 0); break;
+      case 'tab': await flushPending(); ui.tab = a.dataset.tab; ui.rejecting = null; ui.navMore = false; ui.more = false; closeDrawer(); refresh(); window.scrollTo(0, 0); break;
+      case 'moreNav': ui.navMore = !ui.navMore; renderNav(); break;
+      case 'preset': (ui.f[a.dataset.tab] = ui.f[a.dataset.tab] || {})[a.dataset.k] = a.dataset.v; closeDrawer(); renderView(); break;
+      case 'clearFilter': (ui.f[a.dataset.tab] || {})[a.dataset.k] = ''; renderView(); break;
+      case 'resetFilters': ui.f[a.dataset.tab] = { view: 'all' }; renderView(); break;
+      case 'moreFilters': ui.more = !ui.more; renderFbar(); break;
+      case 'openCycle': ui.cycle = { key: a.dataset.key, i: +a.dataset.cycle }; renderDrawer(a.dataset.key); break;
+      case 'otherCycle': ui.cycle = { key: a.dataset.key, i: +a.dataset.i }; renderDrawer(a.dataset.key); break;
+      case 'tlOpen': ui.tlOpen = a.dataset.k; renderDrawer(ui.drawer); break;
+      case 'exportRecord': exportRecord(); break;
       case 'goto': {
         await flushPending();
         ui.tab = a.dataset.tab; ui.f[ui.tab] = {};
@@ -1092,7 +1115,7 @@ document.addEventListener('click', async e => {
         if (pr.startsWith('b:')) ui.f[ui.tab].b = pr.slice(2);
         closeDrawer(); refresh(); window.scrollTo(0, 0); break;
       }
-      case 'open': renderDrawer(a.dataset.key); break;
+      case 'open': ui.cycle = null; renderDrawer(a.dataset.key); break;
       case 'closeDrawer': closeDrawer(); break;
       case 'rcptPick': { const h = ui.rcpt.hits[+a.dataset.i]; if (h) await rcptAdd(h); break; }
       case 'rcptRemove': await rcptSave(rcptCurrent().filter(x => (a.dataset.group ? x.group !== a.dataset.group : x.email !== a.dataset.email))); break;
@@ -1271,6 +1294,8 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (e.key === 'Escape') { if ($('#overlay').classList.contains('open')) { closeModal(false); wiz = null; } else if (ui.rejecting) { ui.rejecting = null; refresh(); } else closeDrawer(); }
+  // with a record open, the arrow keys walk through the list behind it
+  else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && ui.drawer && !$('#overlay').classList.contains('open') && !/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && stepRecord(e.key === 'ArrowDown' ? 1 : -1)) e.preventDefault();
 });
 document.addEventListener('click', e => { if (e.target.id === 'palette') closePalette(); });
 

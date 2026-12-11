@@ -1,4 +1,5 @@
 const { chromium } = require('playwright');
+const { nav } = require('./nav.js');
 const path = require('path'); const ROOT = path.join(__dirname, '..'); require('fs').mkdirSync(path.join(__dirname, 'output'), { recursive: true }); process.chdir(path.join(__dirname, 'output'));
 const APP = path.join(ROOT, 'app/access-approvals.html');
 const S = path.join(ROOT, 'samples/');
@@ -29,7 +30,7 @@ const sp = require('./sp-mock.js')(PORT, APP);
   await a.evaluate(() => localStorage.removeItem('aa_me'));
   await a.click('[data-action=editPerson]'); await a.fill('#pe-n', 'Anna Keller'); await a.fill('#pe-e', 'anna@example.com'); await a.check('.pe-r[value=r-lead]'); await a.check('.pe-r[value=importer]'); await a.click('[data-action=savePerson]'); await a.waitForTimeout(300);   // Anna imports below (R14)
   log('A "you are":', await who(a));
-  await a.click('nav [data-tab=import]');
+  await nav(a, 'import');
   for (const [f, kind, name] of [['sample-rotations.csv', null, 'Rotation report'], ['sample-requests.json', 'request', 'Request portal'], ['sample-access.xlsx', 'access', 'Access register']]) {
     await a.setInputFiles('#fileIn', S + f); await a.waitForTimeout(500);
     if (kind) { await a.selectOption('[data-wiz=kind]', kind); await a.waitForTimeout(200); }
@@ -55,22 +56,22 @@ const sp = require('./sp-mock.js')(PORT, APP);
 
   // write-token expiry: rotate digest on the server, then B writes a note → must retry transparently
   await fetch(`http://localhost:${PORT}/__rotate`);
-  await b.click('nav [data-tab=rotations]'); await b.click('tbody tr'); await b.fill('#noteText', 'Rotation booked for Monday'); await b.click('[data-action=addNote]'); await b.waitForTimeout(500);
+  await nav(b, 'rotations'); await b.click('tbody tr'); await b.fill('#noteText', 'Rotation booked for Monday'); await b.click('[data-action=addNote]'); await b.waitForTimeout(500);
   log('B note stored after digest rotation:', L.AA_Events.items.some(i => i.EventType === 'note_added' && /Monday/.test(i.Payload)), '| author:', L.AA_Events.items.at(-1).Author.Title);
 
   // simulated Power Automate: flow creates an approval_completed item for a pending request
-  await a.click('nav [data-tab=requests]'); await a.click('tbody tr'); await a.waitForTimeout(200);
+  await nav(a, 'requests'); await a.click('tbody tr'); await a.waitForTimeout(200);
   const key = await a.evaluate(() => document.querySelector('#drawer [data-action=addNote]') && document.querySelector('#drawer').dataset.key || null);
   const itemKey = key || await a.evaluate(() => (document.querySelector('tbody tr') || {}).dataset.key);
   L.AA_Events.items.push({ Id: L.AA_Events.next++, Title: 'flow' + Date.now(), EventType: 'approval_completed', ItemKey: itemKey, EventAt: new Date().toISOString(), EventBy: 'Power Automate', Payload: JSON.stringify({ itemKey, outcome: 'approved', responses: [{ name: 'Ben Roth', email: 'ben@example.com', response: 'Approve', comments: 'ok', at: new Date().toISOString() }] }), Created: new Date().toISOString(), Author: { Title: 'Flow', EMail: 'flow@example.com' }, att: {} });
   await a.click('[data-action=closeDrawer]');
   await a.waitForTimeout(16000);
-  await a.click('nav [data-tab=activity]');
+  await nav(a, 'activity');
   const act = await a.$eval('main', m => m.innerText);
   log('A sees B note via poll:', act.includes('Rotation booked for Monday'), '| flow line:', (act.match(/approved request[^\n]*/) || [''])[0]);
   log('A sync label:', await a.$eval('#syncInfo', e => e.textContent));
   log('paging used:', sp.st.log.some(x => /skiptoken/.test(x)) || 'n/a (log keeps path only)');
-  await a.screenshot({ path: 'l-activity.png' }); log('activity signed-in tags:', await a.$$eval('main .small', e => e.filter(x => /signed in as/.test(x.textContent)).length)); await a.click('nav [data-tab=home]'); await a.screenshot({ path: 'l-home.png', fullPage: true });
+  await a.screenshot({ path: 'l-activity.png' }); log('activity signed-in tags:', await a.$$eval('main .small', e => e.filter(x => /signed in as/.test(x.textContent)).length)); await nav(a, 'home'); await a.screenshot({ path: 'l-home.png', fullPage: true });
 
   // ---------- page opened from disk: must explain, not crash ----------
   const f = await browser.newPage(); watch(f, 'file');

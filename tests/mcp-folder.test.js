@@ -2,6 +2,7 @@
 // A demo folder is built with Node, the desk writes an agent comment, the stamp stand-in stamps it; the folder is copied
 // into OPFS (stands in for the synced folder) and opened in the page.
 const { chromium } = require('playwright');
+const { nav } = require('./nav.js');
 const assert = require('assert');
 const path = require('path'); const os = require('os'); const fs = require('fs'); const http = require('http');
 const { pathToFileURL } = require('url');
@@ -69,7 +70,7 @@ function readTree(dir, base = dir) {
   assert.equal(mine.length, 1, 'the agent comment shows once as a note');
   assert.equal(mine[0].by, AGENT_BY);
   // ...and it does not wait for confirmation: its stamp was read, so the activity list shows no pending badge for it
-  await p.click('nav [data-tab=activity]');
+  await nav(p, 'activity');
   const row = await p.$$eval('#view tr', (trs, t) => trs.filter(tr => tr.innerText.includes(t)).map(tr => tr.innerText), COMMENT);
   assert.equal(row.length, 1, 'one activity row for the comment');
   assert.ok(row[0].includes(AGENT_BY), 'row names the agent and its principal');

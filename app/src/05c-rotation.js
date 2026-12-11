@@ -1,0 +1,227 @@
+/* =========================================================================
+   Password rotation first (use case 1): overview, audit report, set-up, and the record of an account in the panel.
+   Everything here reads what the tool already holds: the imports of the rotation sources and the send log.
+   ========================================================================= */
+const viewMemo = new WeakMap();
+const memo = (k, fn) => { let m = viewMemo.get(view); if (!m) viewMemo.set(view, m = {}); return k in m ? m[k] : (m[k] = fn()); };
+const rotHist = () => memo('hist', () => rotationHistory(cfg, view));
+const remNow = () => memo('rr', () => rotationReminders(cfg, view, new Date()));
+const cyclesOf = it => rotHist().get(it.key) || [];
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+// "7 Dec", with the year when it is not this year; wd: "Mon 14 Dec"
+const fmtDay = (s, wd) => { if (!s) return '—'; const d = toDate(s); return (wd ? WEEKDAYS[d.getDay()] + ' ' : '') + d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }); };
+// an address of the send log as a name, where the tool knows one
+const mailNames = () => memo('names', () => { const m = new Map(); pickerPeople(cfg, view).forEach(p => { if (p.email) m.set(normEmail(p.email), p.name || p.email); }); list(cfg.settings.reminderTeamMailbox).forEach(e => m.set(normEmail(e), 'Team mailbox')); return m; });
+const mailName = e => mailNames().get(normEmail(e)) || e;
+const sentTo = r => `to ${esc(r.to.map(mailName).join(', ') || '—')}${r.cc.length ? ' · copy ' + esc(r.cc.map(mailName).join(', ')) : ''}`;
+// the person who answers for the account (what per-person mode resolves to), and who the next mail goes to
+const respOf = it => { const r = resolveRecipients(cfg, view, it); return r.to.length ? r.to.map(p => p.name || p.email).join(', ') : 'Team mailbox'; };
+const remindedWho = it => (remNow().mode === 'person' && resolveRecipients(cfg, view, it).to.length ? respOf(it) : 'the team mailbox');
+const nextOf = it => nextReminder(cfg, it, cyclesOf(it), new Date(), remNow().freshUntil);
+const nextText = (it, nx) => `${nx.first ? 'first reminder' : 'reminder ' + nx.n} to ${remindedWho(it)}`;
+const DUE_NOW = ['overdue', 'week', 'month'];
+const rotStage = it => { const c = cyclesOf(it), cy = c[c.length - 1]; return cy && cy.reminders.length ? 'reminded' : DUE_NOW.includes(it.bucket) ? 'none' : ''; };
+// the reminders of one due date as dots; the bar marks the due date, a ring a reminder sent by hand
+function dotsOf(cy) {
+  let out = '', passed = false;
+  cy.reminders.forEach(r => { if (!passed && cy.due && r.day > cy.due) { out += '<i class="due" title="Due date"></i>'; passed = true; } out += `<i class="${r.byHand ? 'h' : ''}" title="${esc(fmtDay(r.day) + ' · ' + r.to.map(mailName).join(', '))}"></i>`; });
+  return `<span class="dots">${out}</span>`;
+}
+
+/* ---------- the filter bar, in the top bar ---------- */
+const ROT_VIEWS = { attention: i => DUE_NOW.includes(i.bucket), overdue: i => i.bucket === 'overdue', due: i => i.bucket === 'week' || i.bucket === 'month', all: () => true };
+const REM_STAGES = [['none', 'Not reminded yet'], ['reminded', 'Reminded']];
+const PERIODS = [['quarter', 'This quarter'], ['last', 'Last quarter'], ['year', 'This year']];
+const rotView = () => (ROT_VIEWS[fval('home', 'view')] ? fval('home', 'view') : 'attention');
+const overviewShown = () => ui.tab === 'home' && view.rotations.length > 0;
+function overviewRows() {
+  const pl = fval('home', 'platform'), sf = fval('home', 'safe'), rs = fval('home', 'resp'), rem = fval('home', 'rem');
+  return view.rotations.filter(i => ROT_VIEWS[rotView()](i) && (!pl || i.platform === pl) && (!sf || i.safe === sf) && (!rem || rotStage(i) === rem) && (!rs || respOf(i) === rs))
+    .sort((a, b) => (a.daysLeft == null ? 1e9 : a.daysLeft) - (b.daysLeft == null ? 1e9 : b.daysLeft) || String(a.accountName).localeCompare(String(b.accountName)));
+}
+function renderFbar() {
+  const el = $('#fbar'); if (!el) return;
+  if (!store || !(overviewShown() || ui.tab === 'report')) { el.innerHTML = ''; return; }
+  const tab = ui.tab, keys = tab === 'home' ? ['rem', 'platform', 'safe', 'resp'] : ['platform', 'safe'];
+  const pre = (k, v, l, n) => `<button class="preset ${(tab === 'home' ? rotView() : fval('report', 'period') || 'quarter') === v ? 'on' : ''}" data-action="preset" data-tab="${tab}" data-k="${k}" data-v="${v}">${l}${n == null ? '' : `<b>${n}</b>`}</button>`;
+  const text = k => (k === 'rem' ? (REM_STAGES.find(x => x[0] === fval(tab, k)) || [])[1] : fval(tab, k));
+  const tagsHTML = keys.filter(k => fval(tab, k)).map(k => `<button class="ftag" data-action="clearFilter" data-tab="${tab}" data-k="${k}" title="Remove this filter">${esc(text(k))} ×</button>`).join('');
+  const extra = keys.filter(k => fval(tab, k)).length, rot = view.rotations;
+  const selects = [tab === 'home' ? selectFilter(tab, 'rem', 'Reminders', REM_STAGES) : '', selectFilter(tab, 'platform', 'Platform', platforms(rot)), safesOf(rot).length ? selectFilter(tab, 'safe', 'Safe', safesOf(rot)) : '',
+    tab === 'home' ? selectFilter(tab, 'resp', 'Responsible', [...new Set(rot.map(respOf))].sort().map(x => [x, x])) : ''].join('');
+  el.innerHTML = (tab === 'home'
+    ? pre('view', 'attention', 'Needs attention', rot.filter(ROT_VIEWS.attention).length) + pre('view', 'overdue', 'Overdue', rot.filter(ROT_VIEWS.overdue).length) + pre('view', 'due', `Due within ${esc(cfg.settings.dueSoonDays)} days`, rot.filter(ROT_VIEWS.due).length) + pre('view', 'all', 'All', rot.length)
+    : PERIODS.map(([v, l]) => pre('period', v, l)).join(''))
+    + `<span class="spacer"></span>${tagsHTML}<button class="btn sm" data-action="moreFilters" aria-expanded="${!!ui.more}">Filters${extra ? ' · ' + extra : ''} ${ui.more ? '▴' : '▾'}</button>
+      <button class="btn sm" data-action="csv" data-tab="${tab}">${tab === 'home' ? 'Export this view' : 'Export for audit'}</button>
+      ${ui.more ? `<div class="fmore">${selects}</div>` : ''}`;
+}
+
+/* ---------- overview: where every password stands today ---------- */
+function vOverview() {
+  const rot = view.rotations, s = cfg.settings, over = rot.filter(ROT_VIEWS.overdue).length, due = rot.filter(ROT_VIEWS.due).length, rows = overviewRows(), rr = remNow();
+  ui.rows = rows.map(i => ({ key: i.key }));
+  const title = over || due ? [over ? `${plural(over, 'password')} ${over === 1 ? 'is' : 'are'} overdue` : '', due ? `${over ? due + ' more' : plural(due, 'password')} ${due === 1 ? 'is' : 'are'} due within ${s.dueSoonDays} days` : ''].filter(Boolean).join(', ')
+    : `No password is due within ${s.dueSoonDays} days`;
+  const latest = view.sources.filter(x => x.src.kind === 'rotation' && x.latest).map(x => x.latest.importedAt).sort().pop();
+  const today = isoDate(new Date()), run = nextRun(cfg, new Date()), inRun = rot.filter(i => { const nx = nextOf(i); return nx && nx.date === run; });
+  const staleNow = !(rr.freshUntil && rr.freshUntil >= today), heldNext = !staleNow && inRun.some(i => nextOf(i).held);
+  const people = new Set(inRun.map(remindedWho));
+  const auto = !inRun.length ? `<b>Runs by itself.</b> No reminder is due on ${fmtDay(run, true)}.`
+    : staleNow ? `<b>On hold.</b> The reminders for ${plural(inRun.length, 'account')} wait for a fresh export.`
+    : heldNext ? `<b>On hold from ${fmtDay(run, true)}.</b> By then the export is older than ${rr.maxImportAgeDays} days, so the reminders for ${plural(inRun.length, 'account')} would not go out. Import a fresh export before then.`
+    : `<b>Runs by itself.</b> On ${fmtDay(run, true)} the weekly reminder goes out for ${plural(inRun.length, 'account')}, to ${rr.mode === 'person' && !(people.size === 1 && people.has('the team mailbox')) ? plural(people.size, 'recipient') : 'the team mailbox'}.`;
+  const warn = coordinator() ? holdBanner() + shrunkImports().map(x => `<div class="banner warn">${esc(x.name)} lost ${x.removed} of ${plural(x.before, 'account')} against the import before. Check that the export was complete.</div>`).join('') : '';
+  return `${warn}<h1 class="page-title">${esc(title)}</h1>
+    <p class="subtitle">Where every password stands today · ${plural(rot.length, 'account')}${latest ? ' · last export ' + ago(latest) : ''}</p>
+    <div class="auto ${staleNow || heldNext ? 'hold' : ''}"><span>${auto}${cfg.reminders.length ? '' : ' No reminder is on record yet: the weekly flow has to be set up once.'}</span></div>
+    <div class="tools"><span>${plural(rows.length, 'account')}${rows.length !== rot.length ? ' of ' + rot.length : ''} · click a row for its record</span>
+      <span class="legend"><span><span class="dots"><i></i></span>reminder</span><span><span class="dots"><i class="due"></i></span>due date</span></span></div>
+    <div class="card wide">${rows.length ? `<table class="rot"><thead><tr><th>Account</th><th>Password due</th><th>Reminders</th><th>Last reminder</th><th>Next step</th></tr></thead><tbody>
+      ${rows.map(i => { const c = cyclesOf(i), cy = c[c.length - 1], r = cy ? cy.reminders : [], last = r[r.length - 1], nx = nextOf(i);
+        return `<tr class="click" data-action="open" data-key="${esc(i.key)}">
+          <td data-col="account"><b>${esc(i.accountName)}</b><small>${esc([i.platform, i.safe].filter(Boolean).join(' · ') || '—')}</small></td>
+          <td data-col="due">${bucketPill(i.bucket, i.daysLeft)}<small>${i.due ? 'due ' + fmtDay(i.due) : 'no date in the export'}</small></td>
+          <td data-col="reminders">${r.length ? dotsOf(cy) : ''}<small>${r.length || (DUE_NOW.includes(i.bucket) ? 'not reminded yet' : '—')}</small></td>
+          <td data-col="last">${last ? fmtDay(last.day) + `<small>${sentTo(last)}</small>` : '—'}</td>
+          <td data-col="next">${nx ? fmtDay(nx.date, true) + `<small>${esc(nextText(i, nx))}${nx.held ? ' · on hold without a fresh export' : ''}</small>` : '—'}</td></tr>`; }).join('')}
+      </tbody></table>` : `<div class="empty">No account matches. <button class="btn link" data-action="resetFilters" data-tab="home">Show all accounts</button></div>`}</div>`;
+}
+
+/* ---------- audit report: every password that came due in a period ---------- */
+function reportPeriod() {
+  const p = fval('report', 'period') || 'quarter', t = new Date(), y = t.getFullYear();
+  if (p === 'year') return [`${y}-01-01`, `${y}-12-31`];
+  const d = new Date(y, (Math.floor(t.getMonth() / 3) - (p === 'last' ? 1 : 0)) * 3, 1);
+  return [isoDate(d), isoDate(new Date(d.getFullYear(), d.getMonth() + 3, 0))];
+}
+function reportRows() {
+  const [from, to] = reportPeriod(), pl = fval('report', 'platform'), sf = fval('report', 'safe');
+  return auditRows(cfg, view, rotHist(), from, to, new Date()).map(r => ({ ...r, it: view.byKey.get(r.key) })).filter(r => r.it && (!pl || r.it.platform === pl) && (!sf || r.it.safe === sf));
+}
+const resultPill = r => r.daysEarly == null ? `<span class="pill p-red">${r.daysOverdue} d overdue</span>` : r.daysEarly >= 0 ? `<span class="pill p-green">${r.daysEarly} d early</span>` : `<span class="pill p-amber">${-r.daysEarly} d late</span>`;
+function vReport() {
+  const [from, to] = reportPeriod(), rows = reportRows(), lead = remNow().leadDays;
+  ui.rows = rows.map(r => ({ key: r.key, cycle: r.cycle }));
+  const early = rows.filter(r => r.daysEarly != null && r.daysEarly >= 0).length, sent = rows.reduce((n, r) => n + r.reminders, 0);
+  const judged = rows.filter(r => r.onSchedule !== null), ok = judged.filter(r => r.onSchedule).length, held = rows.filter(r => r.held).length;
+  const num = (v, l) => `<div><b>${v}</b>${l}</div>`;
+  return `<h1 class="page-title">Audit report · ${fmtDay(from)} to ${fmtDate(to)}</h1>
+    <p class="subtitle">Every password that came due in this period, also the ones rotated long ago, and what was done about each. One row per due date.</p>
+    <div class="nums">${num(rows.length, rows.length === 1 ? 'password came due' : 'passwords came due')}${num(early, 'rotated before the due date')}${num(sent, sent === 1 ? 'reminder sent' : 'reminders sent')}${num(`${ok} of ${judged.length}`, `reminded with the first weekly run inside ${lead} days`)}</div>
+    ${rows.length - judged.length ? `<p class="subtitle">${plural(rows.length - judged.length, 'due date')} ${rows.length - judged.length === 1 ? 'is' : 'are'} not judged: the tool did not hold the account yet when its first reminder was due.</p>` : ''}
+    ${held ? `<p class="subtitle">For ${plural(held, 'due date')} the reminders were held for at least one week because the export was too old.</p>` : ''}
+    <div class="card wide">${rows.length ? `<table class="rot"><thead><tr><th>Account</th><th>Due</th><th>First reminder</th><th>Reminders</th><th>Rotated</th><th>Result</th></tr></thead><tbody>
+      ${rows.map(r => { const cy = cyclesOf(r.it)[r.cycle];
+        return `<tr class="click" data-action="openCycle" data-key="${esc(r.key)}" data-cycle="${r.cycle}">
+          <td data-col="account"><b>${esc(r.it.accountName)}</b><small>${esc([r.it.platform, r.it.safe].filter(Boolean).join(' · ') || '—')}</small></td>
+          <td data-col="due">${fmtDay(r.due)}</td>
+          <td data-col="first">${r.firstReminder ? fmtDay(r.firstReminder) + `<small>${r.daysBefore >= 0 ? r.daysBefore + ' days before' : -r.daysBefore + ' days after the due date'}${r.held ? ' · held ' + plural(r.held, 'week') : ''}</small>` : '—'}</td>
+          <td data-col="reminders">${r.reminders ? dotsOf(cy) : ''}<small>${r.reminders}</small></td>
+          <td data-col="rotated">${r.rotatedOn ? fmtDay(r.rotatedOn) : '—'}</td><td data-col="result">${resultPill(r)}</td></tr>`; }).join('')}
+      </tbody></table>` : `<div class="empty">${view.rotations.length ? 'No password came due in this period.' : 'No rotation data imported yet.'}</div>`}</div>`;
+}
+
+/* ---------- the record of an account, in the panel ---------- */
+// Everything on record for one due date, oldest first: reminders, held weeks, the due date passing, notes, the rotation.
+function recordEvents(it, ci) {
+  const cycles = cyclesOf(it), cy = cycles[ci], ev = [], today = isoDate(new Date());
+  if (!cy) return ev;
+  cy.reminders.forEach((r, n) => ev.push({ at: r.at, day: r.day, kind: 'reminder', n: n + 1, what: r.byHand ? 'Reminder sent by hand' : 'Reminder ' + (n + 1), to: r.to, cc: r.cc, html: `<b>${r.byHand ? 'Reminder sent by hand' : 'Reminder ' + (n + 1)}</b> ${sentTo(r)}${n === 0 && cy.due ? `<small>${daysBetween(r.day, cy.due) >= 0 ? daysBetween(r.day, cy.due) + ' days before the due date' : 'after the due date'}</small>` : ''}` }));
+  cy.held.forEach(d => ev.push({ at: d + 'T00:00:01', day: d, kind: 'held', cls: 'late', what: 'Reminders held: the export was too old', html: '<b>Reminders held</b> this week<small>the export was too old</small>' }));
+  if (cy.due && cy.due <= today && (!cy.rotatedOn || cy.rotatedOn > cy.due)) ev.push({ at: cy.due + 'T23:59:59', day: cy.due, kind: 'due', cls: 'late', what: 'Due date passed', html: '<b>Due date passed</b>' });
+  (it.notes || []).filter(n => { const at = isoTime(n.at), i = cycles.findIndex(x => !x.seenAt || at < x.seenAt); return (i < 0 ? cycles.length - 1 : i) === ci; })
+    .forEach(n => ev.push({ at: isoTime(n.at), day: isoTime(n.at).slice(0, 10), kind: 'note', cls: 'hand', what: 'Note by ' + n.by + ': ' + n.text, html: `<b>Note</b> by ${esc(n.by)}<small>${esc(n.text)}</small>` }));
+  if (cy.rotatedOn) { const d = cy.due ? daysBetween(cy.rotatedOn, cy.due) : null; ev.push({ at: cy.rotatedOn + 'T23:59:58', day: cy.rotatedOn, kind: 'rotated', cls: 'rot', what: 'Password rotated', html: `<b>Password rotated</b>${d == null ? '' : d >= 0 ? ' · ' + d + ' days before the due date' : ' · ' + -d + ' days late'}<small>seen in the export of ${fmtDay(cy.seenAt.slice(0, 10))}</small>` }); }
+  return ev.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+}
+// long weekly runs fold into one line until opened
+function timelineHTML(it, ci) {
+  const ev = recordEvents(it, ci), out = [], key = it.key + '#' + ci, open = ui.tlOpen === key;
+  const li = (e, when) => `<li class="${e.cls || ''}"><time>${when || fmtDay(e.day)}</time><span>${e.html}</span></li>`;
+  for (let i = 0; i < ev.length; i++) {
+    let j = i; while (ev[j + 1] && ev[j].kind === 'reminder' && ev[j + 1].kind === 'reminder' && ev[j].n > 1) j++;
+    if (!open && ev[i].kind === 'reminder' && ev[i].n > 1 && j - i >= 2) {
+      out.push(li({ html: `<b>Reminders ${ev[i].n} to ${ev[j].n}</b> ${sentTo(ev[i])}<small>every week · <button class="btn link" data-action="tlOpen" data-k="${esc(key)}">show each</button></small>` }, `${fmtDay(ev[i].day)} – ${fmtDay(ev[j].day)}`));
+      i = j;
+    } else out.push(li(ev[i]));
+  }
+  const last = cyclesOf(it).length - 1, nx = ci === last ? nextOf(it) : null;
+  if (nx) out.push(`<li class="next"><time>${fmtDay(nx.date, true)}</time><span><b>Next:</b> ${esc(nextText(it, nx))}<small>${nx.held ? 'on hold unless a fresh export is imported before then' : 'unless the next export shows a new password'}</small></span></li>`);
+  return out.length ? `<ul class="tl">${out.join('')}</ul>` : '<p class="muted small">Nothing on record yet.</p>';
+}
+function rotationPanel(it, factsHTML, people, hist) {
+  const cycles = cyclesOf(it), last = cycles.length - 1, ci = ui.cycle && ui.cycle.key === it.key && ui.cycle.i >= 0 && ui.cycle.i <= last ? ui.cycle.i : last, cy = cycles[ci], isCur = ci === last;
+  const nx = nextOf(it), owner = ownerName(it), other = cycles[isCur ? last - 1 : last];
+  const pos = (ui.rows || []).findIndex(r => r.key === it.key && (r.cycle == null || r.cycle === ci));
+  const top = !cy ? '' : isCur ? `<div class="p-next"><span>${bucketPill(it.bucket, it.daysLeft)} <span class="muted small">${it.due ? 'due ' + fmtDate(it.due) : 'no due date in the export'}</span></span>
+      <span class="big">${nx ? `Next: ${fmtDay(nx.date, true)} · ${esc(nextText(it, nx))}` : 'No reminders: the export has no due date for this account'}</span>
+      ${nx && nx.held ? '<span class="muted small">On hold unless a fresh export is imported before then.</span>' : ''}</div>`
+    : `<div class="p-next"><span><span class="pill p-grey">closed</span> <span class="muted small">due ${fmtDate(cy.due)} · rotated ${fmtDate(cy.rotatedOn)}</span></span>
+      <span class="big">This password was rotated ${daysBetween(cy.rotatedOn, cy.due) >= 0 ? daysBetween(cy.rotatedOn, cy.due) + ' days before' : -daysBetween(cy.rotatedOn, cy.due) + ' days after'} its due date</span></div>`;
+  return `<div class="p-head"><h3>${esc(it.accountName)}${it.platform ? ' · ' + esc(it.platform) : ''}</h3><p class="muted small">${esc([it.safe, owner ? 'owner ' + owner : ''].filter(Boolean).join(' · ') || KINDS.rotation.single)}</p></div>
+    ${top}
+    <div class="sec who">${rcptSection(it, true)}</div>
+    <div class="sec"><h4>What was done <small>${cy ? `${plural(cy.reminders.length, 'reminder')} for the password due ${fmtDay(cy.due)}` : ''}</small></h4>
+      ${cy ? timelineHTML(it, ci) : '<p class="muted small">Nothing on record yet.</p>'}
+      <div class="toolbar" style="justify-content:space-between;margin:.2rem 0 0">${other ? `<button class="btn link" data-action="otherCycle" data-key="${esc(it.key)}" data-i="${isCur ? last - 1 : last}">${isCur ? `Before that: password due ${fmtDay(other.due)}, rotated ${fmtDay(other.rotatedOn)}` : `Now: password due ${fmtDay(other.due)}`}</button>` : '<span></span>'}
+        <button class="btn sm" data-action="exportRecord">Export this record</button></div></div>
+    <div class="sec"><h4>Add to the record</h4>
+      <textarea id="noteText" placeholder="Add a note — e.g. 'Rotated on 12 Dec, waiting for the export to update'"></textarea>
+      <div class="toolbar" style="margin-top:.4rem"><button class="btn sm" data-action="addNote">Add note</button></div></div>
+    <details class="acct-more" ${ui.acctMore ? 'open' : ''}><summary>Account details</summary>
+      ${factsHTML}
+      <h4>Assigned to</h4><select data-change="assign" style="width:100%"><option value="">— nobody —</option>${people.map(p => `<option value="${esc(p.id)}" ${it.assigned && it.assigned.id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+      <h4>Team activity</h4>${hist.length ? hist.map(e => `<div class="note">${esc(describeEvent(e))}<div class="meta">${esc(e.by)} · ${fmtTs(e.at)}</div></div>`).join('') : '<p class="muted small">No team activity on this item.</p>'}
+    </details>
+    <p class="p-foot"><span>↑ ↓ next account · Esc close</span><span>${pos >= 0 ? `${pos + 1} of ${ui.rows.length}` : ''}</span></p>`;
+}
+// the row of the open record stays marked in the list behind the panel
+function markOpenRow() {
+  document.querySelectorAll('#view tr.cur').forEach(r => r.classList.remove('cur'));
+  if (!ui.drawer) return;
+  const cyc = ui.cycle && ui.cycle.key === ui.drawer ? ui.cycle.i : null;
+  const row = [...document.querySelectorAll('#view tr[data-key]')].find(r => r.dataset.key === ui.drawer && (r.dataset.cycle == null || cyc == null || +r.dataset.cycle === cyc));
+  if (row) { row.classList.add('cur'); row.scrollIntoView({ block: 'nearest' }); }
+}
+// arrow keys walk through the list while the panel is open
+function stepRecord(d) {
+  const rows = ui.rows || []; if (!ui.drawer || !rows.length) return false;
+  const cyc = ui.cycle && ui.cycle.key === ui.drawer ? ui.cycle.i : null;
+  const i = rows.findIndex(r => r.key === ui.drawer && (r.cycle == null || cyc == null || r.cycle === cyc)), n = rows[i + d];
+  if (i < 0 || !n) return false;
+  ui.cycle = n.cycle == null ? null : { key: n.key, i: n.cycle };
+  renderDrawer(n.key);
+  return true;
+}
+function exportRecord() {
+  const it = view.byKey.get(ui.drawer); if (!it) return;
+  const rows = [['Date', 'Password due', 'What', 'To', 'Copy']];
+  cyclesOf(it).forEach((cy, ci) => recordEvents(it, ci).forEach(e => rows.push([e.day, cy.due || '', e.what, (e.to || []).join(', '), (e.cc || []).join(', ')])));
+  download(`record-${slug(it.accountName)}-${slug(it.platform || 'account')}-${isoDate(new Date())}.csv`, toCSV(rows), 'text/csv');
+}
+function rotationCSV(tab) {
+  if (tab === 'home') return [['Account', 'Platform', 'Safe', 'Due', 'Days left', 'Responsible', 'Reminders', 'Last reminder', 'Last reminder to', 'Next step', 'Next step on'], ...overviewRows().map(i => {
+    const c = cyclesOf(i), r = c.length ? c[c.length - 1].reminders : [], l = r[r.length - 1], nx = nextOf(i);
+    return [i.accountName, i.platform, i.safe, i.due, i.daysLeft, respOf(i), r.length, l ? l.day : '', l ? l.to.join(', ') : '', nx ? nextText(i, nx) : '', nx ? nx.date : '']; })];
+  return [['Account', 'Platform', 'Safe', 'Due', 'First reminder', 'Days before due', 'Reminders', 'Weeks held', 'Reminded with the first weekly run', 'Rotated', 'Days early (negative: late)', 'Days overdue'], ...reportRows().map(r =>
+    [r.it.accountName, r.it.platform, r.it.safe, r.due, r.firstReminder, r.daysBefore, r.reminders, r.held, r.onSchedule == null ? 'not judged' : r.onSchedule ? 'yes' : 'no', r.rotatedOn, r.daysEarly, r.daysOverdue])];
+}
+
+/* ---------- set-up: the three things that keep the reminders running ---------- */
+function vSetup() {
+  const rs = view.sources.filter(x => x.src.kind === 'rotation'), rr = remNow(), people = Object.values(cfg.people);
+  const holds = r => people.filter(p => (p.roles || []).includes(r)).length, lastMail = cfg.reminders[cfg.reminders.length - 1];
+  const step = (n, ok, title, text, btn, tab) => `<div class="sstep"><span class="n ${ok ? '' : 'todo'}">${n}</span><span><b>${title}</b><small>${text}</small></span><button class="btn sm" data-action="tab" data-tab="${tab}">${btn}</button></div>`;
+  const data = rs.length ? rs.map(x => `${esc(x.src.name)} · ${x.latest ? 'last import ' + ago(x.latest.importedAt) + ' · ' + plural(x.latest.rowCount, 'account') : 'never imported'}${x.stale ? ' · needs a fresh export' : ''}`).join('<br>') : 'No password export imported yet';
+  const rem = `Every Monday, from ${rr.leadDays} days before the due date · to ${rr.mode === 'person' ? 'the responsible person, team mailbox in copy' : 'the team mailbox'} · held when the export is older than ${rr.maxImportAgeDays} days`
+    + (rr.test ? `<br>Test: every mail goes to ${esc(rr.testRecipient)} only` : '') + (rr.teamMailbox.length ? '' : '<br>No team mailbox set yet')
+    + `<br>${lastMail ? 'Last mail on record: ' + fmtDay(isoTime(lastMail.at).slice(0, 10)) : 'No mail on record yet: the weekly flow has to be set up once'}`;
+  return `<h1 class="page-title">Set-up</h1><p class="subtitle">Three things keep the reminders running. Everything else has a sensible default.</p>
+    <div class="card">${step(1, rs.length > 0 && !rs.some(x => x.stale), 'Data', data, 'Import a new file', 'import')}
+      ${step(2, people.length > 0, 'Team', `${plural(people.length, 'person', 'people')} · ${holds(ADMIN_ROLE)} may change the set-up · ${holds(IMPORTER_ROLE)} may import`, 'Edit team', 'settings')}
+      ${step(3, rr.teamMailbox.length > 0 && !rr.test && !!lastMail, 'Reminders', rem, 'Change', 'settings')}</div>
+    <p class="subtitle"><button class="btn link" data-action="tab" data-tab="settings">Expert settings</button> · thresholds, aliases, recipient lists and groups, workflows, backup</p>`;
+}
+// remember whether the account details were open (toggle does not bubble: capture)
+document.addEventListener('toggle', e => { if (e.target.classList && e.target.classList.contains('acct-more')) ui.acctMore = e.target.open; }, true);

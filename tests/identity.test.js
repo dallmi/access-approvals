@@ -2,6 +2,7 @@
 // way the flow would (stamps/<eventId>.json) and makes the page read them at once (window.__aa.poll, #golden).
 // Anna is the first admin (stamps/_bootstrap.json), Lea an approver. Assert-based; screenshots go to tests/output.
 const { chromium } = require('playwright');
+const { nav } = require('./nav.js');
 const assert = require('assert');
 const { stampAll } = require('./fake-stamps.js');
 const path = require('path'); const ROOT = path.join(__dirname, '..'); require('fs').mkdirSync(path.join(__dirname, 'output'), { recursive: true }); process.chdir(path.join(__dirname, 'output'));
@@ -45,7 +46,7 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   // ---- demo: no admins exist, so the configuration stays editable (carry item 5)
   const d = await browser.newPage({ viewport: { width: 1360, height: 900 } }); watch(d, 'demo');
   await d.goto('file://' + APP); await d.click('[data-action=demo]');
-  await d.click('nav [data-tab=settings]'); await d.click('[data-action=settingsTab][data-sub=workflows]');
+  await nav(d, 'settings'); await d.click('[data-action=settingsTab][data-sub=workflows]');
   assert.ok(!(await text(d, '#view')).includes('Only admins can change this.'), 'demo: workflows editable');
   assert.equal(await d.$eval('#wf-req-decide', e => e.disabled), false);
   assert.ok(!(await text(d, '#hdr')).includes('sign-in is confirmed'), 'demo: no sign-in line');
@@ -80,7 +81,7 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   assert.ok(!(await text(a, '#view')).includes('Nomail Person'), 'the refused person was not written');
   // Anna imports the requests (import stamped as Anna); the tool knows her from the sign-in, nothing to choose
   assert.equal(await whoIs(a), 'Anna Keller · sign-in confirmed', 'recognised by sign-in');
-  await a.click('nav [data-tab=import]');
+  await nav(a, 'import');
   await a.setInputFiles('#fileIn', { name: 'requests.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(REQUESTS)) }); await a.waitForTimeout(300);
   await a.selectOption('[data-wiz=kind]', 'request'); await a.waitForTimeout(150); await a.fill('[data-wiz=newName]', 'Request portal');
   await a.click('[data-action=wizCommit]'); await a.waitForTimeout(300);
@@ -88,7 +89,7 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   await stampAll(a, FOLDER, ANNA);
   assert.ok((await text(a, '#view')).includes('Confirmed · ' + ANNA), 'import confirmed');
 
-  const open = async ticket => { await a.click('nav [data-tab=requests]'); await a.click(`tbody tr:has-text("${ticket}")`); await a.waitForTimeout(150); };
+  const open = async ticket => { await nav(a, 'requests'); await a.click(`tbody tr:has-text("${ticket}")`); await a.waitForTimeout(150); };
   // an approval is written after the moment in which it can be taken back; flush writes it at once
   const approve = async ticket => { await open(ticket); await a.click('#drawer [data-action=decide][data-decision=approved]'); await a.evaluate(() => window.__aa.flush()); await a.waitForTimeout(250); };
   const drawer = () => text(a, '#drawer');
@@ -104,7 +105,7 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   assert.ok(!(await a.$('[data-action=decide]')), 'no second decision while the first awaits its check');
   assert.ok(dr.includes('It counts once your sign-in is confirmed (usually 5–8 minutes).'), 'the wait is explained where the decision was made');
   // U4: the Requests table says it too
-  await a.click('[data-action=closeDrawer]'); await a.click('nav [data-tab=requests]');
+  await a.click('[data-action=closeDrawer]'); await nav(a, 'requests');
   assert.ok((await text(a, '#view tr:has-text("R-1")')).includes('Awaiting confirmation'), 'U4: Requests table shows Awaiting confirmation for R-1');
   assert.ok(!(await text(a, '#view tr:has-text("R-2")')).includes('Awaiting confirmation'), 'U4: not for a request without a decision');
   await open('R-1');
@@ -154,13 +155,13 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   assert.ok(dr.includes('Approved here'), 'R-1 still counts from the stamp body');
   await a.click('[data-action=closeDrawer]');
   // the same badges in Activity
-  await a.click('nav [data-tab=activity]'); await a.waitForTimeout(300);
+  await nav(a, 'activity'); await a.waitForTimeout(300);
   const act = await text(a, '#view');
   for (const b of ['Confirmed · ' + LEA, 'Name ≠ sign-in', 'Changed after creation', 'File changed after creation · original counts']) assert.ok(act.includes(b), 'activity: ' + b);
   await a.screenshot({ path: 'id-activity.png', fullPage: true });
 
   // 5. a non-admin sees the workflow configuration read-only
-  await a.click('nav [data-tab=settings]'); await a.click('[data-action=settingsTab][data-sub=workflows]');
+  await nav(a, 'settings'); await a.click('[data-action=settingsTab][data-sub=workflows]');
   assert.ok((await text(a, '#view')).includes('Only admins can change this.'), 'read-only note for Lea');
   assert.equal(await a.$eval('#wf-req-decide', e => e.disabled), true);
   assert.equal(await a.$eval('[data-action=saveWorkflow]', e => e.disabled), true);
@@ -186,7 +187,7 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
 
   // 7. R14 in the UI: the Import tab is closed to people without `importer`; imports by them are listed as ignored
   const CLOSED = 'Only people with the Importer role can import. Ask an admin to grant it in Settings › People.';
-  await a.click('nav [data-tab=import]');
+  await nav(a, 'import');
   assert.ok(await a.$('#drop') && await a.$('#fileIn'), 'Importer (Anna) sees the drop zone');
   assert.ok(!(await text(a, '#view')).includes(CLOSED), 'no closed note for an Importer');
   await browserOf(a, LEA);
@@ -218,19 +219,19 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
     await put(stamps, 'import-tamperedx.json', { eventId: 'tamperedx', fileName: 'tampered-' + src.n, createdBy: email, modifiedBy: other, created: i.importedAt, modified: i.importedAt, versionLabel: '2.0', stampedAt: i.importedAt });
     await window.__aa.poll();
   }, { folder: FOLDER, email: ANNA, other: LEA });
-  await a.click('nav [data-tab=import]');
+  await nav(a, 'import');
   const trows = (await a.$$eval('#view tr', r => r.map(x => x.innerText))).filter(t => t.includes('tampered.json'));
   assert.ok(trows.some(t => t.includes('Not trusted')) && !trows.some(t => t.includes('Changed after creation')), 'history row says only Not trusted: ' + trows.join(' | '));
-  await a.click('nav [data-tab=activity]'); await a.waitForTimeout(200);
+  await nav(a, 'activity'); await a.waitForTimeout(200);
   const tact = await text(a, '#view tr:has-text("tampered.json")');
   assert.ok(tact.includes('Changed after creation') && !tact.includes('Not trusted'), 'Activity gives the detailed cause for the tampered import: ' + tact);
-  await a.click('nav [data-tab=import]');
+  await nav(a, 'import');
   { const rows = await a.$$eval('#view tr', r => r.map(x => x.innerText)); assert.ok(rows.some(t => t.includes('requests.json') && t.includes('Confirmed · ' + ANNA)), 'Anna import still confirmed: ' + rows.join(' | ')); }
-  await a.click('nav [data-tab=requests]'); await a.waitForTimeout(150);
+  await nav(a, 'requests'); await a.waitForTimeout(150);
   assert.ok(!(await text(a, '#view')).includes('R-99'), 'records of the ignored import are not shown');
   assert.ok((await text(a, '#view')).includes('R-4'), 'the Importer\'s records still are');
   // Settings > Roles: Importer is built-in and read-only
-  await a.click('nav [data-tab=settings]'); await a.click('[data-action=settingsTab][data-sub=general]');
+  await nav(a, 'settings'); await a.click('[data-action=settingsTab][data-sub=general]');
   const irow = await a.$('#view tr:has(b:text-is("Importer"))');
   assert.ok(irow, 'Importer is listed in Settings > Roles');
   assert.ok((await irow.innerText()).includes('May import exports from source tools'), 'with its description');
@@ -242,7 +243,7 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
 
   // ---- the send log (plan 5): a reminder_sent from the flow account shows in Activity and as Last reminded on the item
   await browserOf(a, ANNA);
-  await a.click('nav [data-tab=import]');
+  await nav(a, 'import');
   await a.setInputFiles('#fileIn', { name: 'safes.csv', mimeType: 'text/csv', buffer: Buffer.from('Account;Platform;Last rotated;Safe\nvaultacc_one;Portal;2026-11-01;SAFE-ALPHA\nvaultacc_two;Portal;2026-11-02;SAFE-ALPHA\n') }); await a.waitForTimeout(300);
   // C1: count digest writes; the digest written right after the import still holds the unstamped state
   await a.evaluate(() => { const P = window.__aa.stores.FolderStore.prototype, w = P.writeDigest; window.__digestWrites = 0; P.writeDigest = function (d) { window.__digestWrites++; return w.call(this, d); }; });
@@ -288,12 +289,12 @@ async function stampDecision(page, ticket, createdBy, modifiedBy) {
   }, { folder: FOLDER, keys: rkeys });
   await stampAll(a, FOLDER, ANNA);   // the setting counts from the admin; the flow's files already carry its stamp
   await a.waitForTimeout(300);
-  await a.click('nav [data-tab=activity]'); await a.waitForTimeout(200);
+  await nav(a, 'activity'); await a.waitForTimeout(200);
   const actText = await text(a, '#view');
   assert.ok(actText.includes('Reminder sent to the team mailbox (2 accounts)'), 'Activity: team reminder text');
   assert.ok(actText.includes('Reminders held: exports too old'), 'Activity: held text');
   assert.ok(actText.includes('Reminder event (other)'), 'Activity: neutral text for an unknown kind');
-  await a.click('nav [data-tab=rotations]'); await a.fill('#q-rotations', 'vaultacc_'); await a.waitForTimeout(150);
+  await nav(a, 'rotations'); await a.fill('#q-rotations', 'vaultacc_'); await a.waitForTimeout(150);
   { const heads = await a.$$eval('thead th', t => t.map(x => x.innerText.replace(/[▲▼]/g, '').trim())), li = heads.indexOf('Last reminded');
     const cells = await a.$$eval('tbody tr', (r, i) => r.map(x => x.cells[i].innerText), li);
     assert.ok(li >= 0 && cells.length === 2 && cells.every(t => t !== '—' && !/NaN|undefined|null/.test(t)), 'Last reminded is set on both items: ' + cells.join('|')); }
