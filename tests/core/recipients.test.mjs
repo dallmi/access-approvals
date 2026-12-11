@@ -8,6 +8,7 @@ import { deriveAccess } from '../../core/access.js';
 import { normEmail, roleOf } from '../../core/util.js';
 import { resolveRecipients, listRecipientsFor } from '../../core/recipients.js';
 import { execute } from '../../core/execute.js';
+import { rotationReminders } from '../../core/reminders.js';
 
 const bundled = [JSON.parse(readFileSync(new URL('../../workflows/access-approvals.json', import.meta.url), 'utf8'))];
 const NOW = new Date('2026-12-14T07:00:00.000Z');
@@ -179,4 +180,114 @@ test('recipients: execute validates entries', () => {
   assert.ok(run({ type: 'recipients_set', accountKey: 'k', to: [{ group: 'g1' }, { email: 'a@example.com' }] }).events);
   assert.ok(run({ type: 'recipients_reset' }).error);
   assert.ok(run({ type: 'recipients_set', to: [] }).error);
+});
+
+// ---- digest mode `person`, test switch, coverage (Task 3) ----
+const setting = (id, key, value) => ev(id, '2026-12-11T07:00:00.000Z', 'settings_set', { key, value });
+const PERSON = setting('sp', 'reminderRecipients', 'person');
+const TEAM = setting('st', 'reminderTeamMailbox', 'team@example.com');
+const rem = (imports, extra = []) => { const { c, view } = world(imports, extra); return rotationReminders(c, view, NOW); };
+const two = [
+  { account: 'svc-1', platform: 'Windows', safe: 'S1', nextDue: '2026-12-20' },
+  { account: 'svc-2', platform: 'Windows', safe: 'S1', nextDue: '2026-12-18' },
+  { account: 'svc-3', platform: 'Windows', safe: 'S2', nextDue: '2026-12-19' },
+  { account: 'svc-4', platform: 'Windows', safe: 'S3', nextDue: '2026-12-21' }
+];
+const rcp = [
+  row({ account: 'svc-1', email: 'b@example.com', person: 'Bea Roth' }),
+  row({ account: 'svc-2', email: 'b@example.com', person: 'Bea Roth' }),
+  row({ account: 'svc-3', email: 'c@example.com', person: 'Cem Frei' })
+];
+
+test('reminders: one mail per person across accounts', () => {
+  const r = rem([vault(two), list('l1', L, rcp)], [PERSON, TEAM]);
+  assert.equal(r.mode, 'person');
+  assert.deepEqual(r.groups.map(g => g.key), ['b@example.com', 'c@example.com', '__none__']);
+  assert.deepEqual(r.groups.map(g => g.accounts.length), [2, 1, 1]);
+  assert.deepEqual(r.groups[0].accounts.map(a => a.account), ['svc-2', 'svc-1']);
+  assert.equal(r.groups[0].toName, 'Bea Roth');
+  assert.deepEqual(r.groups[0].to, ['b@example.com']);
+  assert.equal(r.groups[0].kind, 'person');
+  assert.equal(r.groups[0].noRecipient, false);
+  assert.equal(r.groups[0].subjectPrefix, '');
+  assert.equal(r.groups[0].wouldGoTo, '');
+  assert.deepEqual(r.accounts, r.groups.flatMap(g => g.accounts));
+  assert.deepEqual(r.accounts[0].to, ['Bea Roth']);
+  assert.equal(r.accounts[0].via, 'list');
+});
+
+test('reminders: an account with two people is in both groups, with alsoTo', () => {
+  const r = rem([vault([two[0]]), list('l1', L, [row({ account: 'svc-1', email: 'b@example.com', person: 'Bea Roth' }), row({ account: 'svc-1', email: 'c@example.com' })])], [PERSON, TEAM]);
+  assert.deepEqual(r.groups.map(g => g.key), ['b@example.com', 'c@example.com']);
+  assert.deepEqual(r.groups[0].accounts[0].alsoTo, ['c@example.com']);
+  assert.deepEqual(r.groups[1].accounts[0].alsoTo, ['Bea Roth']);
+  assert.equal(r.groups[1].toName, 'c@example.com');
+});
+
+test('reminders: unassigned accounts go to the team group', () => {
+  const r = rem([vault(two), list('l1', L, rcp)], [PERSON, TEAM]);
+  const g = r.groups[2];
+  assert.equal(g.key, '__none__');
+  assert.equal(g.noRecipient, true);
+  assert.equal(g.kind, 'no-recipient');
+  assert.equal(g.toName, '');
+  assert.deepEqual(g.to, ['team@example.com']);
+  assert.deepEqual(g.cc, []);
+  assert.deepEqual(g.accounts.map(a => a.account), ['svc-4']);
+  assert.deepEqual(g.accounts[0].to, []);
+  assert.equal(g.accounts[0].via, 'none');
+  // without a team mailbox the digest's team e-mails stand in
+  assert.deepEqual(rem([vault([two[3]])], [PERSON]).groups[0].to, [MAIL.anna]);
+});
+
+test('reminders: list CC joins the team mailbox in cc, and the To address is never in cc', () => {
+  const r = rem([vault([two[0]]), list('l1', L, [
+    row({ account: 'svc-1', email: 'b@example.com' }), row({ account: 'svc-1', email: 'E@example.com', role: 'CC' }),
+    row({ account: 'svc-1', email: 'b@example.com', role: 'CC' }), row({ account: 'svc-1', email: 'team@example.com', role: 'CC' })])], [PERSON, TEAM]);
+  assert.deepEqual(r.groups[0].cc, ['team@example.com', 'e@example.com']);
+});
+
+test('reminders: test switch redirects every group', () => {
+  const r = rem([vault(two), list('l1', L, [...rcp, row({ account: 'svc-1', email: 'e@example.com', role: 'CC' })])], [PERSON, TEAM, setting('sx', 'reminderTestRecipient', 'me@example.com')]);
+  assert.equal(r.test, true);
+  assert.equal(r.testRecipient, 'me@example.com');
+  assert.equal(r.groups.length, 3);
+  r.groups.forEach(g => { assert.deepEqual(g.to, ['me@example.com']); assert.deepEqual(g.cc, []); assert.equal(g.kind, 'test'); assert.equal(g.subjectPrefix, '[TEST] '); });
+  assert.equal(r.groups[0].wouldGoTo, 'b@example.com · cc team@example.com, e@example.com');
+  assert.equal(r.groups[1].wouldGoTo, 'c@example.com · cc team@example.com');
+  assert.equal(r.groups[2].wouldGoTo, 'team@example.com');
+  assert.deepEqual(r.team, { to: ['me@example.com'], cc: [], subjectPrefix: '[TEST] ', wouldGoTo: 'team@example.com' });
+});
+
+test('reminders: a malformed test address still keeps real people out', () => {
+  const r = rem([vault(two), list('l1', L, rcp)], [PERSON, TEAM, setting('sx', 'reminderTestRecipient', 'michael@')]);
+  assert.equal(r.test, true);
+  r.groups.forEach(g => { assert.deepEqual(g.to, ['michael@']); assert.deepEqual(g.cc, []); });
+  assert.ok(!JSON.stringify(r.groups.map(g => [g.to, g.cc])).includes('example.com'));
+});
+
+test('reminders: team mode unchanged', () => {
+  const r = rem([vault(two), list('l1', L, rcp)], [TEAM]);
+  assert.equal(r.mode, 'team');
+  assert.deepEqual(r.groups.map(g => g.safe), ['S1', 'S2', 'S3']);
+  r.groups.forEach(g => { assert.equal(g.community, null); assert.deepEqual(g.to, []); assert.equal(g.noAdmins, false); });
+  assert.deepEqual(r.team, { to: ['team@example.com'], cc: [], subjectPrefix: '', wouldGoTo: '' });
+  assert.equal(r.test, false);
+  assert.equal(r.testRecipient, null);
+  const t = rem([vault(two)], [TEAM, setting('sx', 'reminderTestRecipient', 'me@example.com')]);
+  assert.deepEqual(t.team, { to: ['me@example.com'], cc: [], subjectPrefix: '[TEST] ', wouldGoTo: 'team@example.com' });
+  assert.deepEqual(t.groups.map(g => g.safe), ['S1', 'S2', 'S3']);
+});
+
+test('reminders: coverage counts the levels', () => {
+  const r = rem([vault(two), list('l1', L, [row({ account: 'svc-1', email: 'b@example.com' }), row({ account: 'svc-2', email: 'b@example.com' })])],
+    [setEv('h1', 'svc-3|windows', [{ email: 'd@example.com' }], 'svc-3'), setEv('h2', 'svc-4|windows', [], 'svc-4')]);
+  assert.deepEqual(r.coverage, { accounts: 4, byHand: 1, byList: 2, byRule: 0, none: 1 });
+});
+
+test('reminders: defaults of the new settings', () => {
+  const { c } = world([vault(two)]);
+  assert.equal(c.settings.reminderTestRecipient, '');
+  assert.equal(c.settings.reminderRule, 'off');
+  assert.equal(c.settings.reminderRecipients, 'team');
 });

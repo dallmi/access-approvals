@@ -321,7 +321,7 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.76rem;background:var
 'use strict';
 // Pure helpers: no DOM, no clock. Time comes in as `now: Date`.
 const DAY = 864e5;
-const DEFAULT_SETTINGS = { defaultRotationDays: 90, platformRotationDays: {}, dueSoonDays: 30, warnDays: 7, staleAfterDays: 7, requiredApprovals: 1, oldRequestDays: 7, approvalMode: 'tool', baselineDaysToDecision: null, reminderLeadDays: 30, reminderMaxImportAgeDays: 14, reminderTeamMailbox: \'', reminderRecipients: 'team' };
+const DEFAULT_SETTINGS = { defaultRotationDays: 90, platformRotationDays: {}, dueSoonDays: 30, warnDays: 7, staleAfterDays: 7, requiredApprovals: 1, oldRequestDays: 7, approvalMode: 'tool', baselineDaysToDecision: null, reminderLeadDays: 30, reminderMaxImportAgeDays: 14, reminderTeamMailbox: \'', reminderRecipients: 'team', reminderTestRecipient: \'', reminderRule: 'off' };
 // Checked in this order: "awaiting approval" must count as pending, not approved.
 const STATUS_RULES = [
   ['pending', /\\b(pending|awaiting|waiting|wartet|in (progress|review|bearbeitung|pr\u00fcfung)|open|offen|requested|submitted|new|neu|draft|on hold)\\b/],
@@ -1118,7 +1118,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
         if (v) break;
         const keys = list(p.itemKeys).map(String);
         c.reminders.push({ at: t, kind: p.kind, group: p.group == null ? null : p.group, to: list(p.to), cc: list(p.cc), itemKeys: keys, eventId: e.id });
-        keys.forEach(k => { c.lastReminded[k] = t; });
+        if (p.kind !== 'test') keys.forEach(k => { c.lastReminded[k] = t; });  // a test mail reached nobody real
         break;
       }
     }
@@ -1276,12 +1276,17 @@ function resolveRecipients(c, v, item) {
   return { to: [], cc: [], via: 'none' };
 }
 // Password-rotation reminders (plan 5, stage 1): the block the weekly flow reads from the digest.
-// Team mode: one mail to the team's shared mailbox, grouped by vault safe. Pure: time comes in as `now`.
+// Team mode: one mail to the team's shared mailbox, grouped by vault safe.
+// Person mode: one mail per person (resolved recipients), team mailbox in CC; accounts nobody owns go to the team.
+// Test switch (reminderTestRecipient, fail closed): any non-empty value redirects every mail to that address only.
+// Pure: time comes in as `now`.
 
 const reminderAccount = it => ({
   key: it.key, account: it.accountName, platform: it.platform || \'', safe: String(it.safe || \'').trim() || null,
   nextDue: it.due, daysLeft: it.daysLeft, status: String(it.status == null ? \'' : it.status).trim(), statusRaw: String(it.status == null ? \'' : it.status)
 });
+const who = r => r.name || r.email;
+const uniqueEmails = emails => { const seen = new Set(); return emails.filter(e => e && !seen.has(e) && seen.add(e)); };
 const byDue = (a, b) => codeOrder(a.nextDue, b.nextDue) || codeOrder(a.account, b.account);
 
 function rotationReminders(c, v, now) {
@@ -1296,20 +1301,63 @@ function rotationReminders(c, v, now) {
   });
   const fresh = feedingSources.map(x => x.freshUntil);
   const freshUntil = feedingSources.length && fresh.every(Boolean) ? fresh.reduce((a, b) => (b < a ? b : a)) : null;
-  const items = v.rotations.filter(it => it.due).map(it => ({ safe: String(it.safe || \'').trim() || null, a: reminderAccount(it) }));
-  const safes = [...new Set(items.map(x => x.safe).filter(Boolean))].sort(codeOrder);
-  if (items.some(x => !x.safe)) safes.push(null);
-  const groups = safes.map(safe => ({
-    safe, community: null, to: [], noAdmins: false,
-    accounts: items.filter(x => x.safe === safe).map(x => x.a).sort(byDue)
-  }));
+  const testRecipient = String(s.reminderTestRecipient == null ? \'' : s.reminderTestRecipient).trim() || null;
+  const test = testRecipient !== null;
+  const teamMailbox = list(s.reminderTeamMailbox);
+  const realTeamTo = teamMailbox.length ? teamMailbox : Object.values(c.people || {}).map(p => p.email).filter(Boolean);
+  const team = { to: test ? [testRecipient] : realTeamTo, cc: [], subjectPrefix: test ? '[TEST] ' : \'', wouldGoTo: test ? realTeamTo.join(', ') : \'' };
+
+  const items = v.rotations.filter(it => it.due).map(it => {
+    const r = resolveRecipients(c, v, it);
+    return { safe: String(it.safe || \'').trim() || null, r, a: { ...reminderAccount(it), to: r.to.map(who), via: r.via } };
+  });
+  const coverage = { accounts: items.length, byHand: 0, byList: 0, byRule: 0, none: 0 };
+  items.forEach(x => { const lvl = x.r.via === 'none' || !x.r.to.length ? 'none' : { hand: 'byHand', list: 'byList', rule: 'byRule' }[x.r.via]; coverage[lvl]++; });
+
+  const mode = s.reminderRecipients === 'person' ? 'person' : 'team';
+  let groups;
+  if (mode === 'person') groups = personGroups(items, { team, teamMailbox, test, testRecipient });
+  else {
+    const safes = [...new Set(items.map(x => x.safe).filter(Boolean))].sort(codeOrder);
+    if (items.some(x => !x.safe)) safes.push(null);
+    groups = safes.map(safe => ({ safe, community: null, to: [], noAdmins: false, accounts: items.filter(x => x.safe === safe).map(x => x.a).sort(byDue) }));
+  }
   return {
-    mode: s.reminderRecipients === 'community' ? 'community' : 'team',
-    leadDays: Number.isFinite(leadDays) ? leadDays : 30, maxImportAgeDays,
-    teamMailbox: list(s.reminderTeamMailbox),
+    mode, leadDays: Number.isFinite(leadDays) ? leadDays : 30, maxImportAgeDays,
+    teamMailbox, test, testRecipient, team, coverage,
     freshUntil, feedingSources, groups,
     accounts: groups.flatMap(g => g.accounts)
   };
+}
+
+// One group per To e-mail (sorted), then the no-recipient group for the team. An account with two people is in both groups.
+function personGroups(items, { team, teamMailbox, test, testRecipient }) {
+  const people = new Map(), none = [];
+  items.forEach(x => {
+    if (!x.r.to.length) { none.push(x.a); return; }
+    x.r.to.forEach(p => {
+      const key = normEmail(p.email);
+      const g = people.get(key) || { key, toName: \'', ccRows: [], accounts: [] };
+      if (!g.toName && p.name) g.toName = p.name;
+      g.ccRows.push(...x.r.cc.map(r => r.email));
+      g.accounts.push({ ...x.a, alsoTo: x.r.to.filter(o => normEmail(o.email) !== key).map(who) });
+      people.set(key, g);
+    });
+  });
+  const wouldGo = (to, cc) => to.join(', ') + (cc.length ? ' \u00b7 cc ' + cc.join(', ') : \'');
+  const out = [...people.values()].sort((a, b) => codeOrder(a.key, b.key)).map(g => {
+    const cc = uniqueEmails([...teamMailbox.map(normEmail), ...g.ccRows.map(normEmail)]).filter(e => e !== g.key);
+    return {
+      key: g.key, toName: g.toName || g.key, to: test ? [testRecipient] : [g.key], cc: test ? [] : cc,
+      kind: test ? 'test' : 'person', noRecipient: false, subjectPrefix: team.subjectPrefix,
+      wouldGoTo: test ? wouldGo([g.key], cc) : \'', accounts: g.accounts.sort(byDue)
+    };
+  });
+  if (none.length) out.push({
+    key: '__none__', toName: \'', to: team.to, cc: [], kind: test ? 'test' : 'no-recipient', noRecipient: true,
+    subjectPrefix: team.subjectPrefix, wouldGoTo: team.wouldGoTo, accounts: none.sort(byDue)
+  });
+  return out;
 }
 
 function approverEmailsFor(c, req) {
@@ -2247,11 +2295,12 @@ const notesCell = i => i.notes.length ? `<span class="tag">${i.notes.length} not
 /* ---------- overview ---------- */
 // Reminders hold when the rotation exports are too old (core/reminders.js freshUntil); say so and name the sources
 function holdBanner() {
-  if (!view.rotations.length) return \'';
   const rr = rotationReminders(cfg, view, new Date()), today = isoDate(new Date());
-  if (rr.freshUntil && rr.freshUntil >= today) return \'';
+  const testBanner = rr.test ? `<div class="banner warn">Reminders go to ${esc(rr.testRecipient)} only (test)</div>` : \'';
+  if (!view.rotations.length) return testBanner;
+  if (rr.freshUntil && rr.freshUntil >= today) return testBanner;
   const names = rr.feedingSources.filter(x => !x.freshUntil || x.freshUntil < today).map(x => x.name).filter(Boolean);
-  return `<div class="banner warn">Rotation reminders are on hold: import a fresh export${names.length ? ` (${esc(names.join(', '))})` : \''}</div>`;
+  return testBanner + `<div class="banner warn">Rotation reminders are on hold: import a fresh export${names.length ? ` (${esc(names.join(', '))})` : \''}</div>`;
 }
 function vOverview() {
   const v = view, s = cfg.settings, person = me();
@@ -2441,7 +2490,11 @@ function describeEvent(e) {
     case 'workspace_initialized': return `set up the workspace`;
     case 'approval_requested': return `sent ${what} to approvers (${(p.approverEmails || []).join(', ')})`;
     case 'approval_completed': return `${p.outcome === 'approved' ? 'approved' : 'rejected'} ${what} via Power Automate \u2014 ${(p.responses || []).map(r => (r.name || r.email) + ': ' + r.response).join('; ')}`;
-    case 'reminder_sent': return p.kind === 'team' ? `Reminder sent to the team mailbox (${list(p.itemKeys).length} account${list(p.itemKeys).length === 1 ? \'' : 's'})` : p.kind === 'held' ? 'Reminders held: exports too old' : `Reminder event (${p.kind == null ? 'unknown' : p.kind})`;
+    case 'reminder_sent': {
+      const n = list(p.itemKeys).length, ac = `${n} account${n === 1 ? \'' : 's'}`, to = list(p.to).join(', ');
+      return p.kind === 'test' ? `Test mail to ${to}` : p.kind === 'person' ? `Reminder sent to ${to} (${ac})` : p.kind === 'no-recipient' ? `Reminder sent to the team mailbox, no person found (${ac})`
+        : p.kind === 'team' ? `Reminder sent to the team mailbox (${ac})` : p.kind === 'held' ? 'Reminders held: exports too old' : `Reminder event (${p.kind == null ? 'unknown' : p.kind})`;
+    }
     case 'settings_set': return `changed setting ${p.key} to ${typeof p.value === 'object' ? JSON.stringify(p.value) : p.value}`;
     case 'source_upsert': return `saved source ${p.name} (${p.kind})`;
     case 'source_remove': return `removed a source`;
@@ -2551,7 +2604,9 @@ function vGeneral() {
       <div class="form">
         <label for="s-rlead">Remind from (days before due)</label><input id="s-rlead" type="number" min="1" value="${esc(s.reminderLeadDays)}" data-setting="reminderLeadDays">
         <label for="s-rmax">Hold reminders when an import is older than (days)</label><div><input id="s-rmax" type="number" min="1" value="${esc(s.reminderMaxImportAgeDays)}" data-setting="reminderMaxImportAgeDays"><div class="hint">The team gets a warning instead.</div></div>
+        <label for="s-rrec">Recipients</label><select id="s-rrec" data-setting="reminderRecipients"><option value="team" ${s.reminderRecipients !== 'person' ? 'selected' : \''}>Team mailbox only</option><option value="person" ${s.reminderRecipients === 'person' ? 'selected' : \''}>Per person (team mailbox in CC)</option></select>
         <label for="s-rmail">Team mailbox</label><div><input id="s-rmail" type="text" style="width:100%" value="${esc(s.reminderTeamMailbox || \'')}" data-setting="reminderTeamMailbox" placeholder="e.g. team@example.com"><div class="hint">The weekly reminder goes here, grouped by safe. Several addresses: separate with commas.</div></div>
+        <label for="s-rtest">Send all reminders to (test)</label><div><input id="s-rtest" type="text" style="width:100%" value="${esc(s.reminderTestRecipient || \'')}" data-setting="reminderTestRecipient" placeholder="e.g. you@example.com"><div class="hint">While set, every reminder goes only to this address, marked [TEST].</div></div>
       </div>
     </div>
   <div class="actions" style="display:flex;justify-content:flex-end;margin-top:.75rem"><button class="btn primary" data-action="saveSettings">Save settings</button></div>`;
@@ -2861,17 +2916,21 @@ function editRole(id) {
 }
 async function saveSettings() {
   const s = cfg.settings, changes = [];
+  let badTest = false;
   document.querySelectorAll('[data-setting]').forEach(el => {
     const k = el.dataset.setting;
     let v = el.value;
     if (k === 'approvalMode') v = el.value;
     else if (k === 'platformRotationDays') { v = {}; el.value.split(',').forEach(pair => { const [a, b] = pair.split('='); if (a && b && +b > 0) v[norm(a)] = +b; }); }
     else if (k === 'reminderTeamMailbox') v = String(v).trim();
+    else if (k === 'reminderRecipients') v = v === 'person' ? 'person' : 'team';
+    else if (k === 'reminderTestRecipient') { v = String(v).trim(); if (v && !/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(v)) { badTest = true; return; } }
     else if (k === 'baselineDaysToDecision') { if (String(v).trim() === \'') v = null; else { v = Number(v); if (!(v >= 0)) return; } }
     else { v = Number(v); if (!(v > 0)) return; }
     const cur = k === 'approvalMode' ? approvalModeOf(cfg, AA) : k === 'requiredApprovals' ? requiredOf(cfg, AA, 'decide') : s[k];
     if (JSON.stringify(v) !== JSON.stringify(cur)) changes.push([k, v]);
   });
+  if (badTest) return toast('Enter one valid e-mail address, or leave it empty');
   const ok = await runAll(changes.map(([key, value]) => ({ type: 'settings_set', key, value })));
   refresh(); scheduleDigest();
   if (!ok) return;
@@ -5857,8 +5916,8 @@ Only possible when SharePoint itself serves the tool page (diagnostic Section 2)
   "expiringAccess": [ { "person": "", "account": "", "platform": "", "accessRole": "", "expiresAt": "", "daysLeft": 12, "bucket": "month" } ],
   "staleSources": [ { "name": "", "lastImport": "", "ageDays": 10 } ],
   "teamEmails": [""],
-  "rotationReminders": { "mode": "team", "leadDays": 30, "maxImportAgeDays": 14, "teamMailbox": [""], "freshUntil": "2026-12-22", "feedingSources": [ { "name": "", "kind": "rotation", "lastImport": "", "freshUntil": "" } ],
-    "groups": [ { "safe": "", "community": null, "to": [], "noAdmins": false, "accounts": [ { "key": "", "account": "", "platform": "", "safe": "", "nextDue": "2026-12-14", "daysLeft": 0, "status": "", "statusRaw": "" } ] } ], "accounts": [] },
+  "rotationReminders": { "mode": "team", "leadDays": 30, "maxImportAgeDays": 14, "teamMailbox": [""], "test": false, "testRecipient": null, "team": { "to": [""], "cc": [], "subjectPrefix": "", "wouldGoTo": "" }, "coverage": { "accounts": 0, "byHand": 0, "byList": 0, "byRule": 0, "none": 0 }, "freshUntil": "2026-12-22", "feedingSources": [ { "name": "", "kind": "rotation", "lastImport": "", "freshUntil": "" } ],
+    "groups": [ { "safe": "", "community": null, "to": [], "noAdmins": false, "accounts": [ { "key": "", "account": "", "platform": "", "safe": "", "nextDue": "2026-12-14", "daysLeft": 0, "status": "", "statusRaw": "", "to": [""], "via": "list" } ] } ], "accounts": [] },
   "metrics": { "workflow": "access-approvals", "period": { "from": "2026-09-09", "to": "2026-12-08", "days": 90 },
     "decided": { "total": 12, "approved": 10, "rejected": 2, "viaFlow": 7, "viaTool": 5 },
     "daysToDecision": { "median": 2, "p90": 6, "baseline": 5 },
@@ -5869,7 +5928,7 @@ Only possible when SharePoint itself serves the tool page (diagnostic Section 2)
 }
 ```
 
-`rotationReminders` (Plan 5, `core/reminders.js`) is a new key for the weekly rotation-reminder flow: `freshUntil` is the latest import date plus `maxImportAgeDays`, taken as the oldest over all sources of kind rotation (none: `null`; the flow then holds the reminders); `groups` are by safe in code order (accounts without a safe last), accounts by due date; `accounts` is the flat list. `metrics` (spec 5.11, `core/metrics.js`) is a new key; every field above it stays as it was. Only items of the workflow `access-approvals` count (an item's workflow comes from its source). A request is decided by the counted entry that made its tally (of the definition version it pinned) reach the required approvals, or by the first counted rejection; that entry's `at` is the close time and its `via` (`tool` or `flow`) feeds `viaTool`/`viaFlow`. `daysToDecision` is in whole days from `requestedAt` to the close date (none without `requestedAt`). `openByAge` counts pending requests not decided here by age in days; a request without a readable `requestedAt` is in no bucket. `peopleInvolved` = distinct people in `State.touch` of the decided requests.
+`rotationReminders` (Plan 5, `core/reminders.js`) is a new key for the weekly rotation-reminder flow: `freshUntil` is the latest import date plus `maxImportAgeDays`, taken as the oldest over all sources of kind rotation (none: `null`; the flow then holds the reminders); `groups` are by safe in code order (accounts without a safe last), accounts by due date; `accounts` is the flat list; each account carries `to` (names, else e-mails) and `via` (`hand`, `list`, `rule`, `none`). **Person mode** (`reminderRecipients: "person"`, default `team`): `mode` is `person` and `groups` are `[{ key, toName, to, cc, kind: "person" | "no-recipient" | "test", noRecipient, subjectPrefix, wouldGoTo, accounts: [account + alsoTo] }]`, one group per To e-mail (`key`, sorted), then `__none__` (to the team, `noRecipient: true`) for accounts nobody owns, hand-set to nobody included. `cc` = team mailbox + the list's CC rows of the group's accounts, without the To address. An account with two people is in both groups (`alsoTo` names the other). **Test switch** (`reminderTestRecipient`, fail closed: any non-empty value): `test: true`, every group (and `team`, also in team mode) has `to` = the test address, `cc` empty, `subjectPrefix` `"[TEST] "`, `kind: "test"`, and `wouldGoTo` names the real addresses (`"\u2039to\u203a \u00b7 cc \u2039cc\u203a"`); the flow only sends what the digest says. `team` = `{ to, cc, subjectPrefix, wouldGoTo }` with `to` = the team mailbox, else `teamEmails`. A `reminder_sent` with `kind: "test"` never sets `lastReminded`. `coverage` counts the dated accounts by level (`byHand + byList + byRule + none = accounts`; a hand-set account with nobody counts under `none`). New settings: `reminderTestRecipient` (default empty), `reminderRule` (`off`, default; used from Task 6). `metrics` (spec 5.11, `core/metrics.js`) is a new key; every field above it stays as it was. Only items of the workflow `access-approvals` count (an item's workflow comes from its source). A request is decided by the counted entry that made its tally (of the definition version it pinned) reach the required approvals, or by the first counted rejection; that entry's `at` is the close time and its `via` (`tool` or `flow`) feeds `viaTool`/`viaFlow`. `daysToDecision` is in whole days from `requestedAt` to the close date (none without `requestedAt`). `openByAge` counts pending requests not decided here by age in days; a request without a readable `requestedAt` is in no bucket. `peopleInvolved` = distinct people in `State.touch` of the decided requests.
 
 State fields the metrics read: `State.counted[itemKey] = [{ byId, decision, stage, via, eventId, at }]`, the counted decisions and flow responses in pass order, `at` being the rule time (stamp `created` when verified, else the event's `at`); `State.touch[itemKey] = [{ personId, at }]`, everyone who took part in the item: notes and assignments with a verified (or demo) sign-in, valid `approval_requested`, counted decisions and flow responses; the person is the verified signer's person id (its e-mail when no person carries it), in demo mode the named person or else the label.
 '''

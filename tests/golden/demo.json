@@ -3412,6 +3412,28 @@
    "leadDays": 30,
    "maxImportAgeDays": 14,
    "teamMailbox": [],
+   "test": false,
+   "testRecipient": null,
+   "team": {
+    "to": [
+     "jon.meier@example.com",
+     "anna.keller@example.com",
+     "sara.rossi@example.com",
+     "lea.brunner@example.com",
+     "tom.fischer@example.com",
+     "marc.weber@example.com"
+    ],
+    "cc": [],
+    "subjectPrefix": "",
+    "wouldGoTo": ""
+   },
+   "coverage": {
+    "accounts": 30,
+    "byHand": 0,
+    "byList": 0,
+    "byRule": 0,
+    "none": 30
+   },
    "freshUntil": "2026-12-21",
    "feedingSources": [
     {
@@ -3436,7 +3458,9 @@
        "nextDue": "2026-11-27",
        "daysLeft": -12,
        "status": "Overdue",
-       "statusRaw": "Overdue"
+       "statusRaw": "Overdue",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:emea_ceo|linkedin",
@@ -3446,7 +3470,9 @@
        "nextDue": "2026-11-30",
        "daysLeft": -9,
        "status": "Overdue",
-       "statusRaw": "Overdue"
+       "statusRaw": "Overdue",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:ceo_office|x",
@@ -3456,7 +3482,9 @@
        "nextDue": "2026-12-07",
        "daysLeft": -2,
        "status": "Overdue",
-       "statusRaw": "Overdue"
+       "statusRaw": "Overdue",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:apac_ceo|linkedin",
@@ -3466,7 +3494,9 @@
        "nextDue": "2026-12-09",
        "daysLeft": 0,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:ceo_office|instagram",
@@ -3476,7 +3506,9 @@
        "nextDue": "2026-12-11",
        "daysLeft": 2,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:apac_ceo|x",
@@ -3486,7 +3518,9 @@
        "nextDue": "2026-12-14",
        "daysLeft": 5,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:apac_ceo|instagram",
@@ -3496,7 +3530,9 @@
        "nextDue": "2026-12-16",
        "daysLeft": 7,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:ceo_office|youtube",
@@ -3506,7 +3542,9 @@
        "nextDue": "2026-12-17",
        "daysLeft": 8,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:ceo_office|threads",
@@ -3516,7 +3554,9 @@
        "nextDue": "2026-12-17",
        "daysLeft": 8,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:apac_ceo|youtube",
@@ -3526,7 +3566,9 @@
        "nextDue": "2026-12-18",
        "daysLeft": 9,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:cfo_office|x",
@@ -3536,7 +3578,9 @@
        "nextDue": "2026-12-21",
        "daysLeft": 12,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:sustainability_lead|linkedin",
@@ -3546,7 +3590,9 @@
        "nextDue": "2026-12-21",
        "daysLeft": 12,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:cfo_office|threads",
@@ -3556,7 +3602,9 @@
        "nextDue": "2026-12-27",
        "daysLeft": 18,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:sustainability_lead|x",
@@ -3566,7 +3614,9 @@
        "nextDue": "2026-12-28",
        "daysLeft": 19,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:sustainability_lead|instagram",
@@ -3576,7 +3626,9 @@
        "nextDue": "2027-01-04",
        "daysLeft": 26,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:cfo_office|linkedin",
@@ -3586,7 +3638,9 @@
        "nextDue": "2027-01-05",
        "daysLeft": 27,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:chief_economist|linkedin",
@@ -3596,7 +3650,9 @@
        "nextDue": "2027-01-07",
        "daysLeft": 29,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:sustainability_lead|youtube",
@@ -3606,7 +3662,9 @@
        "nextDue": "2027-01-07",
        "daysLeft": 29,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:sustainability_lead|threads",
@@ -3616,7 +3674,9 @@
        "nextDue": "2027-01-14",
        "daysLeft": 36,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:chief_economist|x",
@@ -3626,7 +3686,9 @@
        "nextDue": "2027-01-15",
        "daysLeft": 37,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:chief_economist|youtube",
@@ -3636,7 +3698,9 @@
        "nextDue": "2027-01-25",
        "daysLeft": 47,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:cio_views|linkedin",
@@ -3646,7 +3710,9 @@
        "nextDue": "2027-01-27",
        "daysLeft": 49,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:cio_views|x",
@@ -3656,7 +3722,9 @@
        "nextDue": "2027-01-31",
        "daysLeft": 53,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:chief_economist|threads",
@@ -3666,7 +3734,9 @@
        "nextDue": "2027-02-01",
        "daysLeft": 54,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:cio_views|instagram",
@@ -3676,7 +3746,9 @@
        "nextDue": "2027-02-10",
        "daysLeft": 63,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:research_head|linkedin",
@@ -3686,7 +3758,9 @@
        "nextDue": "2027-02-13",
        "daysLeft": 66,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:cio_views|threads",
@@ -3696,7 +3770,9 @@
        "nextDue": "2027-02-18",
        "daysLeft": 71,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:research_head|x",
@@ -3706,7 +3782,9 @@
        "nextDue": "2027-02-20",
        "daysLeft": 73,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:research_head|instagram",
@@ -3716,7 +3794,9 @@
        "nextDue": "2027-03-02",
        "daysLeft": 83,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       },
       {
        "key": "rot:vault:research_head|youtube",
@@ -3726,7 +3806,9 @@
        "nextDue": "2027-03-08",
        "daysLeft": 89,
        "status": "Active",
-       "statusRaw": "Active"
+       "statusRaw": "Active",
+       "to": [],
+       "via": "none"
       }
      ]
     }
@@ -3740,7 +3822,9 @@
      "nextDue": "2026-11-27",
      "daysLeft": -12,
      "status": "Overdue",
-     "statusRaw": "Overdue"
+     "statusRaw": "Overdue",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:emea_ceo|linkedin",
@@ -3750,7 +3834,9 @@
      "nextDue": "2026-11-30",
      "daysLeft": -9,
      "status": "Overdue",
-     "statusRaw": "Overdue"
+     "statusRaw": "Overdue",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:ceo_office|x",
@@ -3760,7 +3846,9 @@
      "nextDue": "2026-12-07",
      "daysLeft": -2,
      "status": "Overdue",
-     "statusRaw": "Overdue"
+     "statusRaw": "Overdue",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:apac_ceo|linkedin",
@@ -3770,7 +3858,9 @@
      "nextDue": "2026-12-09",
      "daysLeft": 0,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:ceo_office|instagram",
@@ -3780,7 +3870,9 @@
      "nextDue": "2026-12-11",
      "daysLeft": 2,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:apac_ceo|x",
@@ -3790,7 +3882,9 @@
      "nextDue": "2026-12-14",
      "daysLeft": 5,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:apac_ceo|instagram",
@@ -3800,7 +3894,9 @@
      "nextDue": "2026-12-16",
      "daysLeft": 7,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:ceo_office|youtube",
@@ -3810,7 +3906,9 @@
      "nextDue": "2026-12-17",
      "daysLeft": 8,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:ceo_office|threads",
@@ -3820,7 +3918,9 @@
      "nextDue": "2026-12-17",
      "daysLeft": 8,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:apac_ceo|youtube",
@@ -3830,7 +3930,9 @@
      "nextDue": "2026-12-18",
      "daysLeft": 9,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:cfo_office|x",
@@ -3840,7 +3942,9 @@
      "nextDue": "2026-12-21",
      "daysLeft": 12,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:sustainability_lead|linkedin",
@@ -3850,7 +3954,9 @@
      "nextDue": "2026-12-21",
      "daysLeft": 12,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:cfo_office|threads",
@@ -3860,7 +3966,9 @@
      "nextDue": "2026-12-27",
      "daysLeft": 18,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:sustainability_lead|x",
@@ -3870,7 +3978,9 @@
      "nextDue": "2026-12-28",
      "daysLeft": 19,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:sustainability_lead|instagram",
@@ -3880,7 +3990,9 @@
      "nextDue": "2027-01-04",
      "daysLeft": 26,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:cfo_office|linkedin",
@@ -3890,7 +4002,9 @@
      "nextDue": "2027-01-05",
      "daysLeft": 27,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:chief_economist|linkedin",
@@ -3900,7 +4014,9 @@
      "nextDue": "2027-01-07",
      "daysLeft": 29,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:sustainability_lead|youtube",
@@ -3910,7 +4026,9 @@
      "nextDue": "2027-01-07",
      "daysLeft": 29,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:sustainability_lead|threads",
@@ -3920,7 +4038,9 @@
      "nextDue": "2027-01-14",
      "daysLeft": 36,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:chief_economist|x",
@@ -3930,7 +4050,9 @@
      "nextDue": "2027-01-15",
      "daysLeft": 37,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:chief_economist|youtube",
@@ -3940,7 +4062,9 @@
      "nextDue": "2027-01-25",
      "daysLeft": 47,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:cio_views|linkedin",
@@ -3950,7 +4074,9 @@
      "nextDue": "2027-01-27",
      "daysLeft": 49,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:cio_views|x",
@@ -3960,7 +4086,9 @@
      "nextDue": "2027-01-31",
      "daysLeft": 53,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:chief_economist|threads",
@@ -3970,7 +4098,9 @@
      "nextDue": "2027-02-01",
      "daysLeft": 54,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:cio_views|instagram",
@@ -3980,7 +4110,9 @@
      "nextDue": "2027-02-10",
      "daysLeft": 63,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:research_head|linkedin",
@@ -3990,7 +4122,9 @@
      "nextDue": "2027-02-13",
      "daysLeft": 66,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:cio_views|threads",
@@ -4000,7 +4134,9 @@
      "nextDue": "2027-02-18",
      "daysLeft": 71,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:research_head|x",
@@ -4010,7 +4146,9 @@
      "nextDue": "2027-02-20",
      "daysLeft": 73,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:research_head|instagram",
@@ -4020,7 +4158,9 @@
      "nextDue": "2027-03-02",
      "daysLeft": 83,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     },
     {
      "key": "rot:vault:research_head|youtube",
@@ -4030,7 +4170,9 @@
      "nextDue": "2027-03-08",
      "daysLeft": 89,
      "status": "Active",
-     "statusRaw": "Active"
+     "statusRaw": "Active",
+     "to": [],
+     "via": "none"
     }
    ]
   }

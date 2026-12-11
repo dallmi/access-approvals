@@ -392,7 +392,7 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
         if (v) break;
         const keys = list(p.itemKeys).map(String);
         c.reminders.push({ at: t, kind: p.kind, group: p.group == null ? null : p.group, to: list(p.to), cc: list(p.cc), itemKeys: keys, eventId: e.id });
-        keys.forEach(k => { c.lastReminded[k] = t; });
+        if (p.kind !== 'test') keys.forEach(k => { c.lastReminded[k] = t; });  // a test mail reached nobody real
         break;
       }
     }

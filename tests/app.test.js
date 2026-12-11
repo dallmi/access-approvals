@@ -128,7 +128,7 @@ const log = (...a) => console.log(...a);
     // settings are saved through settings_set
     await g.click('nav [data-tab=settings]');
     const rc = await g.$eval('#view', v => { const c = [...v.querySelectorAll('.card')].find(x => /Rotation reminders/.test(x.querySelector('h2').innerText)); return c ? c.innerText : null; });
-    must(rc && /Remind from \(days before due\)/.test(rc) && /Hold reminders when an import is older than \(days\)/.test(rc) && /Team mailbox/.test(rc) && !/Recipients/.test(rc), 'settings: Rotation reminders card (no static Recipients row): ' + rc);
+    must(rc && /Remind from \(days before due\)/.test(rc) && /Hold reminders when an import is older than \(days\)/.test(rc) && /Team mailbox/.test(rc) && /Recipients/.test(rc) && /Team mailbox only/.test(rc) && /Per person \(team mailbox in CC\)/.test(rc) && /Send all reminders to \(test\)/.test(rc), 'settings: Rotation reminders card: ' + rc);
     must((await g.$eval('[data-setting=reminderLeadDays]', e => e.value)) === '30' && (await g.$eval('[data-setting=reminderMaxImportAgeDays]', e => e.value)) === '14', 'settings: defaults 30 and 14');
     await g.fill('[data-setting=reminderTeamMailbox]', 'team@example.com'); await g.fill('[data-setting=reminderLeadDays]', '21');
     await g.click('[data-action=saveSettings]'); await g.waitForTimeout(300);
@@ -136,6 +136,18 @@ const log = (...a) => console.log(...a);
     must(JSON.stringify(dg.teamMailbox) === '["team@example.com"]' && dg.leadDays === 21, 'settings: the digest carries the saved values: ' + JSON.stringify(dg.teamMailbox) + ' ' + dg.leadDays);
     await g.fill('[data-setting=reminderTeamMailbox]', ''); await g.click('[data-action=saveSettings]'); await g.waitForTimeout(300);
     must((await g.evaluate(() => window.__aa.buildDigest().rotationReminders.teamMailbox)).length === 0, 'settings: an empty mailbox clears the setting');
+    // test switch: refuses a malformed address, redirects once saved, banner on the Overview
+    await g.fill('[data-setting=reminderTestRecipient]', 'michael@'); await g.click('[data-action=saveSettings]'); await g.waitForTimeout(300);
+    must(/Enter one valid e-mail address, or leave it empty/.test(await g.evaluate(() => document.body.innerText)), 'settings: a malformed test address is refused');
+    must(!(await g.evaluate(() => window.__aa.buildDigest().rotationReminders.test)), 'settings: nothing saved for a malformed test address');
+    await g.selectOption('[data-setting=reminderRecipients]', 'person'); await g.fill('[data-setting=reminderTestRecipient]', 'me@example.com'); await g.click('[data-action=saveSettings]'); await g.waitForTimeout(300);
+    const tg = await g.evaluate(() => window.__aa.buildDigest().rotationReminders);
+    must(tg.mode === 'person' && tg.test && tg.testRecipient === 'me@example.com' && tg.groups.length > 0 && tg.groups.every(x => x.kind === 'test' && x.to.length === 1 && x.to[0] === 'me@example.com' && x.cc.length === 0), 'settings: test switch redirects every group');
+    await g.click('nav [data-tab=overview]');
+    must(/Reminders go to me@example.com only \(test\)/.test(await g.$eval('main', m => m.innerText)), 'banner: test address shown on the Overview');
+    await g.click('nav [data-tab=settings]');
+    await g.selectOption('[data-setting=reminderRecipients]', 'team'); await g.fill('[data-setting=reminderTestRecipient]', ''); await g.click('[data-action=saveSettings]'); await g.waitForTimeout(300);
+    must(!(await g.evaluate(() => window.__aa.buildDigest().rotationReminders.test)), 'settings: an empty test address switches the test off');
     // hold banner: not on a fresh import, shown once the export is older than the limit
     await g.click('nav [data-tab=overview]');
     must(!/Rotation reminders are on hold/.test(await g.$eval('main', m => m.innerText)), 'banner: not shown with a fresh import');

@@ -180,11 +180,12 @@ const notesCell = i => i.notes.length ? `<span class="tag">${i.notes.length} not
 /* ---------- overview ---------- */
 // Reminders hold when the rotation exports are too old (core/reminders.js freshUntil); say so and name the sources
 function holdBanner() {
-  if (!view.rotations.length) return '';
   const rr = rotationReminders(cfg, view, new Date()), today = isoDate(new Date());
-  if (rr.freshUntil && rr.freshUntil >= today) return '';
+  const testBanner = rr.test ? `<div class="banner warn">Reminders go to ${esc(rr.testRecipient)} only (test)</div>` : '';
+  if (!view.rotations.length) return testBanner;
+  if (rr.freshUntil && rr.freshUntil >= today) return testBanner;
   const names = rr.feedingSources.filter(x => !x.freshUntil || x.freshUntil < today).map(x => x.name).filter(Boolean);
-  return `<div class="banner warn">Rotation reminders are on hold: import a fresh export${names.length ? ` (${esc(names.join(', '))})` : ''}</div>`;
+  return testBanner + `<div class="banner warn">Rotation reminders are on hold: import a fresh export${names.length ? ` (${esc(names.join(', '))})` : ''}</div>`;
 }
 function vOverview() {
   const v = view, s = cfg.settings, person = me();
@@ -374,7 +375,11 @@ function describeEvent(e) {
     case 'workspace_initialized': return `set up the workspace`;
     case 'approval_requested': return `sent ${what} to approvers (${(p.approverEmails || []).join(', ')})`;
     case 'approval_completed': return `${p.outcome === 'approved' ? 'approved' : 'rejected'} ${what} via Power Automate — ${(p.responses || []).map(r => (r.name || r.email) + ': ' + r.response).join('; ')}`;
-    case 'reminder_sent': return p.kind === 'team' ? `Reminder sent to the team mailbox (${list(p.itemKeys).length} account${list(p.itemKeys).length === 1 ? '' : 's'})` : p.kind === 'held' ? 'Reminders held: exports too old' : `Reminder event (${p.kind == null ? 'unknown' : p.kind})`;
+    case 'reminder_sent': {
+      const n = list(p.itemKeys).length, ac = `${n} account${n === 1 ? '' : 's'}`, to = list(p.to).join(', ');
+      return p.kind === 'test' ? `Test mail to ${to}` : p.kind === 'person' ? `Reminder sent to ${to} (${ac})` : p.kind === 'no-recipient' ? `Reminder sent to the team mailbox, no person found (${ac})`
+        : p.kind === 'team' ? `Reminder sent to the team mailbox (${ac})` : p.kind === 'held' ? 'Reminders held: exports too old' : `Reminder event (${p.kind == null ? 'unknown' : p.kind})`;
+    }
     case 'settings_set': return `changed setting ${p.key} to ${typeof p.value === 'object' ? JSON.stringify(p.value) : p.value}`;
     case 'source_upsert': return `saved source ${p.name} (${p.kind})`;
     case 'source_remove': return `removed a source`;
@@ -484,7 +489,9 @@ function vGeneral() {
       <div class="form">
         <label for="s-rlead">Remind from (days before due)</label><input id="s-rlead" type="number" min="1" value="${esc(s.reminderLeadDays)}" data-setting="reminderLeadDays">
         <label for="s-rmax">Hold reminders when an import is older than (days)</label><div><input id="s-rmax" type="number" min="1" value="${esc(s.reminderMaxImportAgeDays)}" data-setting="reminderMaxImportAgeDays"><div class="hint">The team gets a warning instead.</div></div>
+        <label for="s-rrec">Recipients</label><select id="s-rrec" data-setting="reminderRecipients"><option value="team" ${s.reminderRecipients !== 'person' ? 'selected' : ''}>Team mailbox only</option><option value="person" ${s.reminderRecipients === 'person' ? 'selected' : ''}>Per person (team mailbox in CC)</option></select>
         <label for="s-rmail">Team mailbox</label><div><input id="s-rmail" type="text" style="width:100%" value="${esc(s.reminderTeamMailbox || '')}" data-setting="reminderTeamMailbox" placeholder="e.g. team@example.com"><div class="hint">The weekly reminder goes here, grouped by safe. Several addresses: separate with commas.</div></div>
+        <label for="s-rtest">Send all reminders to (test)</label><div><input id="s-rtest" type="text" style="width:100%" value="${esc(s.reminderTestRecipient || '')}" data-setting="reminderTestRecipient" placeholder="e.g. you@example.com"><div class="hint">While set, every reminder goes only to this address, marked [TEST].</div></div>
       </div>
     </div>
   <div class="actions" style="display:flex;justify-content:flex-end;margin-top:.75rem"><button class="btn primary" data-action="saveSettings">Save settings</button></div>`;
@@ -794,17 +801,21 @@ function editRole(id) {
 }
 async function saveSettings() {
   const s = cfg.settings, changes = [];
+  let badTest = false;
   document.querySelectorAll('[data-setting]').forEach(el => {
     const k = el.dataset.setting;
     let v = el.value;
     if (k === 'approvalMode') v = el.value;
     else if (k === 'platformRotationDays') { v = {}; el.value.split(',').forEach(pair => { const [a, b] = pair.split('='); if (a && b && +b > 0) v[norm(a)] = +b; }); }
     else if (k === 'reminderTeamMailbox') v = String(v).trim();
+    else if (k === 'reminderRecipients') v = v === 'person' ? 'person' : 'team';
+    else if (k === 'reminderTestRecipient') { v = String(v).trim(); if (v && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { badTest = true; return; } }
     else if (k === 'baselineDaysToDecision') { if (String(v).trim() === '') v = null; else { v = Number(v); if (!(v >= 0)) return; } }
     else { v = Number(v); if (!(v > 0)) return; }
     const cur = k === 'approvalMode' ? approvalModeOf(cfg, AA) : k === 'requiredApprovals' ? requiredOf(cfg, AA, 'decide') : s[k];
     if (JSON.stringify(v) !== JSON.stringify(cur)) changes.push([k, v]);
   });
+  if (badTest) return toast('Enter one valid e-mail address, or leave it empty');
   const ok = await runAll(changes.map(([key, value]) => ({ type: 'settings_set', key, value })));
   refresh(); scheduleDigest();
   if (!ok) return;
