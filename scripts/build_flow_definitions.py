@@ -371,7 +371,8 @@ def rotation_reminder():
                        "inputs": {"from": "@body('Group_due')", "select": "@item()?['Key']"}},
         "Send_group_mail": conn("shared_office365", "SendEmailV2", {
             "emailMessage/To": "@{join(" + G("to") + ", ';')}",
-            "emailMessage/Cc": "@{join(" + G("cc") + ", ';')}",
+            # an empty CC list gives null, not '' (a non-interpolated expression keeps null; "@{...}" would make it '')
+            "emailMessage/Cc": "@if(empty(" + G("cc") + "), null, join(" + G("cc") + ", ';'))",
             "emailMessage/Subject": "@{" + G("subjectPrefix") + "}@{if(" + G("noRecipient")
                                     + ", 'Password rotations due, no person found: ', 'Password rotation due: ')}"
                                     "@{length(body('Group_due'))} account(s)",

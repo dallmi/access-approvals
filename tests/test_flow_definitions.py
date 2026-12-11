@@ -146,8 +146,11 @@ ok(groups and groups["type"] == "Foreach" and groups["foreach"] == "@coalesce(ou
    "Team_mode No branch: Foreach over R.groups (empty for an older digest)")
 ok(groups and groups["runtimeConfiguration"]["concurrency"]["repetitions"] == 1, "Groups runs one group at a time")
 gm = rr_acts["Send_group_mail"]["inputs"]["parameters"]
-ok(gm["emailMessage/To"] == "@{join(items('Groups')?['to'], ';')}" and gm["emailMessage/Cc"] == "@{join(items('Groups')?['cc'], ';')}",
-   "person mail: To and CC from the group")
+ok(gm["emailMessage/To"] == "@{join(items('Groups')?['to'], ';')}", "person mail: To from the group")
+# an empty CC list must not become '' (Send an email (V2) may reject an empty CC): a non-interpolated expression gives null
+ok(gm["emailMessage/Cc"] == "@if(empty(items('Groups')?['cc']), null, join(items('Groups')?['cc'], ';'))",
+   "person mail: CC from the group, null when the group has none: " + gm["emailMessage/Cc"])
+ok(not gm["emailMessage/Cc"].startswith("@{"), "person mail: CC is not string interpolation (that would turn null into '')")
 ok(gm["emailMessage/Subject"].startswith("@{items('Groups')?['subjectPrefix']}") and "items('Groups')?['noRecipient']" in gm["emailMessage/Subject"]
    and "Password rotations due, no person found: " in gm["emailMessage/Subject"] and "length(body('Group_due'))" in gm["emailMessage/Subject"],
    "person mail subject: test prefix, no-recipient wording, count")

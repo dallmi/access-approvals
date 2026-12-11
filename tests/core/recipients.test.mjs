@@ -174,10 +174,12 @@ test('recipients: only admins set recipients', () => {
   assert.equal(ok.events[0].type, 'recipients_reset');
 });
 
+// one address followed or wrapped by a separator: never "one e-mail address"
+const SEPARATED = ['me@example.com;anna.keller', 'me@example.com,anna', 'me@example.com;', '<me@example.com>'];
 test('settings: the test address must be one e-mail address', () => {
   const { c, view } = world([rot()]);
   const run = value => execute({ cfg: c, view }, { kind: 'person', name: NAME.anna, email: MAIL.anna }, { type: 'settings_set', key: 'reminderTestRecipient', value }, { now: '2026-12-11T10:00:00.000Z', newId: () => 'n1' });
-  ['a@example.com;b@example.com', 'a@example.com, b@example.com', 'michael@', 'nobody'].forEach(v => assert.equal(run(v).error, 'the test address must be one e-mail address'));
+  ['a@example.com;b@example.com', 'a@example.com, b@example.com', 'michael@', 'nobody', ...SEPARATED].forEach(v => assert.equal(run(v).error, 'the test address must be one e-mail address', v));
   assert.ok(run('me@example.com').events);
   assert.ok(run('').events);
 });
@@ -279,7 +281,7 @@ test('reminders: a malformed test address still keeps real people out', () => {
 });
 
 test('reminders: a test value with several addresses mails nobody', () => {
-  ['a@example.com;b@example.com', 'a@example.com, b@example.com'].forEach(v => {
+  ['a@example.com;b@example.com', 'a@example.com, b@example.com', ...SEPARATED].forEach(v => {
     const r = rem([vault(two), list('l1', L, rcp)], [PERSON, TEAM, setting('sx', 'reminderTestRecipient', v)]);
     assert.equal(r.test, true);
     assert.equal(r.testRecipient, v);
@@ -556,4 +558,13 @@ test('recipients: a row without e-mail that names no group does not shadow a bro
   // the same row naming a group does hold its level
   const w = world([rot(), list('l1', L, [{ ...rows[0], person: 'Team Brand Channels' }, rows[1]])], [gEv('g1', team)]);
   assert.deepEqual(mails(resolveRecipients(w.c, w.view, itemOf(w.view)).to), ['mia@example.com', 'tom@example.com']);
+});
+
+test('recipients: a CC row without e-mail naming a group does not hold its level', () => {
+  // the account-level CC row names a group but has no e-mail: it must not shadow the safe-level To row
+  const rows = [{ account: 'svc-a', platform: 'Windows', person: 'Team Brand Channels', role: 'CC' }, row({ safe: 'S1', email: 'safe@example.com' })];
+  const { c, view } = world([rot(), list('l1', L, rows)], [gEv('g1', team)]);
+  const r = resolveRecipients(c, view, itemOf(view));
+  assert.equal(r.via, 'list');
+  assert.deepEqual(mails(r.to), ['safe@example.com']);
 });

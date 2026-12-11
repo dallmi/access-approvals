@@ -1,4 +1,4 @@
-import { norm, normEmail, roleOf, hash, addDays, daysUntil, daysSince, isoTime, codeOrder } from './util.js';
+import { norm, normEmail, roleOf, hash, addDays, daysUntil, daysSince, isoTime, codeOrder, EMAIL_RE } from './util.js';
 import { gpnKey } from './directory.js';
 import { grantMatches, stageOf, defVersionAt, stageTally } from './workflows.js';
 
@@ -32,7 +32,6 @@ export const recordList = i => (i && Array.isArray(i.records) ? i.records.filter
 // The workflow an item belongs to: its source's (`src.workflow`), Access Approvals when the source names none.
 export const sourceWorkflow = src => (src && src.workflow) || 'access-approvals';
 
-const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 export function deriveAccess(c, imports, now) {
   const out = { rotations: [], requests: [], access: [], recipients: [], people: [], sources: [], diffs: {}, byKey: new Map() };
   const bySource = {};

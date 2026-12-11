@@ -386,7 +386,7 @@
                             },
                             "parameters": {
                               "emailMessage/To": "@{join(items('Groups')?['to'], ';')}",
-                              "emailMessage/Cc": "@{join(items('Groups')?['cc'], ';')}",
+                              "emailMessage/Cc": "@if(empty(items('Groups')?['cc']), null, join(items('Groups')?['cc'], ';'))",
                               "emailMessage/Subject": "@{items('Groups')?['subjectPrefix']}@{if(items('Groups')?['noRecipient'], 'Password rotations due, no person found: ', 'Password rotation due: ')}@{length(body('Group_due'))} account(s)",
                               "emailMessage/Body": "@{if(items('Groups')?['noRecipient'], '', concat('<p>Hello ', items('Groups')?['toName'], ',</p>'))}@{if(empty(items('Groups')?['wouldGoTo']), '', concat('<p><b>Test.</b> Would go to: ', items('Groups')?['wouldGoTo'], '</p>'))}<p>These passwords of social-media accounts you look after are due within @{outputs('R')?['leadDays']} days or overdue. Please change them in the vault. This reminder repeats every Monday until each password is rotated.</p>@{body('Group_table')}<p style=\"color:#7A7870\">Data as of @{outputs('Digest')?['generatedAt']}.</p>"
                             }

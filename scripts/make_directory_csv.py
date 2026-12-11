@@ -7,7 +7,7 @@ the seven fields the tool uses: GPN, Name, E-mail, Line manager GPN, Line manage
 Rank, Division. GPNs stay text (leading zeros kept); rows without an e-mail are dropped.
 
 The output holds personal data: it must never be written inside this repository.
-Reads with DuckDB if installed, else pandas with pyarrow.
+Reads with DuckDB if installed, else pandas with pyarrow; only the chosen month is loaded.
 """
 import argparse
 import csv
@@ -25,23 +25,48 @@ def inside_repo(path):
     return p == ROOT or ROOT in p.parents
 
 
-def load(parquet):
-    """All rows of the parquet as a list of dicts (only the columns used)."""
-    cols = ["snapshot_year", "snapshot_month"] + SOURCE
-    try:
-        import duckdb
-        con = duckdb.connect()
-        sel = ", ".join('"%s"' % c for c in cols)
-        cur = con.execute("select %s from read_parquet(?)" % sel, [str(parquet)])
-        return [dict(zip(cols, r)) for r in cur.fetchall()]
-    except ImportError:
-        pass
+def _pandas():
     try:
         import pandas as pd
         import pyarrow  # noqa: F401
     except ImportError:
         sys.exit("need duckdb, or pandas with pyarrow (pip install duckdb)")
-    df = pd.read_parquet(parquet, columns=cols)
+    return pd
+
+
+def _duckdb():
+    try:
+        import duckdb
+    except ImportError:
+        return None
+    return duckdb.connect()
+
+
+def months_in(parquet):
+    """{(year, month): [(raw year, raw month), ...]}: the months in the file; only the two month columns are read."""
+    con = _duckdb()
+    if con is not None:
+        pairs = con.execute('select distinct "snapshot_year", "snapshot_month" from read_parquet(?) '
+                            'where "snapshot_year" is not null and "snapshot_month" is not null', [str(parquet)]).fetchall()
+    else:
+        df = _pandas().read_parquet(parquet, columns=["snapshot_year", "snapshot_month"]).dropna().drop_duplicates()
+        pairs = [tuple(x) for x in df.itertuples(index=False)]
+    out = {}
+    for y, m in pairs:
+        out.setdefault((int(y), int(m)), []).append((y, m))
+    return out
+
+
+def load_month(parquet, raw_pairs):
+    """The rows of one month as dicts (only the columns used); the month is filtered while reading."""
+    con = _duckdb()
+    if con is not None:
+        sel = ", ".join('"%s"' % c for c in SOURCE)
+        where = " or ".join('("snapshot_year" = ? and "snapshot_month" = ?)' for _ in raw_pairs)
+        cur = con.execute("select %s from read_parquet(?) where %s" % (sel, where), [str(parquet)] + [v for p in raw_pairs for v in p])
+        return [dict(zip(SOURCE, r)) for r in cur.fetchall()]
+    filters = [[("snapshot_year", "==", y), ("snapshot_month", "==", m)] for y, m in raw_pairs]
+    df = _pandas().read_parquet(parquet, columns=SOURCE, filters=filters)
     df = df.astype(object).where(df.notna(), None)
     return df.to_dict("records")
 
@@ -68,9 +93,8 @@ def main(argv=None):
         print("--month must look like 2026-11", file=sys.stderr)
         return 2
 
-    rows = load(a.parquet)
-    ym = lambda r: (int(r["snapshot_year"]), int(r["snapshot_month"]))
-    months = {ym(r) for r in rows if r["snapshot_year"] is not None and r["snapshot_month"] is not None}
+    found = months_in(a.parquet)
+    months = set(found)
     if a.month:
         month = (int(a.month[:4]), int(a.month[5:]))
         if month not in months:
@@ -83,9 +107,7 @@ def main(argv=None):
         return 1
 
     people, skipped = [], 0
-    for r in rows:
-        if r["snapshot_year"] is None or r["snapshot_month"] is None or ym(r) != month:
-            continue
+    for r in load_month(a.parquet, found[month]):
         out = [text(r[c]) for c in SOURCE]
         if not out[2]:
             skipped += 1

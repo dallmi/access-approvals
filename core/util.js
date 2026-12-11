@@ -24,6 +24,9 @@ export const isoTime = s => { const t = Date.parse(s); return isNaN(t) ? String(
 // Code-point order for strings (ids, ISO times): the same on every machine, unlike localeCompare.
 export const codeOrder = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 export const normEmail = s => String(s == null ? '' : s).trim().toLowerCase();
+// Exactly one e-mail address: no spaces, no second @, and none of the separators or wrappers of an address list
+// (; , < > quotes), so `me@example.com;anna` or `<me@example.com>` never pass as one address.
+export const EMAIL_RE = /^[^@\s;,<>"']+@[^@\s;,<>"']+\.[^@\s;,<>"']+$/;
 // Role column of a recipient list: cc / copy / kopie (any case) = CC, everything else = To.
 export const roleOf = raw => (/^(cc|copy|kopie)$/i.test(String(raw == null ? '' : raw).trim()) ? 'CC' : 'To');
 export const list = v => Array.isArray(v) ? v : String(v || '').split(',').map(x => x.trim()).filter(Boolean);

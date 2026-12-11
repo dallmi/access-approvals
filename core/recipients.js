@@ -1,10 +1,10 @@
 // Reminder recipients per account. Pure: no DOM, no I/O, no clock.
 // Precedence, first level that yields a To recipient wins (the levels never merge):
 // set by hand -> recipient list -> rule (HR directory) -> nobody (the digest routes to the team mailbox).
-import { norm, normEmail } from './util.js';
+import { norm, normEmail, EMAIL_RE } from './util.js';
 import { gpnKey, directoryOf } from './directory.js';
 
-const emailOk = e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+const emailOk = e => EMAIL_RE.test(e);
 // Stored overrides keep valid addresses (normalised) and groups; anything else is dropped.
 export function cleanRecipientEntries(to) {
   const out = [];
@@ -43,9 +43,10 @@ const groupByName = (c, name) => Object.values((c && c.groups) || {}).find(g => 
 const accountPart = k => String(k || '').split('|')[0];
 
 // The list level only: the most specific level with rows (sourceRef, account(+platform), safe) counts.
-// A row without an e-mail counts only when its person names an existing group; otherwise it could shadow a broader level.
+// A row without an e-mail counts only when it is a To row whose person names an existing group; otherwise it could
+// shadow a broader level (a CC row adds nobody, so it never holds a level).
 export function listRecipientsFor(c, v, item) {
-  const rows = ((v && v.recipients) || []).filter(r => r.email || groupByName(c, r.person));
+  const rows = ((v && v.recipients) || []).filter(r => r.email || (r.role === 'To' && groupByName(c, r.person)));
   const ref = norm(item.sourceRef), safe = norm(item.safe);
   const byRef = ref ? rows.filter(r => norm(r.sourceRef) === ref) : [];
   const byAccount = rows.filter(r => r.accountKey && accountPart(r.accountKey) === accountPart(item.accountKey) && (!r.platform || r.accountKey === item.accountKey));

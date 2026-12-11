@@ -416,31 +416,33 @@ const log = (...a) => console.log(...a);
     await e.close();
   }
   {
-    const n = 100000, f = path.join(process.cwd(), 'directory-100k.csv');
+    const n = 100000, f = path.join(__dirname, 'output', 'directory-100k.csv');   // git-ignored, removed in finally
+    fs.mkdirSync(path.dirname(f), { recursive: true });
     const lines = ['GPN,Name,E-mail,Line manager GPN,Line manager,Rank,Division'];
     for (let i = 0; i < n; i++) lines.push(`${String(10000000 + i).padStart(8, '0')},Person ${i},person${i}@example.com,${String(10000000 + (i % 500)).padStart(8, '0')},Manager ${i % 500},Associate,Group Functions`);
     fs.writeFileSync(f, lines.join('\n') + '\n');
-    const e = await browser.newPage({ viewport: { width: 1360, height: 900 } }); watch(e, 'demo-directory-100k');
-    await e.goto('file://' + APP + '#golden'); await e.click('[data-action=demo]'); await e.waitForTimeout(300);
-    await e.click('nav [data-tab=import]');
-    const t0 = Date.now();
-    await e.setInputFiles('#fileIn', f); await e.waitForSelector('[data-wiz=newName]', { timeout: 30000 });
-    await e.fill('[data-wiz=newName]', 'HR directory 100k');
-    await e.selectOption('[data-wiz=kind]', 'directory');
-    await e.waitForFunction(() => /100000 records will be imported/.test(document.querySelector('#modal').innerText), null, { timeout: 30000 });
-    await e.click('[data-action=wizCommit]');
-    await e.waitForFunction(() => window.__aa.view().people.length === 100000, null, { timeout: 30000 });
-    const importMs = Date.now() - t0;
-    await e.waitForFunction(() => !document.querySelector('#overlay').classList.contains('open'), null, { timeout: 30000 });
-    const t1 = Date.now();
-    await e.click('nav [data-tab=rotations]'); await e.waitForSelector('main tbody tr');
-    const renderMs = Date.now() - t1;
-    log('directory 100k: import ' + importMs + ' ms, Rotations tab ' + renderMs + ' ms');
-    must(importMs <= 30000, 'directory 100k: import within 30 s: ' + importMs + ' ms');
-    must(renderMs <= 3000, 'directory 100k: Rotations tab within 3 s after the import: ' + renderMs + ' ms');
-    must((await e.$$eval('main tbody tr', r => r.length)) > 0, 'directory 100k: Rotations tab shows rows');
-    await e.close();
-    fs.unlinkSync(f);
+    try {
+      const e = await browser.newPage({ viewport: { width: 1360, height: 900 } }); watch(e, 'demo-directory-100k');
+      await e.goto('file://' + APP + '#golden'); await e.click('[data-action=demo]'); await e.waitForTimeout(300);
+      await e.click('nav [data-tab=import]');
+      const t0 = Date.now();
+      await e.setInputFiles('#fileIn', f); await e.waitForSelector('[data-wiz=newName]', { timeout: 30000 });
+      await e.fill('[data-wiz=newName]', 'HR directory 100k');
+      await e.selectOption('[data-wiz=kind]', 'directory');
+      await e.waitForFunction(() => /100000 records will be imported/.test(document.querySelector('#modal').innerText), null, { timeout: 30000 });
+      await e.click('[data-action=wizCommit]');
+      await e.waitForFunction(() => window.__aa.view().people.length === 100000, null, { timeout: 30000 });
+      const importMs = Date.now() - t0;
+      await e.waitForFunction(() => !document.querySelector('#overlay').classList.contains('open'), null, { timeout: 30000 });
+      const t1 = Date.now();
+      await e.click('nav [data-tab=rotations]'); await e.waitForSelector('main tbody tr');
+      const renderMs = Date.now() - t1;
+      log('directory 100k: import ' + importMs + ' ms, Rotations tab ' + renderMs + ' ms');
+      must(importMs <= 30000, 'directory 100k: import within 30 s: ' + importMs + ' ms');
+      must(renderMs <= 3000, 'directory 100k: Rotations tab within 3 s after the import: ' + renderMs + ' ms');
+      must((await e.$$eval('main tbody tr', r => r.length)) > 0, 'directory 100k: Rotations tab shows rows');
+      await e.close();
+    } finally { fs.rmSync(f, { force: true }); }
   }
   // ---------- FOLDER MODE (OPFS stands in for the synced folder) ----------
   const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
@@ -495,6 +497,48 @@ const log = (...a) => console.log(...a);
   must(/Reminder to/.test(await a.$eval('#drawer', d => d.innerText)), 'non-admin: the drawer shows Reminder to');
   must(!(await a.$('#rcpt-input')) && !(await a.$('#drawer .chip .x')) && !(await a.$('[data-action=rcptReset]')), 'non-admin: no input, no remove cross, no Back to list');
   await a.click('[data-action=closeDrawer]'); await a.selectOption('[data-change=me]', anna);
+
+  // folder mode: an edit stays pending until its stamp arrives; a second edit before that starts from the pending one,
+  // so both survive the stamps (account panel and group editor)
+  {
+    const label = cs => cs.map(c => { const k = c.cloneNode(true); k.querySelectorAll('.av, .x').forEach(x => x.remove()); return k.textContent.trim(); });
+    const chips = async () => a.$$eval('#drawer .field:not(.ro) .chip', label);
+    const useTyped = async (sel, box, mail) => { await a.fill(sel, mail); await a.waitForSelector(box + ' .sg.hl'); await a.keyboard.press('Enter'); await a.waitForTimeout(300); };
+    await a.click('nav [data-tab=rotations]'); await a.click('tbody tr'); await a.waitForTimeout(250);
+    await useTyped('#rcpt-input', '#rcpt-suggest', 'folder.one@example.com');
+    let dt = await a.$eval('#drawer', d => d.innerText);
+    must(/Awaiting confirmation/.test(dt), 'folder picker: the source line says the edit awaits confirmation: ' + dt.slice(dt.indexOf('Reminder to'), dt.indexOf('Reminder to') + 200));
+    must(JSON.stringify(await chips()) === '["folder.one@example.com"]', 'folder picker: the pending edit shows its chip: ' + JSON.stringify(await chips()));
+    await useTyped('#rcpt-input', '#rcpt-suggest', 'folder.two@example.com');
+    must(JSON.stringify(await chips()) === '["folder.one@example.com","folder.two@example.com"]', 'folder picker: the second edit starts from the pending first: ' + JSON.stringify(await chips()));
+    await stamp();
+    await a.click('[data-action=closeDrawer]'); await a.click('tbody tr'); await a.waitForTimeout(250);
+    dt = await a.$eval('#drawer', d => d.innerText);
+    must(JSON.stringify(await chips()) === '["folder.one@example.com","folder.two@example.com"]' && /set by hand/.test(dt) && !/Awaiting confirmation/.test(dt.slice(dt.indexOf('Reminder to'), dt.indexOf('Copy (CC)'))), 'folder picker: both edits survive the stamps: ' + JSON.stringify(await chips()));
+    await a.click('[data-action=rcptReset]'); await a.waitForTimeout(300); await stamp();
+    await a.click('[data-action=closeDrawer]');
+    // group editor
+    const card = async () => { const t = await a.$eval('main', m => m.innerText); return t.slice(t.indexOf('Recipient groups'), t.indexOf('Recipient groups') + 400); };
+    await a.click('nav [data-tab=settings]');
+    await a.click('[data-action=editGroup]:has-text("New group")'); await a.waitForTimeout(200);
+    await a.fill('#gr-n', 'Folder Team');
+    await useTyped('#grp-input', '#grp-suggest', 'member.one@example.com');
+    await a.click('[data-action=saveGroup]'); await a.waitForTimeout(300);
+    must(/Folder Team/.test(await card()) && /Awaiting confirmation/.test(await card()) && /1 member/.test(await card()), 'folder groups: a new group shows as awaiting confirmation: ' + await card());
+    await stamp();
+    must(/Folder Team/.test(await card()) && !/Awaiting confirmation/.test(await card()), 'folder groups: confirmed after the stamp: ' + await card());
+    await a.click('[data-action=editGroup][data-id=folder-team]'); await a.waitForTimeout(200);
+    await useTyped('#grp-input', '#grp-suggest', 'member.two@example.com');
+    await a.click('[data-action=saveGroup]'); await a.waitForTimeout(300);
+    must(/Awaiting confirmation/.test(await card()) && /2 members/.test(await card()), 'folder groups: the pending edit shows on the card: ' + await card());
+    await a.click('[data-action=editGroup][data-id=folder-team]'); await a.waitForTimeout(200);
+    const members = await a.$$eval('#grp-chips .chip', label);
+    must(JSON.stringify(members) === '["member.one@example.com","member.two@example.com"]', 'folder groups: the second edit starts from the pending first: ' + JSON.stringify(members));
+    await useTyped('#grp-input', '#grp-suggest', 'member.three@example.com');
+    await a.click('[data-action=saveGroup]'); await a.waitForTimeout(300);
+    await stamp();
+    must(/3 members/.test(await card()) && !/Awaiting confirmation/.test(await card()), 'folder groups: both edits survive the stamps: ' + await card());
+  }
 
   // second team member in another tab (same "synced" folder)
   const b = await ctx.newPage(); watch(b, 'B');

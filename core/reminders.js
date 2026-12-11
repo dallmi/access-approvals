@@ -3,7 +3,7 @@
 // Person mode: one mail per person (resolved recipients), team mailbox in CC; accounts nobody owns go to the team.
 // Test switch (reminderTestRecipient, fail closed): any non-empty value redirects every mail to that address only.
 // Pure: time comes in as `now`.
-import { addDays, codeOrder, isoTime, list, normEmail } from './util.js';
+import { addDays, codeOrder, isoTime, list, normEmail, EMAIL_RE } from './util.js';
 import { resolveRecipients } from './recipients.js';
 
 const reminderAccount = it => ({
@@ -31,7 +31,7 @@ export function rotationReminders(c, v, now) {
   const teamMailbox = list(s.reminderTeamMailbox);
   const realTeamTo = teamMailbox.length ? teamMailbox : Object.values(c.people || {}).map(p => p.email).filter(Boolean);
   // fail closed: a test value that is not exactly one e-mail address mails nobody (the flow run fails at the mail action)
-  const testTo = test && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(testRecipient) ? [testRecipient] : [];
+  const testTo = test && EMAIL_RE.test(testRecipient) ? [testRecipient] : [];
   const team = { to: test ? testTo : realTeamTo, cc: [], subjectPrefix: test ? '[TEST] ' : '', wouldGoTo: test ? realTeamTo.join(', ') : '' };
 
   const items = v.rotations.filter(it => it.due).map(it => {

@@ -248,7 +248,6 @@ const recipientsCell = i => {
   if (!r.to.length) return `<span class="av box" title="Team mailbox (no person found)">TM</span>${hand}`;
   return `<span class="av-stack">${r.to.slice(0, 3).map(avatar).join('')}</span>${r.to.length > 3 ? ` <span class="muted small" title="${esc(r.to.slice(3).map(personLabel).join(', '))}">+${r.to.length - 3}</span>` : ''}${hand}`;
 };
-const RCPT_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const rcptMeta = e => e.group ? `${e.count} member${e.count === 1 ? '' : 's'}` : e.from === 'directory' && (e.rank || e.division) ? [e.rank, e.division].filter(Boolean).join(' · ') : e.from === 'person' ? 'Tool person' : e.count ? `List: ${e.count} account${e.count > 1 ? 's' : ''}` : '';
 // one picker, two homes: the account panel (people and groups, state ui.rcpt) and the group editor (people only, state ui.grp)
 const PICKERS = {
@@ -261,7 +260,7 @@ function rcptHits(pk) {
   const q = pk.st().q.trim(), all = pickerPeople(cfg, view), chosen = pk.chosen();
   const hits = searchPeople(all.filter(e => (pk.groups || !e.group) && !chosen.has(e.group ? 'g:' + e.group : e.email)), q);
   const mail = normEmail(q);
-  if (RCPT_RE.test(q) && !chosen.has(mail) && !all.some(e => e.email === mail)) hits.push({ email: mail, name: mail, from: 'typed' });
+  if (EMAIL_RE.test(q) && !chosen.has(mail) && !all.some(e => e.email === mail)) hits.push({ email: mail, name: mail, from: 'typed' });
   return hits;
 }
 function rcptSuggestHTML(pk) {
@@ -280,24 +279,43 @@ function rcptSuggestHTML(pk) {
 // anything else starts from the resolved people.
 // In list or rule mode the groups stay groups ({ group } entries) and the people they do not cover follow,
 // so a first edit keeps the link to the group.
-const rcptEntries = (it, r) => {
-  if (r.via === 'hand' && cfg.recipientOverrides[it.accountKey]) return cfg.recipientOverrides[it.accountKey].to;
-  const covered = new Set(r.groups.flatMap(g => (cfg.groups[g.id] || { members: [] }).members.map(m => normEmail(m.email))));
+const rcptEntries = (c, it, r) => {
+  if (r.via === 'hand' && c.recipientOverrides[it.accountKey]) return c.recipientOverrides[it.accountKey].to;
+  const covered = new Set(r.groups.flatMap(g => (c.groups[g.id] || { members: [] }).members.map(m => normEmail(m.email))));
   return [...r.groups.map(g => ({ group: g.id })), ...r.to.filter(p => !covered.has(normEmail(p.email)))];
 };
+// Folder mode: a configuration event counts only once its stamp arrives (minutes), so replay still shows the old
+// state. The next edit must start from this person's own newest pending event, or it would overwrite the first.
+// Returns that event when it is newer than every applied event of the same kind (`types`, `match` on the payload).
+function pendingEdit(types, match) {
+  const by = configActor().name, st = e => (cfg.validity[e.id] || {}).status;
+  const xs = data.events.filter(e => types.includes(e.type) && match(e.payload || {}) && (st(e) === 'valid' || (st(e) === 'pending' && e.by === by)));
+  const last = xs.sort((a, b) => codeOrder(isoTime(a.at), isoTime(b.at))).pop();
+  return last && st(last) === 'pending' ? last : null;
+}
+const AWAITING = '<span class="pill p-amber">Awaiting confirmation</span>';
+// The account panel's state: the resolved recipients, the entries an edit starts from, and the own pending edit.
+// A pending reset shows (and edits) what the list or the rule would give; a pending set shows its entries.
+function rcptState(it) {
+  const pending = pendingEdit(['recipients_set', 'recipients_reset'], p => p.accountKey === it.accountKey);
+  const c = pending && pending.type === 'recipients_reset' ? { ...cfg, recipientOverrides: Object.fromEntries(Object.entries(cfg.recipientOverrides).filter(([k]) => k !== it.accountKey)) } : cfg;
+  const r = resolveRecipients(c, view, it);
+  return { r, pending, entries: pending && pending.type === 'recipients_set' ? cleanRecipientEntries(pending.payload.to) : rcptEntries(c, it, r) };
+}
 const groupChip = (id, x) => { const g = cfg.groups[id];
   return `<span class="chip grp" title="${esc(g ? (g.members.map(m => m.name || m.email).join('\n') || 'no members') : 'This group no longer exists')}">👥 ${esc(g ? g.name : id)}${g ? ` · ${g.members.length}` : ' (missing)'}${x ? `<span class="x" title="Remove" data-action="rcptRemove" data-group="${esc(id)}">×</span>` : ''}</span>`; };
 // "Reminder to" section of a rotation's account panel
 function rcptSection(it) {
   if (!ui.rcpt || ui.rcpt.key !== it.key) ui.rcpt = { key: it.key, q: '', hl: 0, hits: [] };
-  const r = resolveRecipients(cfg, view, it), admin = canConfigure(), entries = rcptEntries(it, r), chosen = new Set(r.to.map(x => x.email));
+  const { r, entries, pending } = rcptState(it), admin = canConfigure(), chosen = new Set(r.to.map(x => x.email));
   const chip = (p, x) => p.group ? groupChip(p.group, x) : `<span class="chip">${avatar(p)}${esc(p.name || p.email)}${x ? `<span class="x" title="Remove" data-action="rcptRemove" data-email="${esc(p.email)}">×</span>` : ''}</span>`;
   const row = r.to.find(x => x.email) && view.recipients.find(x => x.role === 'To' && chosen.has(normEmail(x.email)));
   const src = row && (view.sources.find(x => x.src.id === row.sourceId) || {}).src;
-  const line = r.via === 'hand' ? `<span class="src hand">✎ set by hand by ${esc(r.setBy || 'unknown')}, ${fmtTs(r.setAt)}</span>${admin ? ' <button class="btn link" data-action="rcptReset">Back to list</button>' : ''}`
+  const hand = pending ? pending.type === 'recipients_set' : r.via === 'hand';
+  const line = (hand ? `<span class="src hand">✎ set by hand by ${esc((pending ? pending.by : r.setBy) || 'unknown')}, ${fmtTs(pending ? pending.at : r.setAt)}</span>${admin ? ' <button class="btn link" data-action="rcptReset">Back to list</button>' : ''}`
     : r.via === 'list' ? `<span class="src">from list ${esc(src ? src.name : 'Recipient list')}, imported ${fmtDate(row ? row.importedAt : (view.recipients[0] || {}).importedAt)}</span>`
     : r.via === 'rule' ? `<span class="src">via rule: ${r.rule === 'owner' ? 'owner' : 'last modifier'}</span>`
-    : '<span class="src">no person found: goes to the team mailbox</span>';
+    : '<span class="src">no person found: goes to the team mailbox</span>') + (pending ? ' ' + AWAITING : '');
   const ccs = [cfg.settings.reminderTeamMailbox, ...r.cc.map(x => x.email)].filter(Boolean);
   const last = [...cfg.reminders].reverse().find(x => x.kind !== 'test' && (x.itemKeys || []).includes(it.key));
   return `<h4>Reminder to ${line}</h4>
@@ -312,11 +330,19 @@ async function rcptSave(to) {
   const r = await run({ type: 'recipients_set', accountKey: it.accountKey, to, label: it.accountName });
   if (!r.error) { toast('Recipients saved'); const el = $('#rcpt-input'); if (el) el.focus(); }
 }
-const rcptCurrent = () => { const it = view.byKey.get(ui.drawer); return it ? rcptEntries(it, resolveRecipients(cfg, view, it)) : []; };
+const rcptCurrent = () => { const it = view.byKey.get(ui.drawer); return it ? rcptState(it).entries : []; };
 const rcptAdd = e => rcptSave([...rcptCurrent(), e.group ? { group: e.group } : { name: e.name, email: e.email }]);
 
 /* ---------- recipient groups (Settings › People): named sets of people, built from the HR directory ---------- */
 const groupUse = id => Object.values(cfg.recipientOverrides).filter(o => (o.to || []).some(x => x.group === id)).length;
+// A group as this person last saved it: the own pending group_upsert (folder mode, see pendingEdit), else the applied one.
+function groupOf(id) {
+  const p = pendingEdit(['group_upsert', 'group_remove'], x => x.id === id);
+  if (p && p.type === 'group_upsert') return { g: { id, name: String(p.payload.name || '').trim(), description: String(p.payload.description || '').trim(), members: cleanGroupMembers(p.payload.members) }, pending: true };
+  return { g: cfg.groups[id] || null, pending: !!p };
+}
+// applied groups and the own pending new ones
+const groupIds = () => [...new Set([...Object.keys(cfg.groups), ...data.events.filter(e => e.type === 'group_upsert' && (cfg.validity[e.id] || {}).status === 'pending' && e.by === configActor().name).map(e => String((e.payload || {}).id || ''))])].filter(Boolean);
 // members that left: a directory exists and neither the GPN nor the e-mail is in it
 function leftMembers(members) {
   const dir = directoryOf(view); if (!dir.size) return [];
@@ -324,20 +350,20 @@ function leftMembers(members) {
   return members.filter(m => !(gpnKey(m.gpn) && dir.has(gpnKey(m.gpn))) && !mails.has(normEmail(m.email)));
 }
 function vGroups() {
-  const gs = Object.values(cfg.groups).sort(byName);
+  const gv = groupIds().map(groupOf).filter(x => x.g), gs = gv.map(x => x.g).sort(byName), pend = new Set(gv.filter(x => x.pending).map(x => x.g.id));
   const rows = gs.map(g => {
-    const used = groupUse(g.id), left = leftMembers(g.members).length;
-    return `<tr><td><b>${esc(g.name)}</b>${g.description ? `<br><span class="muted small">${esc(g.description)}</span>` : ''}${left ? `<br><span class="src hand">${left} member${left === 1 ? '' : 's'} not in the HR directory any more</span>` : ''}</td>
+    const used = groupUse(g.id), left = leftMembers(g.members).length, fresh = !cfg.groups[g.id];
+    return `<tr><td><b>${esc(g.name)}</b>${pend.has(g.id) ? ' ' + AWAITING : ''}${g.description ? `<br><span class="muted small">${esc(g.description)}</span>` : ''}${left ? `<br><span class="src hand">${left} member${left === 1 ? '' : 's'} not in the HR directory any more</span>` : ''}</td>
       <td><span class="av-stack">${g.members.slice(0, 5).map(avatar).join('')}</span>${g.members.length > 5 ? ` <span class="muted small">+${g.members.length - 5}</span>` : ''}</td>
       <td>${g.members.length} member${g.members.length === 1 ? '' : 's'}</td><td>used by ${used} account${used === 1 ? '' : 's'}</td>
-      <td style="white-space:nowrap"><button class="btn sm" data-action="editGroup" data-id="${esc(g.id)}">Edit</button> <span ${used ? `title="Used by ${used} account${used === 1 ? '' : 's'}"` : ''}><button class="btn sm" data-action="removeGroup" data-id="${esc(g.id)}" ${used ? 'disabled' : ''}>Remove</button></span></td></tr>`;
+      <td style="white-space:nowrap"><button class="btn sm" data-action="editGroup" data-id="${esc(g.id)}">Edit</button> <span ${used ? `title="Used by ${used} account${used === 1 ? '' : 's'}"` : ''}><button class="btn sm" data-action="removeGroup" data-id="${esc(g.id)}" ${used || fresh ? 'disabled' : ''}>Remove</button></span></td></tr>`;
   }).join('');
   return `<div class="card"><h2>Recipient groups <button class="btn sm primary" data-action="editGroup">New group</button></h2>
     ${gs.length ? `<table><thead><tr><th>Group</th><th></th><th>Members</th><th>Use</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted small">No groups yet. A group is a named set of people from the HR directory that can be picked as a reminder recipient.</p>'}
     <p class="hint" style="margin-top:.5rem">Changing a group changes the reminders of every account that uses it, from the next digest on. Groups are edited here; on an account you only pick them.</p></div>`;
 }
 function editGroup(id) {
-  const g = cfg.groups[id];
+  const g = id ? groupOf(id).g : null;
   ui.grp = { id: id || '', name: g ? g.name : '', description: g ? g.description : '', members: g ? g.members.map(m => ({ ...m })) : [], q: '', hl: 0, hits: [] };
   openModal(`<h3>${id ? 'Edit group' : 'New group'}</h3><div class="form">
     <label for="gr-n">Name</label><input id="gr-n" type="text" value="${esc(ui.grp.name)}">
@@ -364,7 +390,7 @@ function grpAdd(e) {
 async function saveGroup() {
   const g = ui.grp, name = $('#gr-n').value.trim();
   if (!name) { toast('Name is required'); return; }
-  const id = g.id || (() => { const base = slug(name); return cfg.groups[base] ? base + '-' + uid().slice(0, 4) : base; })();
+  const id = g.id || (() => { const base = slug(name); return groupIds().includes(base) ? base + '-' + uid().slice(0, 4) : base; })();
   const r = await run({ type: 'group_upsert', id, name, description: $('#gr-d').value.trim(), members: g.members });
   if (!r.error) { closeModal(); ui.grp = null; toast('Group saved'); }
 }
@@ -628,7 +654,7 @@ function vGeneral() {
         <label for="s-rmax">Hold reminders when an import is older than (days)</label><div><input id="s-rmax" type="number" min="1" value="${esc(s.reminderMaxImportAgeDays)}" data-setting="reminderMaxImportAgeDays"><div class="hint">The team gets a warning instead.</div></div>
         <label for="s-rrec">Recipients</label><select id="s-rrec" data-setting="reminderRecipients"><option value="team" ${s.reminderRecipients !== 'person' ? 'selected' : ''}>Team mailbox only</option><option value="person" ${s.reminderRecipients === 'person' ? 'selected' : ''}>Per person (team mailbox in CC)</option></select>
         <label for="s-rrule">Recipient rule</label><div><select id="s-rrule" data-setting="reminderRule">${[['off', 'Off'], ['modifier', 'Last modifier'], ['owner', 'Owner (from the object name)'], ['both', 'Both, last modifier first']].map(([k, l]) => `<option value="${k}" ${(s.reminderRule || 'off') === k ? 'selected' : ''}>${l}</option>`).join('')}</select><div class="hint">Looks the person up in the HR directory when the account has no hand-set or listed recipient.</div></div>
-        <label for="s-rmail">Team mailbox</label><div><input id="s-rmail" type="text" style="width:100%" value="${esc(s.reminderTeamMailbox || '')}" data-setting="reminderTeamMailbox" placeholder="e.g. team@example.com"><div class="hint">The weekly reminder goes here, grouped by safe. Several addresses: separate with commas.</div></div>
+        <label for="s-rmail">Team mailbox</label><div><input id="s-rmail" type="text" style="width:100%" value="${esc(s.reminderTeamMailbox || '')}" data-setting="reminderTeamMailbox" placeholder="e.g. team@example.com"><div class="hint">Team mailbox only: one weekly mail goes here, grouped by safe. Per person: in CC on every person's mail, and it gets the mail for accounts without a person. Several addresses: separate with commas.</div></div>
         <label for="s-rtest">Send all reminders to (test)</label><div><input id="s-rtest" type="text" style="width:100%" value="${esc(s.reminderTestRecipient || '')}" data-setting="reminderTestRecipient" placeholder="e.g. you@example.com"><div class="hint">While set, every reminder goes only to this address, marked [TEST].</div></div>
       </div>
     </div>
@@ -852,7 +878,7 @@ function wizNormalize() {
     }
     const ok = REQUIRED[wiz.kind].every(group => group.some(f => r[f]));
     if (!ok) { warn.missing++; continue; }
-    if (wiz.kind === 'recipient' && !RCPT_RE.test(r.email || '')) warn.noEmail++;
+    if (wiz.kind === 'recipient' && !EMAIL_RE.test(r.email || '')) warn.noEmail++;
     out.push(r);
   }
   return { records: out, warn };
@@ -950,7 +976,7 @@ async function saveSettings() {
     else if (k === 'reminderTeamMailbox') v = String(v).trim();
     else if (k === 'reminderRecipients') v = v === 'person' ? 'person' : 'team';
     else if (k === 'reminderRule') v = ['modifier', 'owner', 'both'].includes(v) ? v : 'off';
-    else if (k === 'reminderTestRecipient') { v = String(v).trim(); if (v && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { badTest = true; return; } }
+    else if (k === 'reminderTestRecipient') { v = String(v).trim(); if (v && !EMAIL_RE.test(v)) { badTest = true; return; } }
     else if (k === 'baselineDaysToDecision') { if (String(v).trim() === '') v = null; else { v = Number(v); if (!(v >= 0)) return; } }
     else { v = Number(v); if (!(v > 0)) return; }
     const cur = k === 'approvalMode' ? approvalModeOf(cfg, AA) : k === 'requiredApprovals' ? requiredOf(cfg, AA, 'decide') : s[k];
@@ -1224,7 +1250,7 @@ document.addEventListener('keydown', async e => {
   else if (e.key === 'ArrowUp') move(-1);
   else if (e.key === 'Enter') { e.preventDefault(); if (hits[st.hl]) await pk.add(hits[st.hl]); }
   else if (e.key === 'Escape') { st.q = ''; e.target.value = ''; $(pk.box).innerHTML = ''; }
-  else if (e.key === 'Backspace' && !e.target.value) await pk.last();
+  else if (e.key === 'Backspace' && !e.target.value && !e.repeat) await pk.last();
 });
 document.addEventListener('change', async e => {
   const t = e.target, ch = t.dataset.change;
