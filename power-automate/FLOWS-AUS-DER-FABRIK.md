@@ -25,6 +25,8 @@ Fachliche Regeln und was der Tool mit den Ergebnissen macht: `identity-stamp-flo
 
 ## Flows erzeugen (etwa 10 Minuten)
 
+> **Einmal die Fabrik anpassen (seit 11.12.2026):** Steht im Feld **Anzeigename** der Aktion *Flow erstellen* ein fester Text (z. B. „ZZ Automation probe - factory“), heißt jeder erzeugte Flow so. Fabrik → **Bearbeiten** → Aktion **Flow erstellen** → Feld **Anzeigename** leeren → **fx** → Inhalt von `diagnostics/automation/flows/COPY-8-display-name.txt` einfügen → **Hinzufügen** → **Speichern**. Danach trägt jeder Flow den Namen aus seiner Definition.
+
 1. Installer wie gewohnt aktualisieren (`python install_access_approvals.py` im Installationsordner).
 2. In der Anaconda Prompt im Installationsordner:
    ```

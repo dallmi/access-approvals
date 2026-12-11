@@ -27,6 +27,8 @@ Das Skript nennt die **Stoppzeit**: 3 Stunden ab jetzt (in UTC, also eine Stunde
 
 **Meine Flows** → bei **„ZZ Test - reminder mail every 5 minutes“** **„⋮“** → **Einschalten**.
 
+Heißt der neue Flow **„ZZ Automation probe - factory“**, hat die Fabrik noch einen festen Namen (Kasten in `FLOWS-AUS-DER-FABRIK.md`, *Flows erzeugen*). Es ist trotzdem der Test-Flow: der jüngste in der Liste, mit dem Trigger *Every_5_minutes*.
+
 ## 4. Warten und prüfen (5–10 Minuten)
 
 - **Mail 1** kommt meist gleich nach dem Einschalten, **Mail 2** etwa 5 Minuten später. Mail 2 ist der eigentliche Nachweis: Die hat niemand angestoßen.

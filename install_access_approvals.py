@@ -3206,7 +3206,7 @@ How the factory "ZZ Flow factory" is built (manual trigger with a text input `de
 | 1 | *Power Automate Management -> Meine Verbindungen auflisten* | Umgebung: the maker environment |
 | 2 | *Datenvorgang -> Array filtern* | Von: `body/value` of step 1; condition in advanced mode: `flows/COPY-7-filter-one-per-connector-v2.txt` (keeps the connectors the definition names, and of several connections of one connector only the first; compares the connector id including its closing quote, because `shared_office365` is the start of `shared_office365users`) |
 | 3 | *Datenvorgang -> Auswaehlen* | Von: **Body of step 2** (not the list of step 1); Zuordnen in text mode, via fx: `flows/COPY-6-select-map.txt` |
-| 4 | *Power Automate Management -> Flow erstellen* | Anzeigename, Flussdefinition: `json(triggerBody()['text'])?['definition']`, Flowstatus: Stopped, Umgebung; Erweiterte Parameter -> `Flow/properties/connectionReferences`: whole-array mode, *Ausgabe* of step 3 |
+| 4 | *Power Automate Management -> Flow erstellen* | Anzeigename: expression `flows/COPY-8-display-name.txt` (the name from the definition; a fixed text there gave every created flow the same name, found 2026-12-11), Flussdefinition: `json(triggerBody()['text'])?['definition']`, Flowstatus: Stopped, Umgebung; Erweiterte Parameter -> `Flow/properties/connectionReferences`: whole-array mode, *Ausgabe* of step 3 |
 
 What a definition file must contain (learned from the errors on the way):
 - `connectionReferences` as a **list** of `{"id": "/providers/Microsoft.PowerApps/apis/<connector>", "source": "Embedded"}`; the factory adds the user's own connection for each connector. The user needs one existing connection per connector used.
@@ -3532,6 +3532,8 @@ FILES['diagnostics/automation/flows/COPY-3-connection-test-v5.txt'] = '''{"displ
 FILES['diagnostics/automation/flows/COPY-6-select-map.txt'] = '''json(concat('{"id":"', item()?['properties']?['apiId'], '","connectionName":"', item()?['name'], '","source":"Embedded"}'))'''
 
 FILES['diagnostics/automation/flows/COPY-7-filter-one-per-connector-v2.txt'] = '''@and(contains(string(json(triggerBody()['text'])?['connectionReferences']), concat(item()?['properties']?['apiId'], '"')), greater(indexOf(string(outputs('Meine_Verbindungen_auflisten')?['body/value']), concat(item()?['properties']?['apiId'], '"')), indexOf(string(outputs('Meine_Verbindungen_auflisten')?['body/value']), concat('"name":"', item()?['name'], '"'))))'''
+
+FILES['diagnostics/automation/flows/COPY-8-display-name.txt'] = '''json(triggerBody()['text'])?['displayName']'''
 
 FILES['diagnostics/automation/flows/probe-connection.json'] = '''{
   "displayName": "ZZ Connection probe",
@@ -7916,6 +7918,8 @@ Fachliche Regeln und was der Tool mit den Ergebnissen macht: `identity-stamp-flo
 
 ## Flows erzeugen (etwa 10 Minuten)
 
+> **Einmal die Fabrik anpassen (seit 11.12.2026):** Steht im Feld **Anzeigename** der Aktion *Flow erstellen* ein fester Text (z. B. \u201eZZ Automation probe - factory\u201c), hei\u00dft jeder erzeugte Flow so. Fabrik \u2192 **Bearbeiten** \u2192 Aktion **Flow erstellen** \u2192 Feld **Anzeigename** leeren \u2192 **fx** \u2192 Inhalt von `diagnostics/automation/flows/COPY-8-display-name.txt` einf\u00fcgen \u2192 **Hinzuf\u00fcgen** \u2192 **Speichern**. Danach tr\u00e4gt jeder Flow den Namen aus seiner Definition.
+
 1. Installer wie gewohnt aktualisieren (`python install_access_approvals.py` im Installationsordner).
 2. In der Anaconda Prompt im Installationsordner:
    ```
@@ -7974,6 +7978,8 @@ Das Skript nennt die **Stoppzeit**: 3 Stunden ab jetzt (in UTC, also eine Stunde
 ## 3. Einschalten (1 Minute)
 
 **Meine Flows** \u2192 bei **\u201eZZ Test - reminder mail every 5 minutes\u201c** **\u201e\u22ee\u201c** \u2192 **Einschalten**.
+
+Hei\u00dft der neue Flow **\u201eZZ Automation probe - factory\u201c**, hat die Fabrik noch einen festen Namen (Kasten in `FLOWS-AUS-DER-FABRIK.md`, *Flows erzeugen*). Es ist trotzdem der Test-Flow: der j\u00fcngste in der Liste, mit dem Trigger *Every_5_minutes*.
 
 ## 4. Warten und pr\u00fcfen (5\u201310 Minuten)
 
