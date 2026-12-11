@@ -10,7 +10,7 @@ Stand: 11.12.2026 (Reihenfolge ergänzt). Für den ersten echten Einsatz (Anwend
 |---|---|---|---|---|
 | 1 | **Einrichten** (Schritte 1–5 unten) | etwa 20 Minuten, dazu zweimal 5–8 Minuten Warten | 5 | jetzt, unabhängig vom Rest |
 | 2 | **Test Stufe 1** (Team-Postfach; Testadresse = deine eigene) | etwa 10 Minuten | 6 | nach Teil 1, vor Montag 21.12.2026 |
-| 3 | **Test pro Person** (neuer Stand des Tools) | etwa 15 Minuten, dazu 5–8 Minuten Warten | 8 | nach Teil 2 und nach dem Laden des neuen Installers |
+| 3 | **Test pro Person** (neuer Stand des Tools) | etwa 15 Minuten, dazu zweimal 5–8 Minuten Warten | 8 | nach Teil 2 und nach dem Laden des neuen Installers |
 | 4 | **Nach dem SME-Termin:** echte Empfängerliste und Regel, Testadresse löschen, Modus *Per person* | etwa 10 Minuten, dazu 5–8 Minuten Warten | 5 | nach dem SME-Termin |
 
 Teil 2 und 3 sind Tests: Solange die Testadresse steht, geht keine echte Mail raus. Teil 4 beendet die Tests. Vor dem HR-Verzeichnis (Teil 3) braucht es das OK des HR-Datenbesitzers.
@@ -123,14 +123,14 @@ Das Verzeichnis übersetzt Personalnummern (GPN) in Name und E-Mail-Adresse. Es 
 
 Nach 45 Tagen ohne neuen Import zeigt das Tool die Quelle als veraltet an.
 
-### Test pro Person (etwa 15 Minuten, 8 Schritte)
+### Test pro Person (etwa 15 Minuten, dazu zweimal 5–8 Minuten Warten, 8 Schritte)
 
 Voraussetzung: neuer Installer ist geladen, das Verzeichnis ist importiert (siehe oben, mit OK des Datenbesitzers). Alle Mails gehen weiter nur an dich.
 
 1. **Empfängerliste** mit 2–3 Zeilen vorbereiten (Spalten *Account, Safe, Name, Person, E-Mail, Role*), in allen Zeilen **deine** E-Mail-Adresse. Im Tool: **Import** › Datei wählen › **It contains** = **Reminder recipients** › importieren.
-2. **Settings › People, roles and rules › Rotation reminders:** **Recipients** = **Per person (team mailbox in CC)**; **Send all reminders to (test)** = deine Adresse → speichern. Die Regel kann auf **Off** bleiben.
-3. Auf **Confirmed** warten (5–8 Minuten) und darauf, dass `state\digest.json` neu geschrieben ist (grüner Haken).
-4. Power Automate → **„Approval Desk - weekly rotation reminder“** → **Testen** › **Manuell** › **Flow ausführen**. Danach im **Ausführungsverlauf** prüfen: grün. Den Schritt **E-Mail senden (V2)** ansehen; bei Fehler wegen leerem **CC** Foto der Meldung schicken.
+2. **Settings › People, roles and rules › Rotation reminders:** zuerst **nur** **Send all reminders to (test)** = deine Adresse → speichern. **Recipients** bleibt noch auf **Team mailbox only**.
+3. Warten, bis im Reiter **Overview** der Hinweis „Reminders go to ‹deine Adresse› only (test)“ steht (5–8 Minuten; die Testadresse ist dann **Confirmed**). **Erst dann** **Recipients** = **Per person (team mailbox in CC)** → speichern, wieder **Confirmed** abwarten und darauf, dass `state\digest.json` neu geschrieben ist (grüner Haken). Die Regel kann auf **Off** bleiben. So geht auch in den Minuten dazwischen keine Mail an echte Personen.
+4. Power Automate → **„Approval Desk - weekly rotation reminder“** → **Testen** › **Manuell** › **Flow ausführen**. Danach im **Ausführungsverlauf** prüfen: grün. Den Schritt **E-Mail senden (V2)** ansehen (bei einer Gruppe ohne CC bleibt **CC** leer); bei einem Fehler dort Foto der Meldung schicken.
 5. Posteingang: **eine Mail pro Person** (Betreff `[TEST]`, erste Zeile „Would go to: …“) und **eine Mail für Konten ohne Ansprechperson**.
 6. In `data\events` neue Dateien mit `kind: test`; im Tool unter **Activity** das Sendeprotokoll.
 7. Im Tool Reiter **Rotations**: die Zeile „Person found for X of Y accounts …“ (Abdeckung) ansehen. Sie zeigt, wie viele Konten per Hand, Liste, Regel oder gar nicht einen Empfänger haben.

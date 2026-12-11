@@ -78,7 +78,7 @@ Digest `mode` is `person`: `groups` holds one entry per recipient (sorted by e-m
 | 23 | **Condition**, rename to `Group_anything_due` | `@greater(length(body('Group_due')), 0)`. If yes: |
 | 24 | **Create HTML table**, rename to `Group_table` | From `body('Group_due')`. Columns as step 15, plus Also reminded |
 | 25 | **Select**, rename to `Group_keys` | From `body('Group_due')`. Map (text mode): `item()?['Key']` |
-| 26 | **Office 365 Outlook — Send an email (V2)**, rename to `Send_group_mail` | To: `join(items('Groups')?['to'], ';')`. CC: `join(items('Groups')?['cc'], ';')`. Subject: `@{items('Groups')?['subjectPrefix']}@{if(items('Groups')?['noRecipient'], 'Password rotations due, no person found: ', 'Password rotation due: ')}@{length(body('Group_due'))} account(s)`. Body: block C |
+| 26 | **Office 365 Outlook — Send an email (V2)**, rename to `Send_group_mail` | To: `join(items('Groups')?['to'], ';')`. CC (expression, not text): `if(empty(items('Groups')?['cc']), null, join(items('Groups')?['cc'], ';'))`, so a group without CC sends no empty CC. Subject: `@{items('Groups')?['subjectPrefix']}@{if(items('Groups')?['noRecipient'], 'Password rotations due, no person found: ', 'Password rotation due: ')}@{length(body('Group_due'))} account(s)`. Body: block C |
 | 27 | **Compose**, rename to `Group_result` | as `Held_result`, with `kind: items('Groups')?['kind']`, `group: items('Groups')?['key']`, `to: items('Groups')?['to']`, `cc: items('Groups')?['cc']`, `itemKeys: body('Group_keys')` |
 | 28 | **SharePoint — Create file**, rename to `Create_Group_file` | as step 11, content `string(outputs('Group_result'))` |
 
@@ -92,7 +92,7 @@ Digest `mode` is `person`: `groups` holds one entry per recipient (sorted by e-m
 <p style="color:#7A7870">Data as of @{outputs('Digest')?['generatedAt']}.</p>
 ```
 
-An older digest has no `groups`, so `Groups` runs zero times and nobody is mailed. The mails come from the flow owner's mailbox.
+A stage-1 digest has `groups` too, but its `mode` is `team`, so `Team_mode` is yes and this branch is never reached: the team mail (steps 12 to 19) goes out instead. The mails come from the flow owner's mailbox.
 
 ## Test switch
 

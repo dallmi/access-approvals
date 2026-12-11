@@ -196,7 +196,7 @@ Built on branch `reminder-recipients` (2026-12-11). Real values and HR files nev
 1. **HR directory, after the data owner's OK.** The HR export was provided for search analytics: confirm with its owner that it may be used for reminders and may sit, including rank, in the team folder. Then `python scripts\make_directory_csv.py <HR parquet> <output.csv>` and import it as *People directory (HR)* (steps in `power-automate/EINRICHTEN.md`). Delete the CSV afterwards.
 2. **Recipient list, if there is one.** Import it as *Reminder recipients* (Import › It contains) (columns Account, Safe, Name, Person, E-mail, Role). Groups, if used, are built in Settings › People, roles and rules › Recipient groups.
 3. **Choose the rule after the SME meeting** (Settings › People, roles and rules › Rotation reminders › Recipient rule: Off, Last modifier, Owner, Both). The coverage line on the Rotations tab ("Person found for X of Y accounts…") support the choice.
-4. **Set the test address** (Send all reminders to (test)) to your own address, and Recipients to *Per person*.
+4. **Set the test address first** (Send all reminders to (test)) to your own address and save, Recipients still *Team mailbox only*. Wait until the Overview shows the test banner ("Reminders go to ‹address› only (test)": the setting is *Confirmed*). **Only then** switch Recipients to *Per person*, so no digest is ever written with Per person and without the test address.
 5. **Run the flow manually** once the change is *Confirmed* and the digest is written.
 6. **Check**: one mail per person, one mail for the accounts without a recipient, the send log (`kind: test`) in Activity. Every mail carries `[TEST]` and "Would go to: ...".
 7. **Clear the test address** and wait for *Confirmed*.
