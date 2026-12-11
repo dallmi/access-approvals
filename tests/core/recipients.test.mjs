@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { replay } from '../../core/replay.js';
 import { deriveAccess } from '../../core/access.js';
 import { normEmail, roleOf } from '../../core/util.js';
-import { resolveRecipients, listRecipientsFor } from '../../core/recipients.js';
+import { resolveRecipients, listRecipientsFor, pickerPeople, searchPeople } from '../../core/recipients.js';
 import { execute } from '../../core/execute.js';
 import { rotationReminders } from '../../core/reminders.js';
 
@@ -387,4 +387,49 @@ test('reminders: coverage counts rule hits', () => {
   ];
   const r = rem([vault(recs), hr([NIA, OTTO])], [RULE('modifier')]);
   assert.deepEqual(r.coverage, { accounts: 3, byHand: 0, byList: 0, byRule: 2, none: 1 });
+});
+
+// ---- people picker (Task 7) ----
+const dirRows = [
+  { gpn: '0001001', name: 'Dora Frey', email: 'Dora@example.com', rank: 'Director', division: 'Operations' },
+  { gpn: '2002', name: 'Bea Roth', email: 'bea@example.com', rank: 'VP', division: 'Risk' },
+  { gpn: '3003', name: 'Ben Aebi', email: 'ben@example.com', rank: 'AVP', division: 'Risk' }
+];
+const hrImport = () => ({ id: 'd1', sourceId: 'hr', kind: 'directory', importedAt: '2026-12-10T09:00:00.000Z', records: dirRows });
+
+test('picker: one entry per e-mail, directory name wins', () => {
+  const { c, view } = world([hrImport(), list('l1', '2026-12-11T09:00:00.000Z', [
+    row({ account: 'a', email: 'DORA@example.com', person: 'D. Frey' }), row({ account: 'x', email: 'nia@example.com', person: 'Nia' }), row({ account: 'y', email: 'nia@example.com', person: 'Nia Lang' }), row({ account: 'z', email: 'nia@example.com', person: 'Nia Lang' })])]);
+  const all = pickerPeople(c, view);
+  assert.equal(all.filter(e => e.email === 'dora@example.com').length, 1);
+  assert.equal(all.find(e => e.email === 'dora@example.com').name, 'Dora Frey');
+  assert.equal(all.find(e => e.email === 'dora@example.com').from, 'directory');
+  assert.equal(all.find(e => e.email === 'nia@example.com').name, 'Nia Lang');
+  assert.equal(all.find(e => e.email === 'nia@example.com').from, 'list');
+  assert.ok(all.find(e => e.email === MAIL.anna && e.from === 'person'));
+  assert.equal(pickerPeople(c, view), all);
+  assert.deepEqual(all.map(e => e.from).filter((f, i, a) => a.indexOf(f) === i), ['directory', 'list', 'person']);
+});
+
+test('picker: list count', () => {
+  const { c, view } = world([list('l1', '2026-12-11T09:00:00.000Z', [
+    row({ account: 'a', email: 'n@example.com', person: 'Nia' }), row({ account: 'b', email: 'n@example.com', person: 'Nia' }), row({ account: 'b', email: 'n@example.com', role: 'CC' })])]);
+  assert.equal(pickerPeople(c, view).find(e => e.email === 'n@example.com').count, 2);
+});
+
+test('picker: search needs two characters and puts name-prefix matches first', () => {
+  const { c, view } = world([hrImport()]);
+  const all = pickerPeople(c, view);
+  assert.deepEqual(searchPeople(all, 'b'), []);
+  assert.deepEqual(searchPeople(all, 'BE').map(e => e.name), ['Bea Roth', 'Ben Aebi']);
+  // 'ro' is inside "Bea Roth" and "Dora Frey" has no 'ro'; a prefix match beats an earlier alphabetical substring match
+  const mixed = [{ name: 'Abe Rossi', email: 'a@example.com' }, { name: 'Rosa Bern', email: 'r@example.com' }];
+  assert.deepEqual(searchPeople(mixed, 'ro').map(e => e.name), ['Rosa Bern', 'Abe Rossi']);
+  assert.equal(searchPeople(all, 'example').length, 4);
+  assert.equal(searchPeople(all, 'example', 2).length, 2);
+});
+
+test('picker: search by GPN', () => {
+  const { c, view } = world([hrImport()]);
+  assert.deepEqual(searchPeople(pickerPeople(c, view), '2002').map(e => e.name), ['Bea Roth']);
 });

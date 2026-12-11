@@ -70,3 +70,51 @@ export function resolveRecipients(c, v, item) {
   if (rule.to.length) return { to: rule.to, cc: list.cc, via: 'rule', rule: rule.rule };
   return { to: [], cc: [], via: 'none' };
 }
+
+// ---- people picker (account panel) ----
+const pickerCache = new WeakMap();
+// One entry per normalised e-mail: directory first, then list rows (count = accounts), then tool people.
+// Name: directory, else the most frequent list name, else the tool person.
+export function pickerPeople(c, v) {
+  if (!v || typeof v !== 'object') return [];
+  const hit = pickerCache.get(v);
+  if (hit && hit.c === c) return hit.out;
+  const byEmail = new Map(), out = [];
+  const add = e => { byEmail.set(e.email, e); out.push(e); };
+  for (const p of directoryOf(v).values()) {
+    const email = normEmail(p.email);
+    if (!emailOk(email) || byEmail.has(email)) continue;
+    add({ email, name: p.name || email, gpn: p.gpn, rank: p.rank, division: p.division, from: 'directory' });
+  }
+  const lists = new Map();
+  for (const r of v.recipients || []) {
+    const email = normEmail(r.email);
+    if (!emailOk(email)) continue;
+    const l = lists.get(email) || { accounts: new Set(), names: new Map() };
+    l.accounts.add(r.accountKey);
+    if (r.person) l.names.set(r.person, (l.names.get(r.person) || 0) + 1);
+    lists.set(email, l);
+  }
+  for (const [email, l] of lists) {
+    const top = [...l.names.entries()].sort((a, b) => b[1] - a[1])[0];
+    const cur = byEmail.get(email);
+    if (cur) { cur.count = l.accounts.size; continue; }
+    add({ email, name: top ? top[0] : email, from: 'list', count: l.accounts.size });
+  }
+  for (const p of Object.values((c && c.people) || {})) {
+    const email = normEmail(p.email);
+    if (emailOk(email) && !byEmail.has(email)) add({ email, name: p.name || email, from: 'person' });
+  }
+  pickerCache.set(v, { c, out });
+  return out;
+}
+
+// Case-insensitive substring on name, e-mail and GPN; name-prefix matches first, then by name (code-point order).
+export function searchPeople(entries, query, limit = 8) {
+  const q = String(query == null ? '' : query).trim().toLowerCase();
+  if (q.length < 2) return [];
+  const hits = (entries || []).filter(e => [e.name, e.email, e.gpn].some(f => String(f == null ? '' : f).toLowerCase().includes(q)));
+  const pre = e => (String(e.name || '').toLowerCase().startsWith(q) ? 0 : 1);
+  hits.sort((a, b) => pre(a) - pre(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return hits.slice(0, limit);
+}

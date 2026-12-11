@@ -249,6 +249,50 @@ const log = (...a) => console.log(...a);
     must(covM && +covM[1] > 0, 'rule: the coverage line shows a rule count above zero: ' + covTxt);
     await e.close();
   }
+  // ---- reminder recipients: column in the Rotations list, picker in the account panel ----
+  {
+    const e = await browser.newPage({ viewport: { width: 1360, height: 900 } }); watch(e, 'demo-picker');
+    await e.goto('file://' + APP + '#golden'); await e.click('[data-action=demo]'); await e.waitForTimeout(300);
+    const imp = async (file, name, kind, map) => {
+      await e.click('nav [data-tab=import]'); await e.setInputFiles('#fileIn', S + file); await e.waitForTimeout(500);
+      await e.fill('[data-wiz=newName]', name);
+      if (kind) { await e.selectOption('[data-wiz=kind]', kind); await e.waitForTimeout(200); }
+      for (const [k, h] of Object.entries(map || {})) await e.selectOption('[data-map=' + k + ']', h);
+      await e.click('[data-action=wizCommit]'); await e.waitForTimeout(500);
+    };
+    await imp('sample-vault-rotations.csv', 'Vault export', null, { account: 'USERNAME', platform: 'ADDRESS', safe: 'SAFE', lastRotated: 'LASTMODIFIEDDATE', nextDue: 'RotationTargetDate', status: 'RotationComplianceStatus', sourceRef: 'NAME (Click to open in CyberArk)', lastModifiedBy: 'LASTMODIFIEDBY' });
+    await imp('sample-reminder-recipients.csv', 'Recipient list', 'recipient');
+    await imp('sample-directory.csv', 'HR directory', 'directory');
+    await e.click('nav [data-tab=rotations]');
+    const rowOf = acct => `tbody tr:has(td b:text-is("${acct}"))`;
+    const col = await e.$$eval('thead th', ths => ths.map(t => t.innerText.trim()));
+    const ci = col.indexOf('Reminder to');
+    must(ci > 0 && col[ci - 1] === 'Next due', 'picker: the column Reminder to follows Next due: ' + col.join('|'));
+    must((await e.$eval('thead th:nth-child(' + (ci + 1) + ')', t => t.title)) === 'What per-person mode would send', 'picker: team-mode header title');
+    const cell = async acct => e.$eval(rowOf(acct), (r, i) => r.cells[i].innerHTML, ci);
+    must(/class="av" title="Lena Brandt &lt;lena.brandt@example.com&gt;">LB</.test(await cell('demo.brand.global')), 'picker: initials for a list account: ' + await cell('demo.brand.global'));
+    must(!/✎/.test(await cell('demo.brand.global')), 'picker: no pencil before a hand set');
+    await e.screenshot({ path: '/private/tmp/claude-501/s/159916110066/scratchpad/task7-list.png' });
+    await e.click(rowOf('demo.brand.global')); await e.waitForTimeout(250);
+    must(/from list Recipient list, imported/.test(await e.$eval('#drawer', d => d.innerText)), 'picker: source line says from list');
+    await e.fill('#rcpt-input', 'jo');
+    const sg = await e.$eval('#rcpt-suggest', d => d.innerText);
+    must(/Jonas Frei/.test(sg) && /Analyst · Group Functions/.test(sg), 'picker: suggestion shows rank and division: ' + sg);
+    await e.screenshot({ path: '/private/tmp/claude-501/s/159916110066/scratchpad/task7-panel.png' });
+    await e.keyboard.press('Enter'); await e.waitForTimeout(300);
+    must(/Recipients saved/.test(await e.$eval('#toast', t => t.textContent)), 'picker: toast Recipients saved');
+    const dr = await e.$eval('#drawer', d => d.innerText);
+    must(/set by hand by/.test(dr) && /Lena Brandt/.test(dr) && /Jonas Frei/.test(dr), 'picker: both chips and the hand source line: ' + dr.slice(0, 400));
+    must(/✎/.test(await cell('demo.brand.global')), 'picker: the column shows the pencil after a hand set');
+    await e.fill('#rcpt-input', 'nobody@example.org'); must(/Use “nobody@example\.org”/.test(await e.$eval('#rcpt-suggest', d => d.innerText)), 'picker: offers Use address for a full unknown e-mail');
+    await e.fill('#rcpt-input', ''); await e.focus('#rcpt-input'); await e.keyboard.press('Backspace'); await e.waitForTimeout(300);
+    must(!/Jonas Frei/.test(await e.$eval('#drawer .field', d => d.innerText)), 'picker: Backspace on an empty input removes the last chip');
+    await e.click('[data-action=rcptReset]'); await e.waitForTimeout(300);
+    const back = await e.$eval('#drawer', d => d.innerText);
+    must(/from list Recipient list/.test(back) && !/set by hand/.test(back) && /Lena Brandt/.test(back), 'picker: Back to list restores the list chips');
+    must(!/✎/.test(await cell('demo.brand.global')), 'picker: no pencil after Back to list');
+    await e.close();
+  }
   {
     const n = 100000, f = path.join(process.cwd(), 'directory-100k.csv');
     const lines = ['GPN,Name,E-mail,Line manager GPN,Line manager,Rank,Division'];
@@ -319,6 +363,16 @@ const log = (...a) => console.log(...a);
   log('files in folder:', files.length, files.filter(f => !f.startsWith('events/')).join(' | '));
   const digest = await a.evaluate(async () => { const r = await (await navigator.storage.getDirectory()).getDirectoryHandle('shared'); const f = await (await (await r.getDirectoryHandle('state')).getFileHandle('digest.json')).getFile(); return JSON.parse(await f.text()); });
   log('digest:', Object.entries(digest).map(([k, v]) => k + ':' + (Array.isArray(v) ? v.length : typeof v === 'object' ? 'obj' : v)).join(' '));
+
+  // a person without the admin role sees the recipients of an account, but cannot change them
+  await a.click('nav [data-tab=settings]');
+  await a.click('[data-action=editPerson]'); await a.fill('#pe-n', 'Bob Keller'); await a.fill('#pe-e', 'bob@example.com'); await a.click('[data-action=savePerson]'); await a.waitForTimeout(300); await stamp();
+  const anna = await a.$eval('[data-change=me]', s => s.value);
+  await a.selectOption('[data-change=me]', { label: 'Bob Keller' });
+  await a.click('nav [data-tab=rotations]'); await a.click('tbody tr'); await a.waitForTimeout(250);
+  must(/Reminder to/.test(await a.$eval('#drawer', d => d.innerText)), 'non-admin: the drawer shows Reminder to');
+  must(!(await a.$('#rcpt-input')) && !(await a.$('#drawer .chip .x')) && !(await a.$('[data-action=rcptReset]')), 'non-admin: no input, no remove cross, no Back to list');
+  await a.click('[data-action=closeDrawer]'); await a.selectOption('[data-change=me]', anna);
 
   // second team member in another tab (same "synced" folder)
   const b = await ctx.newPage(); watch(b, 'B');

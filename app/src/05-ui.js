@@ -171,7 +171,7 @@ function sortItems(tab, items, cols) {
 function tableHTML(tab, cols, items, empty) {
   if (!items.length) return `<div class="empty">${empty || 'Nothing to show.'}</div>`;
   const s = ui.sort[tab];
-  return `<div class="scroll"><table><thead><tr>${cols.map(c => `<th ${c.nosort ? '' : `data-sort="${tab}:${c.k}"`} class="${c.num ? 'num' : ''}">${esc(c.l)}${s && s.k === c.k ? `<span class="arr">${s.d > 0 ? '▲' : '▼'}</span>` : ''}</th>`).join('')}</tr></thead>
+  return `<div class="scroll"><table><thead><tr>${cols.map(c => `<th ${c.nosort ? '' : `data-sort="${tab}:${c.k}"`} ${c.title && c.title() ? `title="${esc(c.title())}"` : ''} class="${c.num ? 'num' : ''}">${esc(c.l)}${s && s.k === c.k ? `<span class="arr">${s.d > 0 ? '▲' : '▼'}</span>` : ''}</th>`).join('')}</tr></thead>
     <tbody>${items.map(i => `<tr class="click" data-action="open" data-key="${esc(i.key)}">${cols.map(c => `<td class="${c.num ? 'num' : ''}">${c.r ? c.r(i) : esc(i[c.k] == null || i[c.k] === '' ? '—' : i[c.k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 const assignedCell = i => i.assigned ? esc(i.assigned.name) : '<span class="muted">—</span>';
@@ -238,12 +238,69 @@ function vMetricsCard(m) {
     <p><b>Rotations on time</b> <span class="muted">${pctOf(m.rotations.onTimeShare)}</span></p></div>`;
 }
 
+/* ---------- reminder recipients: initials, column, account-panel picker ---------- */
+const initialsOf = n => { const w = String(n || '').trim().split(/[\s.@_-]+/).filter(Boolean); return ((w[0] || '?')[0] + (w.length > 1 ? w[1][0] : '')).toUpperCase(); };
+const personLabel = p => (p.name && p.name !== p.email ? p.name + ' <' + p.email + '>' : p.email);
+const avatar = p => `<span class="av" title="${esc(personLabel(p))}">${esc(initialsOf(p.name || p.email))}</span>`;
+// "Reminder to" cell of the Rotations list: up to three initials circles, +N, ✎ when set by hand, dashed TM when nobody is found.
+const recipientsCell = i => {
+  const r = resolveRecipients(cfg, view, i), hand = r.via === 'hand' ? ' <span class="src hand" title="Set by hand">✎</span>' : '';
+  if (!r.to.length) return `<span class="av box" title="Team mailbox (no person found)">TM</span>${hand}`;
+  return `<span class="av-stack">${r.to.slice(0, 3).map(avatar).join('')}</span>${r.to.length > 3 ? ` <span class="muted small" title="${esc(r.to.slice(3).map(personLabel).join(', '))}">+${r.to.length - 3}</span>` : ''}${hand}`;
+};
+const RCPT_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const rcptMeta = e => e.from === 'directory' && (e.rank || e.division) ? [e.rank, e.division].filter(Boolean).join(' · ') : e.from === 'person' ? 'Tool person' : e.count ? `List: ${e.count} account${e.count > 1 ? 's' : ''}` : '';
+// suggestions for the typed text (people not yet chosen), plus "Use ‹address›" for a full unknown e-mail
+function rcptHits(chosen) {
+  const q = ui.rcpt.q.trim(), all = pickerPeople(cfg, view);
+  const hits = searchPeople(all.filter(e => !chosen.has(e.email)), q);
+  const mail = normEmail(q);
+  if (RCPT_RE.test(q) && !chosen.has(mail) && !all.some(e => e.email === mail)) hits.push({ email: mail, name: mail, from: 'typed' });
+  return hits;
+}
+function rcptSuggestHTML(chosen) {
+  const q = ui.rcpt.q.trim();
+  ui.rcpt.hits = q.length >= 2 ? rcptHits(chosen) : [];
+  if (q.length < 2) return '';
+  if (!ui.rcpt.hits.length) return '<div class="suggest"><div class="sg muted">No match in the people lists. Type a full e-mail address.</div></div>';
+  return `<div class="suggest">${ui.rcpt.hits.map((e, n) => `<div class="sg ${n === ui.rcpt.hl ? 'hl' : ''}" data-action="rcptPick" data-i="${n}">`
+    + (e.from === 'typed' ? `<span class="av box">@</span><span><div class="n">Use “${esc(e.email)}”</div><div class="e">not in any list yet</div></span>`
+      : `${avatar(e)}<span><div class="n">${esc(e.name)}</div><div class="e">${esc(e.email)}</div></span><span class="why">${esc(rcptMeta(e))}</span>`) + '</div>').join('')}</div>`;
+}
+// "Reminder to" section of a rotation's account panel
+function rcptSection(it) {
+  if (!ui.rcpt || ui.rcpt.key !== it.key) ui.rcpt = { key: it.key, q: '', hl: 0, hits: [] };
+  const r = resolveRecipients(cfg, view, it), admin = canConfigure(), chosen = new Set(r.to.map(x => x.email));
+  const chip = (p, x) => `<span class="chip">${avatar(p)}${esc(p.name || p.email)}${x ? `<span class="x" title="Remove" data-action="rcptRemove" data-email="${esc(p.email)}">×</span>` : ''}</span>`;
+  const row = r.to.find(x => x.email) && view.recipients.find(x => x.role === 'To' && chosen.has(normEmail(x.email)));
+  const src = row && (view.sources.find(x => x.src.id === row.sourceId) || {}).src;
+  const line = r.via === 'hand' ? `<span class="src hand">✎ set by hand by ${esc(r.setBy || 'unknown')}, ${fmtTs(r.setAt)}</span>${admin ? ' <button class="btn link" data-action="rcptReset">Back to list</button>' : ''}`
+    : r.via === 'list' ? `<span class="src">from list ${esc(src ? src.name : 'Recipient list')}, imported ${fmtDate(row && row.importedAt)}</span>`
+    : r.via === 'rule' ? `<span class="src">via rule: ${r.rule === 'owner' ? 'owner' : 'last modifier'}</span>`
+    : '<span class="src">no person found: goes to the team mailbox</span>';
+  const ccs = [cfg.settings.reminderTeamMailbox, ...r.cc.map(x => x.email)].filter(Boolean);
+  const last = [...cfg.reminders].reverse().find(x => x.kind !== 'test' && (x.itemKeys || []).includes(it.key));
+  return `<h4>Reminder to ${line}</h4>
+    <div class="field">${r.to.map(p => chip(p, admin)).join('')}${r.to.length || !admin ? '' : '<span class="muted small">nobody yet</span>'}
+      ${admin ? `<input id="rcpt-input" type="text" value="${esc(ui.rcpt.q)}" placeholder="Add a name or e-mail" autocomplete="off"><div id="rcpt-suggest">${rcptSuggestHTML(chosen)}</div>` : ''}</div>
+    <h4>Copy (CC)</h4><div class="field ro">${ccs.length ? ccs.map(m => `<span class="chip cc">${esc(m)}</span>`).join('') : '<span class="muted small">none</span>'}</div>
+    <h4>Last reminded</h4><div class="muted small">${last ? `${fmtTs(last.at)} · to ${esc(list(last.to).join(', ') || '—')}${list(last.cc).length ? ' · cc ' + esc(list(last.cc).join(', ')) : ''}` : 'not yet'}</div>`;
+}
+async function rcptSave(to) {
+  const it = view.byKey.get(ui.drawer); if (!it) return;
+  const r = await run({ type: 'recipients_set', accountKey: it.accountKey, to, label: it.accountName });
+  if (!r.error) { toast('Recipients saved'); const el = $('#rcpt-input'); if (el) el.focus(); }
+}
+const rcptCurrent = () => { const it = view.byKey.get(ui.drawer); return it ? resolveRecipients(cfg, view, it).to : []; };
+const rcptAdd = e => rcptSave([...rcptCurrent(), { name: e.name, email: e.email }]);
+
 /* ---------- rotations ---------- */
 const ROT_COLS = [
   { k: 'accountName', l: 'Account', r: i => `<b>${esc(i.accountName)}</b>` },
   { k: 'platform', l: 'Platform' }, { k: 'safe', l: 'Safe', r: i => i.safe ? esc(i.safe) : '<span class="pill">No safe</span>' }, { k: 'spokesperson', l: 'Spokesperson' }, { k: 'owner', l: 'Owner' },
   { k: 'lastRotated', l: 'Last rotated', r: i => fmtDate(i.lastRotated) },
   { k: 'due', l: 'Next due', r: i => fmtDate(i.due) + (i.computedDue ? ' <span class="muted small" title="Computed from last rotation + interval">calc.</span>' : '') },
+  { k: 'recipients', l: 'Reminder to', r: recipientsCell, nosort: true, title: () => cfg.settings.reminderRecipients === 'team' ? 'What per-person mode would send' : '' },
   { k: 'daysLeft', l: 'Status', r: i => bucketPill(i.bucket, i.daysLeft) },
   { k: 'lastReminded', l: 'Last reminded', r: i => fmtDate(lastRemindedOf(i)), sv: i => lastRemindedOf(i) },
   { k: 'assigned', l: 'Assigned', r: assignedCell, sv: i => i.assigned && i.assigned.name },
@@ -643,6 +700,7 @@ function renderDrawer(key) {
     const hist = data.events.filter(e => e.payload && e.payload.itemKey === key).sort((a, b) => b.at.localeCompare(a.at));
     body = `<p class="muted small">${esc(KINDS[k].single)}</p><h3>${esc(k === 'access' ? it.person : it.accountName)}</h3>
       ${kv2(facts)}${decision}
+      ${k === 'rotation' ? rcptSection(it) : ''}
       <h4>Assigned to</h4><select data-change="assign" style="width:100%"><option value="">— nobody —</option>${people.map(p => `<option value="${esc(p.id)}" ${it.assigned && it.assigned.id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
       <h4>Notes (${it.notes.length})</h4>${it.notes.map(n => `<div class="note">${esc(n.text)}<div class="meta">${esc(n.by)} · ${fmtTs(n.at)}</div></div>`).join('') || '<p class="muted small">No notes yet.</p>'}
       <textarea id="noteText" placeholder="Add a note — e.g. 'Rotated on 12 Dec, waiting for the export to update'"></textarea>
@@ -969,6 +1027,9 @@ document.addEventListener('click', async e => {
       }
       case 'open': renderDrawer(a.dataset.key); break;
       case 'closeDrawer': closeDrawer(); break;
+      case 'rcptPick': { const h = ui.rcpt.hits[+a.dataset.i]; if (h) await rcptAdd(h); break; }
+      case 'rcptRemove': await rcptSave(rcptCurrent().filter(x => x.email !== a.dataset.email)); break;
+      case 'rcptReset': { const it = view.byKey.get(ui.drawer); if (it && !(await run({ type: 'recipients_reset', accountKey: it.accountKey })).error) toast('Back to the list'); break; }
       case 'demo': await useStore(new DemoStore()); break;
       case 'connect': { const h = await window.showDirectoryPicker({ id: 'access-approvals', mode: 'readwrite' }); await openFolder(h); break; }
       case 'reconnect': { const h = await kv.get('dir'); if (h) await openFolder(h); break; }
@@ -1064,10 +1125,23 @@ document.addEventListener('click', e => {
   renderView();
 });
 document.addEventListener('input', e => {
+  if (e.target.id === 'rcpt-input') {
+    ui.rcpt.q = e.target.value; ui.rcpt.hl = 0;
+    $('#rcpt-suggest').innerHTML = rcptSuggestHTML(new Set(rcptCurrent().map(x => x.email))); return;
+  }
   const f = e.target.dataset.filter;
   if (f) { const [tab, k] = f.split(':'); (ui.f[tab] = ui.f[tab] || {})[k] = e.target.value; renderView(); return; }
   if (wiz && e.target.dataset.rf === 'value') { wiz.rowFilter[+e.target.dataset.i].value = e.target.value; const b = document.querySelector('[data-action="wizCommit"]'); if (b) b.disabled = wizBlocked(); return; }
   if (wiz && e.target.dataset.wiz === 'newName') { wiz.newName = e.target.value; const b = document.querySelector('[data-action="wizCommit"]'); if (b) b.disabled = wizBlocked(); }
+});
+document.addEventListener('keydown', async e => {
+  if (e.target.id !== 'rcpt-input') return;
+  const hits = ui.rcpt.hits, move = d => { e.preventDefault(); if (hits.length) { ui.rcpt.hl = (ui.rcpt.hl + d + hits.length) % hits.length; $('#rcpt-suggest').innerHTML = rcptSuggestHTML(new Set(rcptCurrent().map(x => x.email))); } };
+  if (e.key === 'ArrowDown') move(1);
+  else if (e.key === 'ArrowUp') move(-1);
+  else if (e.key === 'Enter') { e.preventDefault(); if (hits[ui.rcpt.hl]) await rcptAdd(hits[ui.rcpt.hl]); }
+  else if (e.key === 'Escape') { ui.rcpt.q = ''; e.target.value = ''; $('#rcpt-suggest').innerHTML = ''; }
+  else if (e.key === 'Backspace' && !e.target.value) { const to = rcptCurrent(); if (to.length) await rcptSave(to.slice(0, -1)); }
 });
 document.addEventListener('change', async e => {
   const t = e.target, ch = t.dataset.change;
