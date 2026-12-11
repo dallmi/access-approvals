@@ -235,6 +235,18 @@ const log = (...a) => console.log(...a);
     must(JSON.stringify(src) === '[{"kind":"directory","stale":45}]', 'directory: a new directory source goes stale after 45 days: ' + JSON.stringify(src));
     const people = await e.evaluate(() => window.__aa.view().people.map(p => p.gpnKey + ':' + p.lineManagerGpn));
     must(people.length === 6 && people.includes('41000001:41000100'), 'directory: six people in the view: ' + JSON.stringify(people));
+    // the recipient rule: vault + directory samples, rule = Last modifier, coverage line shows rule hits
+    await e.click('nav [data-tab=import]');
+    await e.setInputFiles('#fileIn', S + 'sample-vault-rotations.csv'); await e.waitForTimeout(500);
+    await e.fill('[data-wiz=newName]', 'Vault export');
+    for (const [k, h] of Object.entries({ account: 'USERNAME', platform: 'ADDRESS', safe: 'SAFE', lastRotated: 'LASTMODIFIEDDATE', nextDue: 'RotationTargetDate', status: 'RotationComplianceStatus', sourceRef: 'NAME (Click to open in CyberArk)', lastModifiedBy: 'LASTMODIFIEDBY' })) await e.selectOption('[data-map=' + k + ']', h);
+    await e.click('[data-action=wizCommit]'); await e.waitForTimeout(500);
+    await e.click('nav [data-tab=settings]');
+    await e.selectOption('[data-setting=reminderRule]', 'modifier'); await e.click('[data-action=saveSettings]'); await e.waitForTimeout(300);
+    await e.click('nav [data-tab=rotations]');
+    const covTxt = await e.$eval('#coverage', x => x.innerText);
+    const covM = /Person found for \d+ of \d+ accounts \(\d+ by hand, \d+ list, (\d+) rule\) · \d+ go to the team mailbox/.exec(covTxt);
+    must(covM && +covM[1] > 0, 'rule: the coverage line shows a rule count above zero: ' + covTxt);
     await e.close();
   }
   {

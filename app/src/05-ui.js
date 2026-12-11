@@ -255,8 +255,10 @@ function vRotations() {
   const t = 'rotations', q = fval(t, 'q'), b = fval(t, 'b'), pl = fval(t, 'platform'), sf = fval(t, 'safe');
   if (!ui.sort[t]) ui.sort[t] = { k: 'daysLeft', d: 1 };
   const items = sortItems(t, view.rotations.filter(i => textMatch(q, i.accountName, i.spokesperson, i.owner, i.platform, i.safe) && (!b || i.bucket === b) && (!pl || i.platform === pl) && (!sf || i.safe === sf)), ROT_COLS);
+  const cov = rotationReminders(cfg, view, new Date()).coverage;
+  const covLine = cov.accounts ? `<p class="hint" id="coverage">Person found for ${cov.byHand + cov.byList + cov.byRule} of ${cov.accounts} accounts (${cov.byHand} by hand, ${cov.byList} list, ${cov.byRule} rule) · ${cov.none} go to the team mailbox</p>` : '';
   return `<div class="card"><h2>Credential rotations <small>${items.length} of ${view.rotations.length}</small></h2>
-    <div class="toolbar">${searchBox(t, 'Account, spokesperson, owner…')}
+    ${covLine}<div class="toolbar">${searchBox(t, 'Account, spokesperson, owner…')}
       ${selectFilter(t, 'b', 'Status', [['overdue', 'Overdue'], ['week', '≤ ' + cfg.settings.warnDays + ' days'], ['month', '≤ ' + cfg.settings.dueSoonDays + ' days'], ['ok', 'OK'], ['unknown', 'No date']])}
       ${selectFilter(t, 'platform', 'Platform', platforms(view.rotations))}
       ${selectFilter(t, 'safe', 'Safe', safesOf(view.rotations))}
@@ -490,6 +492,7 @@ function vGeneral() {
         <label for="s-rlead">Remind from (days before due)</label><input id="s-rlead" type="number" min="1" value="${esc(s.reminderLeadDays)}" data-setting="reminderLeadDays">
         <label for="s-rmax">Hold reminders when an import is older than (days)</label><div><input id="s-rmax" type="number" min="1" value="${esc(s.reminderMaxImportAgeDays)}" data-setting="reminderMaxImportAgeDays"><div class="hint">The team gets a warning instead.</div></div>
         <label for="s-rrec">Recipients</label><select id="s-rrec" data-setting="reminderRecipients"><option value="team" ${s.reminderRecipients !== 'person' ? 'selected' : ''}>Team mailbox only</option><option value="person" ${s.reminderRecipients === 'person' ? 'selected' : ''}>Per person (team mailbox in CC)</option></select>
+        <label for="s-rrule">Recipient rule</label><div><select id="s-rrule" data-setting="reminderRule">${[['off', 'Off'], ['modifier', 'Last modifier'], ['owner', 'Owner (from the object name)'], ['both', 'Both, last modifier first']].map(([k, l]) => `<option value="${k}" ${(s.reminderRule || 'off') === k ? 'selected' : ''}>${l}</option>`).join('')}</select><div class="hint">Looks the person up in the HR directory when the account has no hand-set or listed recipient.</div></div>
         <label for="s-rmail">Team mailbox</label><div><input id="s-rmail" type="text" style="width:100%" value="${esc(s.reminderTeamMailbox || '')}" data-setting="reminderTeamMailbox" placeholder="e.g. team@example.com"><div class="hint">The weekly reminder goes here, grouped by safe. Several addresses: separate with commas.</div></div>
         <label for="s-rtest">Send all reminders to (test)</label><div><input id="s-rtest" type="text" style="width:100%" value="${esc(s.reminderTestRecipient || '')}" data-setting="reminderTestRecipient" placeholder="e.g. you@example.com"><div class="hint">While set, every reminder goes only to this address, marked [TEST].</div></div>
       </div>
@@ -809,6 +812,7 @@ async function saveSettings() {
     else if (k === 'platformRotationDays') { v = {}; el.value.split(',').forEach(pair => { const [a, b] = pair.split('='); if (a && b && +b > 0) v[norm(a)] = +b; }); }
     else if (k === 'reminderTeamMailbox') v = String(v).trim();
     else if (k === 'reminderRecipients') v = v === 'person' ? 'person' : 'team';
+    else if (k === 'reminderRule') v = ['modifier', 'owner', 'both'].includes(v) ? v : 'off';
     else if (k === 'reminderTestRecipient') { v = String(v).trim(); if (v && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { badTest = true; return; } }
     else if (k === 'baselineDaysToDecision') { if (String(v).trim() === '') v = null; else { v = Number(v); if (!(v >= 0)) return; } }
     else { v = Number(v); if (!(v > 0)) return; }

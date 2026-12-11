@@ -20,7 +20,8 @@ const base = () => [
   ev('r1', T0, 'role_upsert', { id: 'r-lead', name: 'Lead', requestTypes: ['*'], platforms: ['*'] }),
   ev('pe1', '2026-01-01T07:30:00.000Z', 'person_upsert', { id: 'p-anna', name: NAME.anna, email: MAIL.anna, roles: ['r-lead', 'importer'] }),
   ev('s1', '2026-01-01T08:00:00.000Z', 'source_upsert', { id: 'vault', name: 'Vault', kind: 'rotation' }),
-  ev('s2', '2026-01-01T08:01:00.000Z', 'source_upsert', { id: 'list', name: 'Recipients', kind: 'recipient' })
+  ev('s2', '2026-01-01T08:01:00.000Z', 'source_upsert', { id: 'list', name: 'Recipients', kind: 'recipient' }),
+  ev('s3', '2026-01-01T08:02:00.000Z', 'source_upsert', { id: 'hr', name: 'HR', kind: 'directory' })
 ];
 const stampOf = (x, email, created) => ({ eventId: x.id, fileName: x._file, createdBy: email, modifiedBy: email, created, modified: created, versionLabel: '1.0', stampedAt: created });
 
@@ -320,4 +321,70 @@ test('reminders: defaults of the new settings', () => {
   assert.equal(c.settings.reminderTestRecipient, '');
   assert.equal(c.settings.reminderRule, 'off');
   assert.equal(c.settings.reminderRecipients, 'team');
+});
+
+// ---- rule level (Task 6) ----
+const hr = records => ({ id: 'hr1', sourceId: 'hr', kind: 'directory', importedAt: '2026-12-12T09:00:00.000Z', records });
+const NIA = { gpn: '123456', name: 'Nia Roth', email: 'nia.roth@example.com' };
+const OTTO = { gpn: '12345678', name: 'Otto Frei', email: 'otto.frei@example.com' };
+const RULE = v => setting('sr' + v, 'reminderRule', v);
+const one = o => [{ account: 'svc-1', platform: 'Windows', safe: 'S1', nextDue: '2026-12-20', ...o }];
+const resolve = (rule, recs, extraImports = [], extra = []) => {
+  const { c, view } = world([vault(recs), hr([NIA, OTTO]), ...extraImports], [...(rule ? [RULE(rule)] : []), ...extra]);
+  return resolveRecipients(c, view, view.rotations[0]);
+};
+
+test('rule: off by default', () => {
+  const r = resolve(null, one({ lastModifiedBy: '00123456' }));
+  assert.equal(r.via, 'none');
+  assert.deepEqual(r.to, []);
+});
+
+test('rule: last modifier', () => {
+  const r = resolve('modifier', one({ lastModifiedBy: '00123456' }));
+  assert.equal(r.via, 'rule');
+  assert.equal(r.rule, 'modifier');
+  assert.deepEqual(r.to, [{ name: 'Nia Roth', email: 'nia.roth@example.com' }]);
+});
+
+test('rule: owner from the object name', () => {
+  const r = resolve('owner', one({ sourceRef: 'PasswordWallet-linkedin.com-12345678' }));
+  assert.equal(r.rule, 'owner');
+  assert.deepEqual(r.to, [{ name: 'Otto Frei', email: 'otto.frei@example.com' }]);
+  assert.equal(resolve('owner', one({ sourceRef: 'PasswordWallet-linkedin.com-corp_brand' })).via, 'none');
+  assert.equal(resolve('owner', one({ sourceRef: 'PasswordWallet_linkedin_12345678' })).to.length, 1);
+  assert.equal(resolve('owner', one({ sourceRef: 'PasswordWallet-linkedin.com-12345' })).via, 'none'); // fewer than six digits
+});
+
+test('rule: both, modifier first, de-duplicated', () => {
+  const r = resolve('both', one({ lastModifiedBy: '123456', sourceRef: 'PW-x-12345678' }));
+  assert.equal(r.rule, 'modifier');
+  assert.deepEqual(r.to.map(p => p.email), ['nia.roth@example.com', 'otto.frei@example.com']);
+  const same = resolve('both', one({ lastModifiedBy: '12345678', sourceRef: 'PW-x-12345678' }));
+  assert.deepEqual(same.to.map(p => p.email), ['otto.frei@example.com']);
+  const onlyOwner = resolve('both', one({ lastModifiedBy: 'svc-onboard', sourceRef: 'PW-x-12345678' }));
+  assert.equal(onlyOwner.rule, 'owner');
+  assert.equal(onlyOwner.to.length, 1);
+});
+
+test('rule: a technical modifier reaches nobody', () => {
+  assert.equal(resolve('modifier', one({ lastModifiedBy: 'svc-onboard' })).via, 'none');
+  assert.equal(resolve('modifier', one({ lastModifiedBy: 'PACLI_x' })).via, 'none');
+  assert.equal(resolve('modifier', one({ lastModifiedBy: '99999999' })).via, 'none'); // not in the directory
+});
+
+test('rule: the list beats the rule', () => {
+  const r = resolve('modifier', one({ lastModifiedBy: '123456' }), [list('l1', L, [row({ account: 'svc-1', email: 'b@example.com', person: 'Bea Roth' })])]);
+  assert.equal(r.via, 'list');
+  assert.deepEqual(r.to.map(p => p.email), ['b@example.com']);
+});
+
+test('reminders: coverage counts rule hits', () => {
+  const recs = [
+    { account: 'svc-1', platform: 'Windows', safe: 'S1', nextDue: '2026-12-20', lastModifiedBy: '123456' },
+    { account: 'svc-2', platform: 'Windows', safe: 'S1', nextDue: '2026-12-18', lastModifiedBy: 'svc-onboard' },
+    { account: 'svc-3', platform: 'Windows', safe: 'S2', nextDue: '2026-12-19', lastModifiedBy: '12345678' }
+  ];
+  const r = rem([vault(recs), hr([NIA, OTTO])], [RULE('modifier')]);
+  assert.deepEqual(r.coverage, { accounts: 3, byHand: 0, byList: 0, byRule: 2, none: 1 });
 });

@@ -1,7 +1,8 @@
 // Reminder recipients per account. Pure: no DOM, no I/O, no clock.
 // Precedence, first level that yields a To recipient wins (the levels never merge):
-// set by hand -> recipient list -> rule (Task 6) -> nobody (the digest routes to the team mailbox).
+// set by hand -> recipient list -> rule (HR directory) -> nobody (the digest routes to the team mailbox).
 import { norm, normEmail } from './util.js';
+import { gpnKey, directoryOf } from './directory.js';
 
 const emailOk = e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 // Stored overrides keep valid addresses (normalised) and groups; anything else is dropped.
@@ -39,8 +40,25 @@ export function listRecipientsFor(v, item) {
   return { to: pick('To'), cc: pick('CC') };
 }
 
-// Rule level (Task 6) and groups (Task 8) are not wired yet: they yield nothing.
-const ruleRecipients = () => ({ to: [], via: 'none' });
+// Owner GPN: trailing digits after '-' or '_' at the end of the vault object name (the key form comes from gpnKey).
+export function ownerGpnOf(sourceRef) {
+  const m = /[-_](\d{6,10})$/.exec(String(sourceRef == null ? '' : sourceRef).trim());
+  return m ? gpnKey(m[1]) : '';
+}
+
+// Rule level: the last modifier and/or the owner of the account, looked up in the HR directory.
+// `rule` is the kind of the first person found; `both` lists the modifier first, then the owner.
+function ruleRecipients(c, v, item) {
+  const mode = c && c.settings ? c.settings.reminderRule : 'off';
+  if (!['modifier', 'owner', 'both'].includes(mode)) return { to: [], via: 'none' };
+  const dir = directoryOf(v), found = [];
+  const add = (kind, key) => { const p = key && dir.get(key); if (p) found.push({ kind, name: p.name, email: p.email }); };
+  if (mode !== 'owner') add('modifier', gpnKey(item.lastModifiedBy));
+  if (mode !== 'modifier') add('owner', ownerGpnOf(item.sourceRef));
+  const to = uniqueByEmail(found);
+  return to.length ? { to, via: 'rule', rule: found[0].kind } : { to: [], via: 'none' };
+}
+// Groups (Task 8) are not wired yet.
 const expandEntries = entries => uniqueByEmail(entries.filter(x => x.email));
 
 export function resolveRecipients(c, v, item) {

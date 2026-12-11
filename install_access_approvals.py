@@ -1258,7 +1258,7 @@ function directoryOf(view) {
 }
 // Reminder recipients per account. Pure: no DOM, no I/O, no clock.
 // Precedence, first level that yields a To recipient wins (the levels never merge):
-// set by hand -> recipient list -> rule (Task 6) -> nobody (the digest routes to the team mailbox).
+// set by hand -> recipient list -> rule (HR directory) -> nobody (the digest routes to the team mailbox).
 
 const emailOk = e => /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(e);
 // Stored overrides keep valid addresses (normalised) and groups; anything else is dropped.
@@ -1296,8 +1296,25 @@ function listRecipientsFor(v, item) {
   return { to: pick('To'), cc: pick('CC') };
 }
 
-// Rule level (Task 6) and groups (Task 8) are not wired yet: they yield nothing.
-const ruleRecipients = () => ({ to: [], via: 'none' });
+// Owner GPN: trailing digits after '-' or '_' at the end of the vault object name (the key form comes from gpnKey).
+function ownerGpnOf(sourceRef) {
+  const m = /[-_](\\d{6,10})$/.exec(String(sourceRef == null ? \'' : sourceRef).trim());
+  return m ? gpnKey(m[1]) : \'';
+}
+
+// Rule level: the last modifier and/or the owner of the account, looked up in the HR directory.
+// `rule` is the kind of the first person found; `both` lists the modifier first, then the owner.
+function ruleRecipients(c, v, item) {
+  const mode = c && c.settings ? c.settings.reminderRule : 'off';
+  if (!['modifier', 'owner', 'both'].includes(mode)) return { to: [], via: 'none' };
+  const dir = directoryOf(v), found = [];
+  const add = (kind, key) => { const p = key && dir.get(key); if (p) found.push({ kind, name: p.name, email: p.email }); };
+  if (mode !== 'owner') add('modifier', gpnKey(item.lastModifiedBy));
+  if (mode !== 'modifier') add('owner', ownerGpnOf(item.sourceRef));
+  const to = uniqueByEmail(found);
+  return to.length ? { to, via: 'rule', rule: found[0].kind } : { to: [], via: 'none' };
+}
+// Groups (Task 8) are not wired yet.
 const expandEntries = entries => uniqueByEmail(entries.filter(x => x.email));
 
 function resolveRecipients(c, v, item) {
@@ -2417,8 +2434,10 @@ function vRotations() {
   const t = 'rotations', q = fval(t, 'q'), b = fval(t, 'b'), pl = fval(t, 'platform'), sf = fval(t, 'safe');
   if (!ui.sort[t]) ui.sort[t] = { k: 'daysLeft', d: 1 };
   const items = sortItems(t, view.rotations.filter(i => textMatch(q, i.accountName, i.spokesperson, i.owner, i.platform, i.safe) && (!b || i.bucket === b) && (!pl || i.platform === pl) && (!sf || i.safe === sf)), ROT_COLS);
+  const cov = rotationReminders(cfg, view, new Date()).coverage;
+  const covLine = cov.accounts ? `<p class="hint" id="coverage">Person found for ${cov.byHand + cov.byList + cov.byRule} of ${cov.accounts} accounts (${cov.byHand} by hand, ${cov.byList} list, ${cov.byRule} rule) \u00b7 ${cov.none} go to the team mailbox</p>` : \'';
   return `<div class="card"><h2>Credential rotations <small>${items.length} of ${view.rotations.length}</small></h2>
-    <div class="toolbar">${searchBox(t, 'Account, spokesperson, owner\u2026')}
+    ${covLine}<div class="toolbar">${searchBox(t, 'Account, spokesperson, owner\u2026')}
       ${selectFilter(t, 'b', 'Status', [['overdue', 'Overdue'], ['week', '\u2264 ' + cfg.settings.warnDays + ' days'], ['month', '\u2264 ' + cfg.settings.dueSoonDays + ' days'], ['ok', 'OK'], ['unknown', 'No date']])}
       ${selectFilter(t, 'platform', 'Platform', platforms(view.rotations))}
       ${selectFilter(t, 'safe', 'Safe', safesOf(view.rotations))}
@@ -2652,6 +2671,7 @@ function vGeneral() {
         <label for="s-rlead">Remind from (days before due)</label><input id="s-rlead" type="number" min="1" value="${esc(s.reminderLeadDays)}" data-setting="reminderLeadDays">
         <label for="s-rmax">Hold reminders when an import is older than (days)</label><div><input id="s-rmax" type="number" min="1" value="${esc(s.reminderMaxImportAgeDays)}" data-setting="reminderMaxImportAgeDays"><div class="hint">The team gets a warning instead.</div></div>
         <label for="s-rrec">Recipients</label><select id="s-rrec" data-setting="reminderRecipients"><option value="team" ${s.reminderRecipients !== 'person' ? 'selected' : \''}>Team mailbox only</option><option value="person" ${s.reminderRecipients === 'person' ? 'selected' : \''}>Per person (team mailbox in CC)</option></select>
+        <label for="s-rrule">Recipient rule</label><div><select id="s-rrule" data-setting="reminderRule">${[['off', 'Off'], ['modifier', 'Last modifier'], ['owner', 'Owner (from the object name)'], ['both', 'Both, last modifier first']].map(([k, l]) => `<option value="${k}" ${(s.reminderRule || 'off') === k ? 'selected' : \''}>${l}</option>`).join(\'')}</select><div class="hint">Looks the person up in the HR directory when the account has no hand-set or listed recipient.</div></div>
         <label for="s-rmail">Team mailbox</label><div><input id="s-rmail" type="text" style="width:100%" value="${esc(s.reminderTeamMailbox || \'')}" data-setting="reminderTeamMailbox" placeholder="e.g. team@example.com"><div class="hint">The weekly reminder goes here, grouped by safe. Several addresses: separate with commas.</div></div>
         <label for="s-rtest">Send all reminders to (test)</label><div><input id="s-rtest" type="text" style="width:100%" value="${esc(s.reminderTestRecipient || \'')}" data-setting="reminderTestRecipient" placeholder="e.g. you@example.com"><div class="hint">While set, every reminder goes only to this address, marked [TEST].</div></div>
       </div>
@@ -2971,6 +2991,7 @@ async function saveSettings() {
     else if (k === 'platformRotationDays') { v = {}; el.value.split(',').forEach(pair => { const [a, b] = pair.split('='); if (a && b && +b > 0) v[norm(a)] = +b; }); }
     else if (k === 'reminderTeamMailbox') v = String(v).trim();
     else if (k === 'reminderRecipients') v = v === 'person' ? 'person' : 'team';
+    else if (k === 'reminderRule') v = ['modifier', 'owner', 'both'].includes(v) ? v : 'off';
     else if (k === 'reminderTestRecipient') { v = String(v).trim(); if (v && !/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(v)) { badTest = true; return; } }
     else if (k === 'baselineDaysToDecision') { if (String(v).trim() === \'') v = null; else { v = Number(v); if (!(v >= 0)) return; } }
     else { v = Number(v); if (!(v > 0)) return; }
@@ -5850,7 +5871,7 @@ The monthly HR export, imported as a source of kind *People directory (HR)*. Not
 | **Role** | `id`, `name`, `description`, `grants[]` \u2014 each grant `{ workflow, stage?, match: { <item field>: "*" \\| [values] }, missing? }` lets holders decide items of that workflow stage whose fields match (`missing: "match"`: an item without the field matches too). Older roles carry `requestTypes[]`/`platforms[]` (`*` = all) instead; replay turns them into one Access Approvals grant (`decide` stage, request type \u00d7 platform). The tool keeps both: grants decide, the two lists mirror the Access Approvals grant |
 | **Settings** | `defaultRotationDays` (90), `platformRotationDays` (map), `dueSoonDays` (30), `warnDays` (7), `staleAfterDays` (7), `requiredApprovals` (1 or 2), `flowAccounts` (e-mails of the account(s) the Power Automate flows run under; only result files created by them count), `reminderLeadDays` (30), `reminderMaxImportAgeDays` (14), `reminderTeamMailbox` (e-mail address(es) of the team's shared mailbox; empty by default), `baselineDaysToDecision` (`null`; days a decision took in the e-mail process before the tool, entered by hand and shown next to the measured median in the metrics) |
 | **Workflow** | definition `{ id, name, origin, kinds[], stages: [{ id, name, required }], approvalMode: "tool" \\| "flow" (optional; any other value is a definition error), sod: { noSelfDecision, onePersonOneStage, distinctApprovers } }`. Version 1 is bundled from `workflows/*.json`; every applied `workflow_upsert` (and the older settings `requiredApprovals`/`approvalMode`, which change the Access Approvals definition) adds a version with author and time. An item pins the version current at its import's rule time ("items in flight keep their version"). Role grants live on the roles, not in the definition: a grant change applies immediately, also to items in flight, and is audited in Activity, not in the version history |
-| **Recipient override** | replay state `recipientOverrides[accountKey]` = `{ to: [{ name, email } \\| { group }], label, by, at, eventId }`, set by `recipients_set`, removed by `recipients_reset`. Resolution per account (`core/recipients.js`, first level with a To recipient wins, never merged): set by hand, then the recipient list (source kind `recipient`: rows matching `sourceRef`, else `account` (+ `platform` if the row has one), else `safe`), then the rule (not yet wired), then nobody (the digest uses the team mailbox). CC rows of the list apply at every level except nobody; a CC-only match counts as nobody |
+| **Recipient override** | replay state `recipientOverrides[accountKey]` = `{ to: [{ name, email } \\| { group }], label, by, at, eventId }`, set by `recipients_set`, removed by `recipients_reset`. Resolution per account (`core/recipients.js`, first level with a To recipient wins, never merged): set by hand, then the recipient list (source kind `recipient`: rows matching `sourceRef`, else `account` (+ `platform` if the row has one), else `safe`), then the rule (setting `reminderRule`: `off` default, `modifier`, `owner`, `both`; the person comes from the HR directory by GPN: `modifier` = the rotation's `lastModifiedBy`, `owner` = the trailing 6 to 10 digits after `-` or `_` in `sourceRef`; `both` lists the modifier first, de-duplicated by e-mail; `rule` on the result is the kind of the first person found; technical IDs and GPNs missing from the directory match nobody), then nobody (the digest uses the team mailbox). CC rows of the list apply at every level except nobody; a CC-only match counts as nobody |
 | **Alias** | `alias` \u2192 `canonical` account name (joins the same account across tools) |
 | **Source** | `id`, `name`, `kind` (rotation/request/access/recipient/directory), `headers[]`, `mapping` (field \u2192 column), `rowFilter` (optional list of conditions `{ column, op, value }`, op one of `equals`, `not`, `prefix`, `contains`, `is-true`, `is-false`; all must hold; a column missing from the export blocks the import), `dateFormat`, `statusMap` (raw \u2192 normalized), `staleAfterDays` |
 
@@ -5990,7 +6011,7 @@ Only possible when SharePoint itself serves the tool page (diagnostic Section 2)
 }
 ```
 
-`rotationReminders` (Plan 5, `core/reminders.js`) is a new key for the weekly rotation-reminder flow: `freshUntil` is the latest import date plus `maxImportAgeDays`, taken as the oldest over all sources of kind rotation (none: `null`; the flow then holds the reminders); `groups` are by safe in code order (accounts without a safe last), accounts by due date; `accounts` is the flat list; each account carries `to` (names, else e-mails) and `via` (`hand`, `list`, `rule`, `none`). **Person mode** (`reminderRecipients: "person"`, default `team`): `mode` is `person` and `groups` are `[{ key, toName, to, cc, kind: "person" | "no-recipient" | "test", noRecipient, subjectPrefix, wouldGoTo, accounts: [account + alsoTo] }]`, one group per To e-mail (`key`, sorted), then `__none__` (to the team, `noRecipient: true`) for accounts nobody owns, hand-set to nobody included. `cc` = team mailbox + the list's CC rows of the group's accounts, without the To address. An account with two people is in both groups (`alsoTo` names the other). **Test switch** (`reminderTestRecipient`, fail closed: any non-empty value): `test: true`, every group (and `team`, also in team mode) has `to` = the test address, `cc` empty, `subjectPrefix` `"[TEST] "`, `kind: "test"`, and `wouldGoTo` names the real addresses (`"\u2039to\u203a \u00b7 cc \u2039cc\u203a"`); the flow only sends what the digest says. `team` = `{ to, cc, subjectPrefix, wouldGoTo }` with `to` = the team mailbox, else `teamEmails`. A `reminder_sent` with `kind: "test"` never sets `lastReminded`. `coverage` counts the dated accounts by level (`byHand + byList + byRule + none = accounts`; a hand-set account with nobody counts under `none`). New settings: `reminderTestRecipient` (default empty), `reminderRule` (`off`, default; used from Task 6). `metrics` (spec 5.11, `core/metrics.js`) is a new key; every field above it stays as it was. Only items of the workflow `access-approvals` count (an item's workflow comes from its source). A request is decided by the counted entry that made its tally (of the definition version it pinned) reach the required approvals, or by the first counted rejection; that entry's `at` is the close time and its `via` (`tool` or `flow`) feeds `viaTool`/`viaFlow`. `daysToDecision` is in whole days from `requestedAt` to the close date (none without `requestedAt`). `openByAge` counts pending requests not decided here by age in days; a request without a readable `requestedAt` is in no bucket. `peopleInvolved` = distinct people in `State.touch` of the decided requests.
+`rotationReminders` (Plan 5, `core/reminders.js`) is a new key for the weekly rotation-reminder flow: `freshUntil` is the latest import date plus `maxImportAgeDays`, taken as the oldest over all sources of kind rotation (none: `null`; the flow then holds the reminders); `groups` are by safe in code order (accounts without a safe last), accounts by due date; `accounts` is the flat list; each account carries `to` (names, else e-mails) and `via` (`hand`, `list`, `rule`, `none`). **Person mode** (`reminderRecipients: "person"`, default `team`): `mode` is `person` and `groups` are `[{ key, toName, to, cc, kind: "person" | "no-recipient" | "test", noRecipient, subjectPrefix, wouldGoTo, accounts: [account + alsoTo] }]`, one group per To e-mail (`key`, sorted), then `__none__` (to the team, `noRecipient: true`) for accounts nobody owns, hand-set to nobody included. `cc` = team mailbox + the list's CC rows of the group's accounts, without the To address. An account with two people is in both groups (`alsoTo` names the other). **Test switch** (`reminderTestRecipient`, fail closed: any non-empty value): `test: true`, every group (and `team`, also in team mode) has `to` = the test address, `cc` empty, `subjectPrefix` `"[TEST] "`, `kind: "test"`, and `wouldGoTo` names the real addresses (`"\u2039to\u203a \u00b7 cc \u2039cc\u203a"`); the flow only sends what the digest says. `team` = `{ to, cc, subjectPrefix, wouldGoTo }` with `to` = the team mailbox, else `teamEmails`. A `reminder_sent` with `kind: "test"` never sets `lastReminded`. `coverage` counts the dated accounts by level (`byHand + byList + byRule + none = accounts`; a hand-set account with nobody counts under `none`). New settings: `reminderTestRecipient` (default empty), `reminderRule` (`off`, default, `modifier`, `owner`, `both`). `metrics` (spec 5.11, `core/metrics.js`) is a new key; every field above it stays as it was. Only items of the workflow `access-approvals` count (an item's workflow comes from its source). A request is decided by the counted entry that made its tally (of the definition version it pinned) reach the required approvals, or by the first counted rejection; that entry's `at` is the close time and its `via` (`tool` or `flow`) feeds `viaTool`/`viaFlow`. `daysToDecision` is in whole days from `requestedAt` to the close date (none without `requestedAt`). `openByAge` counts pending requests not decided here by age in days; a request without a readable `requestedAt` is in no bucket. `peopleInvolved` = distinct people in `State.touch` of the decided requests.
 
 State fields the metrics read: `State.counted[itemKey] = [{ byId, decision, stage, via, eventId, at }]`, the counted decisions and flow responses in pass order, `at` being the rule time (stamp `created` when verified, else the event's `at`); `State.touch[itemKey] = [{ personId, at }]`, everyone who took part in the item: notes and assignments with a verified (or demo) sign-in, valid `approval_requested`, counted decisions and flow responses; the person is the verified signer's person id (its e-mail when no person carries it), in demo mode the named person or else the label.
 '''
