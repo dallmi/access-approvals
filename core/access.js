@@ -1,4 +1,4 @@
-import { norm, hash, addDays, daysUntil, daysSince, isoTime, codeOrder } from './util.js';
+import { norm, normEmail, roleOf, hash, addDays, daysUntil, daysSince, isoTime, codeOrder } from './util.js';
 import { grantMatches, stageOf, defVersionAt, stageTally } from './workflows.js';
 
 export const canonical = (c, account) => { const a = String(account || '').trim(); const al = c.aliases[norm(a)]; return al ? al.canonical : a; };
@@ -6,6 +6,7 @@ export const accountKey = (c, account, platform) => norm(canonical(c, account)).
 export function itemKey(c, src, r) {
   if (src.kind === 'rotation') return `rot:${src.id}:${accountKey(c, r.account, r.platform)}`;
   if (src.kind === 'request') return `req:${src.id}:${r.requestId || hash([r.account, r.platform, r.requestType, r.requestedFor, r.requestedAt].join('|'))}`;
+  if (src.kind === 'recipient') return `rcp:${src.id}:${norm(r.sourceRef || r.account || r.safe)}|${norm(r.platform)}|${normEmail(r.email)}|${roleOf(r.role)}`;
   return `acc:${src.id}:${norm(r.person)}|${accountKey(c, r.account, r.platform)}|${norm(r.accessRole)}`;
 }
 export const rotationDays = (c, platform) => Number(c.settings.platformRotationDays?.[norm(platform)] || c.settings.defaultRotationDays || 90);
@@ -29,8 +30,9 @@ export const recordList = i => (i && Array.isArray(i.records) ? i.records.filter
 // The workflow an item belongs to: its source's (`src.workflow`), Access Approvals when the source names none.
 export const sourceWorkflow = src => (src && src.workflow) || 'access-approvals';
 
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 export function deriveAccess(c, imports, now) {
-  const out = { rotations: [], requests: [], access: [], sources: [], diffs: {}, byKey: new Map() };
+  const out = { rotations: [], requests: [], access: [], recipients: [], sources: [], diffs: {}, byKey: new Map() };
   const bySource = {};
   imports.forEach(i => (bySource[i.sourceId] = bySource[i.sourceId] || []).push(i));
   Object.values(bySource).forEach(a => a.sort(importOrder));
@@ -47,6 +49,14 @@ export function deriveAccess(c, imports, now) {
     const ageDays = latest ? daysSince(latest.importedAt, now) : null;
     out.sources.push({ src, latest, prev, imports: imps, ageDays, stale: latest ? ageDays > Number(src.staleAfterDays || c.settings.staleAfterDays) : true });
     if (!latest) continue;
+    if (src.kind === 'recipient') {
+      recordList(latest).forEach(r => {
+        const email = normEmail(r.email);
+        if (!EMAIL_RE.test(email)) return;
+        out.recipients.push({ key: itemKey(c, src, r), sourceId: src.id, importedAt: latest.importedAt, sourceRef: String(r.sourceRef || '').trim(), account: String(r.account || '').trim(), accountKey: r.account ? accountKey(c, r.account, r.platform) : '', platform: String(r.platform || '').trim(), safe: String(r.safe || '').trim(), person: String(r.person || '').trim(), email, role: roleOf(r.role) });
+      });
+      continue;
+    }
     const items = recordList(latest).map(r => {
       const key = itemKey(c, src, r), it = common(src, r, key, latest);
       if (src.kind === 'rotation') {

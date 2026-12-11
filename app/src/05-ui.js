@@ -732,7 +732,7 @@ function renderWizard() {
     <div class="step"><div class="t">2 · Which source tool is this?</div><div class="form">
       <label>Source</label><select data-wiz="sourceId"><option value="">New source…</option>${Object.values(cfg.sources).map(s => `<option value="${esc(s.id)}" ${s.id === wiz.sourceId ? 'selected' : ''}>${esc(s.name)} (${esc(KINDS[s.kind].label)})</option>`).join('')}</select>
       ${src ? '' : `<label>Name</label><input type="text" data-wiz="newName" value="${esc(wiz.newName)}" placeholder="e.g. Credential vault export">
-      <label>It contains</label><select data-wiz="kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${k === wiz.kind ? 'selected' : ''}>${v.label} — ${{ rotation: 'when credentials must be rotated', request: 'access requests waiting for approval', access: 'who has access to which account' }[k]}</option>`).join('')}</select>`}
+      <label>It contains</label><select data-wiz="kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${k === wiz.kind ? 'selected' : ''}>${v.label} — ${{ rotation: 'when credentials must be rotated', request: 'access requests waiting for approval', access: 'who has access to which account', recipient: 'who gets the rotation reminder for which account' }[k]}</option>`).join('')}</select>`}
     </div>${src ? '<p class="hint" style="margin-top:.3rem">Columns matched a saved source. Its mapping is pre-filled.</p>' : ''}</div>
     <div class="step"><div class="t">3 · Map the columns <span style="text-transform:none;letter-spacing:0;font-weight:400">— required: ${esc(req)}</span></div><div class="form">
       ${fields.map(([key, label, type]) => `<label>${esc(label)}${type === 'date' ? ' <span class="hint">date</span>' : ''}</label><select data-map="${key}"><option value="">— not in this export —</option>${headers.map(h => `<option ${wiz.mapping[key] === h ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select>`).join('')}
@@ -758,7 +758,7 @@ async function commitImport() {
   const statusMap = {};
   document.querySelectorAll('[data-status]').forEach(s => { statusMap[s.dataset.status] = s.value; });
   const rowFilter = wiz.rowFilter.map(c => (c.op === 'is-true' || c.op === 'is-false') ? { column: c.column, op: c.op } : { column: c.column, op: c.op, value: c.value || '' });
-  const next = { id: src ? src.id : slug(wiz.newName) + '-' + uid().slice(0, 4), name: src ? src.name : wiz.newName.trim(), kind: wiz.kind, headers, mapping, rowFilter, dateFormat: wiz.dateFormat, statusMap: { ...(src && src.statusMap || {}), ...statusMap }, staleAfterDays: src ? src.staleAfterDays : undefined };
+  const next = { id: src ? src.id : slug(wiz.newName) + '-' + uid().slice(0, 4), name: src ? src.name : wiz.newName.trim(), kind: wiz.kind, headers, mapping, rowFilter, dateFormat: wiz.dateFormat, statusMap: { ...(src && src.statusMap || {}), ...statusMap }, staleAfterDays: src ? src.staleAfterDays : (wiz.kind === 'recipient' ? 365 : undefined) };
   const changed = !src || JSON.stringify([src.mapping, src.rowFilter || [], src.dateFormat, src.statusMap, src.headers]) !== JSON.stringify([next.mapping, next.rowFilter, next.dateFormat, next.statusMap, next.headers]);
   const r = await run({ type: 'import', source: changed ? next : undefined, snapshot: { sourceId: next.id, sourceName: next.name, kind: next.kind, fileName: wiz.file.name, rowCount: records.length, records } });
   if (r.error) return;

@@ -344,6 +344,9 @@ const daysSince = (isoTs, now) => Math.floor((now.getTime() - Date.parse(isoTs))
 const isoTime = s => { const t = Date.parse(s); return isNaN(t) ? String(s == null ? \'' : s) : new Date(t).toISOString(); };
 // Code-point order for strings (ids, ISO times): the same on every machine, unlike localeCompare.
 const codeOrder = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const normEmail = s => String(s == null ? \'' : s).trim().toLowerCase();
+// Role column of a recipient list: cc / copy / kopie (any case) = CC, everything else = To.
+const roleOf = raw => (/^(cc|copy|kopie)$/i.test(String(raw == null ? \'' : raw).trim()) ? 'CC' : 'To');
 const list = v => Array.isArray(v) ? v : String(v || \'').split(',').map(x => x.trim()).filter(Boolean);
 
 function parseDate(raw, fmt) {
@@ -567,6 +570,7 @@ const accountKey = (c, account, platform) => norm(canonical(c, account)).replace
 function itemKey(c, src, r) {
   if (src.kind === 'rotation') return `rot:${src.id}:${accountKey(c, r.account, r.platform)}`;
   if (src.kind === 'request') return `req:${src.id}:${r.requestId || hash([r.account, r.platform, r.requestType, r.requestedFor, r.requestedAt].join('|'))}`;
+  if (src.kind === 'recipient') return `rcp:${src.id}:${norm(r.sourceRef || r.account || r.safe)}|${norm(r.platform)}|${normEmail(r.email)}|${roleOf(r.role)}`;
   return `acc:${src.id}:${norm(r.person)}|${accountKey(c, r.account, r.platform)}|${norm(r.accessRole)}`;
 }
 const rotationDays = (c, platform) => Number(c.settings.platformRotationDays?.[norm(platform)] || c.settings.defaultRotationDays || 90);
@@ -590,8 +594,9 @@ const recordList = i => (i && Array.isArray(i.records) ? i.records.filter(r => r
 // The workflow an item belongs to: its source's (`src.workflow`), Access Approvals when the source names none.
 const sourceWorkflow = src => (src && src.workflow) || 'access-approvals';
 
+const EMAIL_RE = /^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/;
 function deriveAccess(c, imports, now) {
-  const out = { rotations: [], requests: [], access: [], sources: [], diffs: {}, byKey: new Map() };
+  const out = { rotations: [], requests: [], access: [], recipients: [], sources: [], diffs: {}, byKey: new Map() };
   const bySource = {};
   imports.forEach(i => (bySource[i.sourceId] = bySource[i.sourceId] || []).push(i));
   Object.values(bySource).forEach(a => a.sort(importOrder));
@@ -608,6 +613,14 @@ function deriveAccess(c, imports, now) {
     const ageDays = latest ? daysSince(latest.importedAt, now) : null;
     out.sources.push({ src, latest, prev, imports: imps, ageDays, stale: latest ? ageDays > Number(src.staleAfterDays || c.settings.staleAfterDays) : true });
     if (!latest) continue;
+    if (src.kind === 'recipient') {
+      recordList(latest).forEach(r => {
+        const email = normEmail(r.email);
+        if (!EMAIL_RE.test(email)) return;
+        out.recipients.push({ key: itemKey(c, src, r), sourceId: src.id, importedAt: latest.importedAt, sourceRef: String(r.sourceRef || \'').trim(), account: String(r.account || \'').trim(), accountKey: r.account ? accountKey(c, r.account, r.platform) : \'', platform: String(r.platform || \'').trim(), safe: String(r.safe || \'').trim(), person: String(r.person || \'').trim(), email, role: roleOf(r.role) });
+      });
+      continue;
+    }
     const items = recordList(latest).map(r => {
       const key = itemKey(c, src, r), it = common(src, r, key, latest);
       if (src.kind === 'rotation') {
@@ -1471,9 +1484,18 @@ const KINDS = {
     ['grantedAt', 'Granted on', 'date', ['grantedat', 'grantedon', 'granted', 'since', 'startdate', 'from', 'vergeben']],
     ['expiresAt', 'Expires on', 'date', ['expiresat', 'expireson', 'validuntil', 'expires', 'expiry', 'enddate', 'until', 'gultigbis', 'ablauf']],
     ['grantedBy', 'Granted by', 'text', ['grantedby', 'approvedby', 'approver']]
+  ]},
+  recipient: { label: 'Reminder recipients', single: 'Recipient', fields: [
+    ['sourceRef', 'Vault object name', 'text', ['name', 'objectname', 'sourceref']],
+    ['account', 'Account', 'text', ['account', 'username', 'handle']],
+    ['safe', 'Safe', 'text', ['safe']],
+    ['platform', 'Platform', 'text', ['platform', 'address', 'network']],
+    ['person', 'Person', 'text', ['person', 'name', 'fullname']],
+    ['email', 'E-mail', 'text', ['email', 'mail', 'emailaddress']],
+    ['role', 'To or CC', 'text', ['role', 'type', 'tocc']]
   ]}
 };
-const REQUIRED = { rotation: [['account'], ['lastRotated', 'nextDue']], request: [['account'], ['status']], access: [['person'], ['account']] };
+const REQUIRED = { rotation: [['account'], ['lastRotated', 'nextDue']], request: [['account'], ['status']], access: [['person'], ['account']], recipient: [['sourceRef', 'account', 'safe'], ['email']] };
 const STATUS_LABEL = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', done: 'Done', other: 'Other' };
 
 const $ = s => document.querySelector(s);
@@ -1894,7 +1916,9 @@ const BUNDLED_WORKFLOWS = [
     "kinds": [
       "rotation",
       "request",
-      "access"
+      "access",
+      "recipient",
+      "directory"
     ],
     "stages": [
       {
@@ -2718,7 +2742,7 @@ function renderWizard() {
     <div class="step"><div class="t">2 \u00b7 Which source tool is this?</div><div class="form">
       <label>Source</label><select data-wiz="sourceId"><option value="">New source\u2026</option>${Object.values(cfg.sources).map(s => `<option value="${esc(s.id)}" ${s.id === wiz.sourceId ? 'selected' : \''}>${esc(s.name)} (${esc(KINDS[s.kind].label)})</option>`).join(\'')}</select>
       ${src ? \'' : `<label>Name</label><input type="text" data-wiz="newName" value="${esc(wiz.newName)}" placeholder="e.g. Credential vault export">
-      <label>It contains</label><select data-wiz="kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${k === wiz.kind ? 'selected' : \''}>${v.label} \u2014 ${{ rotation: 'when credentials must be rotated', request: 'access requests waiting for approval', access: 'who has access to which account' }[k]}</option>`).join(\'')}</select>`}
+      <label>It contains</label><select data-wiz="kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${k === wiz.kind ? 'selected' : \''}>${v.label} \u2014 ${{ rotation: 'when credentials must be rotated', request: 'access requests waiting for approval', access: 'who has access to which account', recipient: 'who gets the rotation reminder for which account' }[k]}</option>`).join(\'')}</select>`}
     </div>${src ? '<p class="hint" style="margin-top:.3rem">Columns matched a saved source. Its mapping is pre-filled.</p>' : \''}</div>
     <div class="step"><div class="t">3 \u00b7 Map the columns <span style="text-transform:none;letter-spacing:0;font-weight:400">\u2014 required: ${esc(req)}</span></div><div class="form">
       ${fields.map(([key, label, type]) => `<label>${esc(label)}${type === 'date' ? ' <span class="hint">date</span>' : \''}</label><select data-map="${key}"><option value="">\u2014 not in this export \u2014</option>${headers.map(h => `<option ${wiz.mapping[key] === h ? 'selected' : \''}>${esc(h)}</option>`).join(\'')}</select>`).join(\'')}
@@ -2744,7 +2768,7 @@ async function commitImport() {
   const statusMap = {};
   document.querySelectorAll('[data-status]').forEach(s => { statusMap[s.dataset.status] = s.value; });
   const rowFilter = wiz.rowFilter.map(c => (c.op === 'is-true' || c.op === 'is-false') ? { column: c.column, op: c.op } : { column: c.column, op: c.op, value: c.value || \'' });
-  const next = { id: src ? src.id : slug(wiz.newName) + '-' + uid().slice(0, 4), name: src ? src.name : wiz.newName.trim(), kind: wiz.kind, headers, mapping, rowFilter, dateFormat: wiz.dateFormat, statusMap: { ...(src && src.statusMap || {}), ...statusMap }, staleAfterDays: src ? src.staleAfterDays : undefined };
+  const next = { id: src ? src.id : slug(wiz.newName) + '-' + uid().slice(0, 4), name: src ? src.name : wiz.newName.trim(), kind: wiz.kind, headers, mapping, rowFilter, dateFormat: wiz.dateFormat, statusMap: { ...(src && src.statusMap || {}), ...statusMap }, staleAfterDays: src ? src.staleAfterDays : (wiz.kind === 'recipient' ? 365 : undefined) };
   const changed = !src || JSON.stringify([src.mapping, src.rowFilter || [], src.dateFormat, src.statusMap, src.headers]) !== JSON.stringify([next.mapping, next.rowFilter, next.dateFormat, next.statusMap, next.headers]);
   const r = await run({ type: 'import', source: changed ? next : undefined, snapshot: { sourceId: next.id, sourceName: next.name, kind: next.kind, fileName: wiz.file.name, rowCount: records.length, records } });
   if (r.error) return;
@@ -10241,6 +10265,16 @@ if __name__ == "__main__":
     if os.name == "nt" and sys.stdin and sys.stdin.isatty():
         input("\\nEnter zum Schliessen.")
     sys.exit(code)
+'''
+
+FILES['samples/sample-reminder-recipients.csv'] = '''Account,Safe,Name,Person,E-mail,Role
+demo.brand.global,SM-101-a,PasswordWallet-linkedin.com-1001,Lena Brandt,lena.brandt@example.com,To
+demo.brand.visuals,SM-101-a,,Tom Weber,tom.weber@example.com,To
+demo.brand.news,SM-101-a,,Mia Hofer,mia.hofer@example.com,To
+demo.brand.news,SM-101-a,,Jonas Frei,jonas.frei@example.com,To
+,SM-102-a,,Nora Vogel,nora.vogel@example.com,To
+demo.brand.global,SM-101-a,PasswordWallet-linkedin.com-1001,Paul Lang,paul.lang@example.com,CC
+demo.brand.clips,SM-101-b,,Ben Kunz,,To
 '''
 
 FILES['samples/sample-requests.json'] = '''{

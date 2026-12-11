@@ -42,9 +42,18 @@ const KINDS = {
     ['grantedAt', 'Granted on', 'date', ['grantedat', 'grantedon', 'granted', 'since', 'startdate', 'from', 'vergeben']],
     ['expiresAt', 'Expires on', 'date', ['expiresat', 'expireson', 'validuntil', 'expires', 'expiry', 'enddate', 'until', 'gultigbis', 'ablauf']],
     ['grantedBy', 'Granted by', 'text', ['grantedby', 'approvedby', 'approver']]
+  ]},
+  recipient: { label: 'Reminder recipients', single: 'Recipient', fields: [
+    ['sourceRef', 'Vault object name', 'text', ['name', 'objectname', 'sourceref']],
+    ['account', 'Account', 'text', ['account', 'username', 'handle']],
+    ['safe', 'Safe', 'text', ['safe']],
+    ['platform', 'Platform', 'text', ['platform', 'address', 'network']],
+    ['person', 'Person', 'text', ['person', 'name', 'fullname']],
+    ['email', 'E-mail', 'text', ['email', 'mail', 'emailaddress']],
+    ['role', 'To or CC', 'text', ['role', 'type', 'tocc']]
   ]}
 };
-const REQUIRED = { rotation: [['account'], ['lastRotated', 'nextDue']], request: [['account'], ['status']], access: [['person'], ['account']] };
+const REQUIRED = { rotation: [['account'], ['lastRotated', 'nextDue']], request: [['account'], ['status']], access: [['person'], ['account']], recipient: [['sourceRef', 'account', 'safe'], ['email']] };
 const STATUS_LABEL = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', done: 'Done', other: 'Other' };
 
 const $ = s => document.querySelector(s);

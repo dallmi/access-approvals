@@ -189,6 +189,24 @@ const log = (...a) => console.log(...a);
     must(rr.freshUntil && rr.freshUntil <= exp, 'stage 1: digest freshUntil is the oldest source freshUntil (at most ' + exp + '): ' + rr.freshUntil);
     await e.close();
   }
+  // ---- recipient list import (reminder recipients) ----
+  {
+    const e = await browser.newPage({ viewport: { width: 1360, height: 900 } }); watch(e, 'demo-recipients');
+    await e.goto('file://' + APP + '#golden'); await e.click('[data-action=demo]'); await e.waitForTimeout(300);
+    await e.click('nav [data-tab=import]');
+    await e.setInputFiles('#fileIn', S + 'sample-reminder-recipients.csv'); await e.waitForTimeout(500);
+    await e.fill('[data-wiz=newName]', 'Recipient list');
+    await e.selectOption('[data-wiz=kind]', 'recipient'); await e.waitForTimeout(200);
+    const maps = await e.$$eval('#modal [data-map]', xs => Object.fromEntries(xs.map(s => [s.dataset.map, s.value])));
+    must(maps.email === 'E-mail' && maps.account === 'Account' && maps.safe === 'Safe' && maps.person === 'Person' && maps.role === 'Role' && maps.sourceRef === 'Name', 'recipients: auto-mapping: ' + JSON.stringify(maps));
+    const mt = await e.$eval('#modal', m => m.innerText);
+    must(/6 records will be imported/.test(mt) && /1 rows skipped/.test(mt), 'recipients: preview reports 1 row skipped: ' + mt.slice(-500));
+    await e.click('[data-action=wizCommit]'); await e.waitForTimeout(500);
+    must(/Recipient list/.test(await e.$eval('main', m => m.innerText)), 'recipients: the source is on the Import tab');
+    const imp = await e.evaluate(() => window.__aa.data.imports.filter(i => i.sourceName === 'Recipient list').map(i => ({ kind: i.kind, n: i.records.length })));
+    must(JSON.stringify(imp) === '[{"kind":"recipient","n":6}]', 'recipients: one import of six rows: ' + JSON.stringify(imp));
+    await e.close();
+  }
   // ---------- FOLDER MODE (OPFS stands in for the synced folder) ----------
   const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
   await ctx.addInitScript(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('shared', { create: true }); });

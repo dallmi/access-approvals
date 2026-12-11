@@ -1,0 +1,8 @@
+Account,Safe,Name,Person,E-mail,Role
+demo.brand.global,SM-101-a,PasswordWallet-linkedin.com-1001,Lena Brandt,lena.brandt@example.com,To
+demo.brand.visuals,SM-101-a,,Tom Weber,tom.weber@example.com,To
+demo.brand.news,SM-101-a,,Mia Hofer,mia.hofer@example.com,To
+demo.brand.news,SM-101-a,,Jonas Frei,jonas.frei@example.com,To
+,SM-102-a,,Nora Vogel,nora.vogel@example.com,To
+demo.brand.global,SM-101-a,PasswordWallet-linkedin.com-1001,Paul Lang,paul.lang@example.com,CC
+demo.brand.clips,SM-101-b,,Ben Kunz,,To
