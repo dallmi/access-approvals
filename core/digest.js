@@ -2,6 +2,7 @@ import { norm } from './util.js';
 import { peopleWithRoles } from './access.js';
 import { metrics } from './metrics.js';
 import { rotationReminders } from './reminders.js';
+import { rotationEscalation } from './escalation.js';
 
 export function approverEmailsFor(c, req) {
   const exclude = new Set([req.requestedFor, req.requestedBy].filter(Boolean).map(norm));
@@ -24,6 +25,8 @@ export function buildDigest(c, v, now, by) {
     teamEmails: Object.values(c.people).map(p => p.email).filter(Boolean),
     // spec 5.11: new data goes into a new key, every field above stays as it was
     metrics: metrics(c, v, now),
-    rotationReminders: rotationReminders(c, v, now)
+    rotationReminders: rotationReminders(c, v, now),
+    // escalation of overdue passwords: its own key and its own flow, so the weekly reminder stays as it was
+    rotationEscalation: rotationEscalation(c, v, now)
   };
 }

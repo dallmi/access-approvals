@@ -185,8 +185,8 @@ ok(gm.get("emailMessage/Sensitivity") == "__LABEL_ID__", "person mail carries th
 all_mails = [(path.stem, a) for path in sorted(DEFS.glob("*.json"))
              for a in walk_actions(json.loads(path.read_text())["definition"]["actions"], {}).values()
              if a.get("type") == "OpenApiConnection" and a["inputs"]["host"]["operationId"] == "SendEmailV2"]
-ok(len(all_mails) == 5 and all(a["inputs"]["parameters"].get("emailMessage/Sensitivity") == "__LABEL_ID__" for _, a in all_mails),
-   "every mail (reminder, held, team, per person, test) carries the sensitivity label")
+ok(len(all_mails) == 7 and all(a["inputs"]["parameters"].get("emailMessage/Sensitivity") == "__LABEL_ID__" for _, a in all_mails),
+   "every mail (reminder, held, team, per person, escalation, by hand, test) carries the sensitivity label")
 ok(all(a["inputs"]["parameters"].get("emailMessage/Importance") == "Normal" for _, a in all_mails),
    "every mail is sent with Normal importance (the connector's default was Low)")
 ok(all("@{body('Table_" not in a["inputs"]["parameters"]["emailMessage/Body"]
@@ -318,6 +318,55 @@ with tempfile.TemporaryDirectory() as d:
         pf.main(["test-mail"], root=d)
     ok(len(clips) == 1, "saved test address reused")
 ok("test-mail" not in dict(pf.FLOWS), "the test flow is not among all flows")
+
+# escalation of overdue rotations and the reminder by hand (asked for in the tool)
+def event_files(actions_scope):
+    """CreateFile actions into events/ of a whole definition (some Compose actions hold a plain string)."""
+    return [a for a in walk_actions(actions_scope, {}).values()
+            if a.get("type") == "OpenApiConnection" and a["inputs"]["host"]["operationId"] == "CreateFile"
+            and a["inputs"]["parameters"].get("folderPath") == "__FOLDER__/events"]
+
+
+esc = json.loads((DEFS / "rotation-escalation.json").read_text())
+esc_acts = walk_actions(esc["definition"]["actions"], {})
+erec = list(esc["definition"]["triggers"].values())[0]["recurrence"]
+ok(erec["frequency"] == "Week" and erec["schedule"]["weekDays"] == ["Monday"] and erec["schedule"]["hours"] == ["8"]
+   and erec["schedule"]["minutes"] == [30], "escalation runs weekly, Monday 08:30, after the reminder")
+gate = esc_acts["On_and_fresh"]["expression"]
+ok("rotationEscalation" in json.dumps(esc_acts["E"]) and "?['on'], true)" in gate and "freshUntil" in gate
+   and esc_acts["On_and_fresh"]["else"]["actions"] == {}, "escalation sends only when switched on and the exports are fresh")
+ok(esc_acts["Escalations"]["foreach"] == "@coalesce(outputs('E')?['groups'], json('[]'))"
+   and esc_acts["Escalations"]["runtimeConfiguration"]["concurrency"]["repetitions"] == 1, "one escalation group after the other")
+ok(esc_acts["Esc_due"]["inputs"]["where"] == "@lessOrEquals(item()?['Days left'], items('Escalations')?['maxDaysLeft'])"
+   and "ticks(outputs('Today'))" in esc_acts["Esc_all"]["inputs"]["select"]["Days left"], "the level is decided on the day of the run, from the due date")
+em = esc_acts["Send_escalation_mail"]["inputs"]["parameters"]
+ok(em["emailMessage/To"] == "@{join(items('Escalations')?['to'], ';')}" and em["emailMessage/Cc"].startswith("@if(empty(items('Escalations')?['cc']), null")
+   and em["emailMessage/Importance"] == "Normal" and "emailMessage/Sensitivity" in em and "border-collapse" in em["emailMessage/Body"], "escalation mail: recipients from the group, label, styled table")
+efile = event_files(esc["definition"]["actions"])
+eres = result_of(efile[0], esc_acts) if len(efile) == 1 else None
+ok(eres and eres["type"] == "reminder_sent" and eres["payload"]["kind"] == "@items('Escalations')?['kind']" and eres["payload"]["level"] == "@items('Escalations')?['level']"
+   and eres["payload"]["itemKeys"] == "@body('Esc_keys')", "escalation writes one reminder_sent with kind and level")
+
+now_ = json.loads((DEFS / "rotation-reminder-now.json").read_text())
+now_acts = walk_actions(now_["definition"]["actions"], {})
+ntr = list(now_["definition"]["triggers"].values())[0]
+ok(ntr["inputs"]["parameters"]["folderPath"] == "__FOLDER__/events" and ntr["inputs"]["host"]["operationId"] == "GetOnNewFileItems", "reminder by hand starts on a new file in events/")
+ok(now_acts["Is_reminder_request"]["expression"] == {"and": [{"equals": ["@outputs('Event')?['type']", "reminder_requested"]}]}
+   and now_acts["Is_reminder_request"]["else"]["actions"] == {}, "any other event ends the run")
+nm = now_acts["Send_now_mail"]["inputs"]["parameters"]
+ok(nm["emailMessage/To"] == "@{join(outputs('Event')?['payload']?['to'], ';')}" and "'&lt;'" in nm["emailMessage/Body"] and "payload']?['note']" in nm["emailMessage/Body"]
+   and nm["emailMessage/Subject"].startswith("@{if(equals(outputs('Event')?['payload']?['test'], true), '[TEST] ', '')}"), "reminder by hand: recipients and note from the event, the note HTML-escaped, [TEST] in test mode")
+nfile = event_files(now_["definition"]["actions"])
+nres = result_of(nfile[0], now_acts) if len(nfile) == 1 else None
+ok(nres and nres["type"] == "reminder_sent" and nres["payload"]["kind"] == "@if(equals(outputs('Event')?['payload']?['test'], true), 'test', 'manual')"
+   and nres["payload"]["requestEventId"] == "@{outputs('Event')?['id']}", "reminder by hand writes reminder_sent naming the request")
+for name, d in (("rotation-escalation", esc), ("rotation-reminder-now", now_)):
+    acts = walk_actions(d["definition"]["actions"], {})
+    refs = set(re.findall(r"(?:outputs|body)\('([^']+)'\)", json.dumps(d["definition"]["actions"])))
+    ok(refs <= set(acts), f"{name}: every action referred to exists: {sorted(refs - set(acts))}")
+    ok(set(re.findall(r"__[A-Z_]+__", json.dumps(d))) <= {"__SITE_URL__", "__FOLDER__", "__LIBRARY__", "__LABEL_ID__"}, f"{name}: only the known placeholders")
+ok(not ({"rotation-escalation", "rotation-reminder-now"} & set(dict(pf.FLOWS))) and {"rotation-escalation", "rotation-reminder-now"} <= set(dict(pf.EXTRA_FLOWS)),
+   "escalation and reminder by hand are prepared by name only")
 
 fails = 0
 for good, msg in checks:

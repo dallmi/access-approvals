@@ -97,7 +97,7 @@ test('reminders: team mailbox from the setting', () => {
 test('digest keeps its fields', () => {
   const { c, view } = world([acc('svc-a', { safe: 'SM-1-a', nextDue: '2026-12-21' })]);
   const d = buildDigest(c, view, NOW, 'Anna Keller');
-  assert.deepEqual(Object.keys(d), ['generatedAt', 'generatedBy', 'settings', 'rotations', 'pendingRequests', 'expiringAccess', 'staleSources', 'teamEmails', 'metrics', 'rotationReminders']);
+  assert.deepEqual(Object.keys(d), ['generatedAt', 'generatedBy', 'settings', 'rotations', 'pendingRequests', 'expiringAccess', 'staleSources', 'teamEmails', 'metrics', 'rotationReminders', 'rotationEscalation']);
   assert.equal(JSON.stringify(d).includes('NaN'), false);
 });
 
@@ -111,7 +111,7 @@ test('send log: a reminder from the flow account counts', () => {
   const r = sent('rs1', '2026-12-14T06:00:00.000Z');
   const { c } = world([], { events: [flowSetting(), r], signers: { rs1: FLOW } });
   assert.equal(c.reminders.length, 1);
-  assert.deepEqual(c.reminders[0], { at: '2026-12-14T06:00:00.000Z', kind: 'team', group: null, to: ['team@example.com'], cc: [], itemKeys: ['k1', 'k2'], eventId: 'rs1' });
+  assert.deepEqual(c.reminders[0], { at: '2026-12-14T06:00:00.000Z', kind: 'team', group: null, to: ['team@example.com'], cc: [], itemKeys: ['k1', 'k2'], eventId: 'rs1', level: null, requestEventId: null });
   assert.equal(c.lastReminded.k1, '2026-12-14T06:00:00.000Z');
   assert.equal(c.lastReminded.k2, '2026-12-14T06:00:00.000Z');
 });

@@ -123,7 +123,7 @@ test('audit rows: one per due date in the period, with the first reminder and th
   ]);
   const rows = auditRows(c, view, hist, '2026-10-01', '2026-12-31', NOW);
   assert.deepEqual(rows.map(r => r.key), [K, 'rot:vault:open|portal'], 'earliest due date first; the due date in April 2027 is not in the period');
-  assert.deepEqual({ ...rows[0] }, { key: K, cycle: 0, due: '2026-10-17', firstReminder: '2026-09-21', daysBefore: 26, onSchedule: true, reminders: 3, held: 0, rotatedOn: '2026-10-09', daysEarly: 8, daysOverdue: null });
+  assert.deepEqual({ ...rows[0] }, { key: K, cycle: 0, due: '2026-10-17', firstReminder: '2026-09-21', daysBefore: 26, onSchedule: true, reminders: 3, held: 0, level: 1, rotatedOn: '2026-10-09', daysEarly: 8, daysOverdue: null });
   assert.deepEqual([rows[1].onSchedule, rows[1].rotatedOn, rows[1].daysOverdue, rows[1].firstReminder], [true, null, 6, '2026-11-16']);
   assert.equal(auditRows(c, view, hist, '2027-01-01', '2027-03-31', NOW).length, 0, 'a period in the future has no due dates yet');
 });
@@ -136,4 +136,36 @@ test('audit rows: a first reminder after the first run is not on schedule; an ac
   const rows = auditRows(c, view, hist, '2026-10-01', '2026-12-31', NOW);
   assert.equal(rows.find(r => r.key === K).onSchedule, false, 'first run was 21 Sep, the first mail went out on 28 Sep');
   assert.equal(rows.find(r => r.key !== K).onSchedule, null, 'first seen after its first run');
+});
+
+test('history: an escalation is its own entry with its level, not a reminder', () => {
+  const { c, view, hist, NOW } = world([imp('i1', '2026-11-01T09:00:00.000Z', [rec('2026-06-05', '2026-12-02')])], [
+    sent('m1', '2026-12-07T07:00:00.000Z', [K], { kind: 'person', to: ['lena@example.com'], cc: ['team@example.com'] }),
+    sent('e1', '2026-12-07T07:30:00.000Z', [K], { kind: 'escalation', level: 2, to: ['marc@example.com'], cc: ['lena@example.com'] }),
+    sent('e2', '2026-12-14T07:30:00.000Z', [K], { kind: 'escalation', level: 3, to: ['eva@example.com'], cc: [] })
+  ]);
+  const cy = hist.get(K)[0];
+  assert.equal(cy.reminders.length, 1);
+  assert.deepEqual(cy.escalations.map(e => [e.day, e.level, e.to.join()]), [['2026-12-07', 2, 'marc@example.com'], ['2026-12-14', 3, 'eva@example.com']]);
+  assert.equal(auditRows(c, view, hist, '2026-10-01', '2026-12-31', NOW)[0].level, 3, 'the audit row names the highest level reached');
+});
+
+test('history: a reminder asked for by hand waits as a request, then stands as its own reminder with who asked', () => {
+  const ask = ev('q1', '2026-12-08T10:00:00.000Z', 'reminder_requested', { itemKey: K, itemKeys: [K], to: ['lena@example.com'], cc: ['team@example.com'], note: 'Before Friday please' });
+  const before = world([imp('i1', '2026-11-01T09:00:00.000Z', [rec('2026-06-05', '2026-12-02')])], [sent('m1', '2026-12-07T07:00:00.000Z', [K]), ask]);
+  const cy = before.hist.get(K)[0];
+  assert.deepEqual(cy.requests.map(q => [q.day, q.by, q.note, q.status]), [['2026-12-08', 'Anna Keller', 'Before Friday please', 'valid']]);
+  assert.equal(cy.reminders.length, 1, 'not sent yet: no reminder');
+  const after = world([imp('i1', '2026-11-01T09:00:00.000Z', [rec('2026-06-05', '2026-12-02')])], [sent('m1', '2026-12-07T07:00:00.000Z', [K]), ask,
+    sent('m2', '2026-12-08T10:03:00.000Z', [K], { kind: 'manual', to: ['lena@example.com'], cc: ['team@example.com'], requestEventId: 'q1' })]);
+  const done = after.hist.get(K)[0];
+  assert.equal(done.requests.length, 0, 'reported as sent: no open request');
+  assert.deepEqual(done.reminders.map(r => [r.day, r.byHand, r.by, r.note]), [['2026-12-07', false, '', ''], ['2026-12-08', true, 'Anna Keller', 'Before Friday please']]);
+});
+
+test('history: a hand-sent reminder on the day of the weekly run stays separate from it', () => {
+  const ask = ev('q1', '2026-12-07T09:00:00.000Z', 'reminder_requested', { itemKey: K, itemKeys: [K], to: ['lena@example.com'], cc: [] });
+  const { hist } = world([imp('i1', '2026-11-01T09:00:00.000Z', [rec('2026-06-05', '2026-12-02')])], [sent('m1', '2026-12-07T07:00:00.000Z', [K]), ask,
+    sent('m2', '2026-12-07T09:02:00.000Z', [K], { kind: 'manual', to: ['lena@example.com'], requestEventId: 'q1' })]);
+  assert.deepEqual(hist.get(K)[0].reminders.map(r => r.byHand), [false, true]);
 });

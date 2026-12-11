@@ -64,7 +64,8 @@ function buildDemo() {
   ev('approval_requested', { itemKey: 'req:portal:REQ-4108', approverEmails: ['anna.keller@example.com', 'marc.weber@example.com', 'lea.brunner@example.com'] }, ts(-1, 9), 'Lea Brunner');
   ev('approval_completed', { itemKey: 'req:portal:REQ-4108', outcome: 'approved', responses: [{ name: 'Marc Weber', email: 'marc.weber@example.com', response: 'Approve', comments: 'Approved for the conference week.', at: ts(-1, 11) }] }, ts(-1, 11), 'Power Automate');
   ev('approval_requested', { itemKey: 'req:portal:REQ-4109', approverEmails: ['anna.keller@example.com', 'marc.weber@example.com'] }, ts(0, 8), 'Lea Brunner');
-  ev('settings_set', { key: 'reminderTeamMailbox', value: 'social-media-team@example.com' }, new Date(Date.now() - 30 * 864e5).toISOString());
+  [['reminderTeamMailbox', 'social-media-team@example.com'], ['reminderEscalation', 'on'], ['reminderHeadOfTeam', 'eva.lang@example.com'], ['reminderLevel3Days', 7], ['reminderSendNow', 'on']]
+    .forEach(([key, value]) => ev('settings_set', { key, value }, new Date(Date.now() - 30 * 864e5).toISOString()));
   // History for the rotation overview: the password before the current one, a weekly export for 20 weeks, and the
   // reminder the flow logged every Monday for what was due within 30 days. One week is held (no fresh export).
   const today = isoDate(new Date()), keyOf = r => `rot:vault:${r.account.replace(/^@/, '')}|${norm(r.platform)}`;
@@ -83,6 +84,8 @@ function buildDemo() {
     if (friday < addDays(today, -2)) imports.push({ id: uid(), sourceId: 'vault', sourceName: 'Credential vault export', kind: 'rotation', importedAt: friday + 'T09:00:00.000Z', importedBy: 'Tom Fischer', fileName: 'vault_export.xlsx', rowCount: rotRecords.length, records: stateOn(friday) });
     const keys = stateOn(monday).filter(r => daysUntil(dueAt(r), toDate(monday)) <= 30).map(keyOf);
     if (keys.length) ev('reminder_sent', { kind: 'team', group: null, to: ['social-media-team@example.com'], cc: [], itemKeys: keys }, at, 'Power Automate');
+    const late = stateOn(monday).filter(r => daysUntil(dueAt(r), toDate(monday)) <= -7).map(keyOf);
+    if (late.length) ev('reminder_sent', { kind: 'escalation', level: 3, group: 'head-of-team', to: ['eva.lang@example.com'], cc: ['social-media-team@example.com'], itemKeys: late }, monday + 'T07:30:00.000Z', 'Power Automate');
   }
   return { events, imports };
 }

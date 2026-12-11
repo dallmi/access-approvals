@@ -125,9 +125,9 @@ const FOLDER = 'hometest', ANNA = 'anna@example.com', LEA = 'lea@example.com';
     // a row: due, reminders so far as dots, the last reminder with its recipient, the next step
     const cells = await d.$eval('table.rot tbody tr', r => Object.fromEntries([...r.cells].map(c => [c.dataset.col, c.innerText.replace(/\s*\n\s*/g, ' / ')])));
     assert.ok(/^\d+ d overdue \/ due \d+ \w+/.test(cells.due), cells.due);
-    assert.ok(/^\d+$/.test(cells.reminders) && await d.$('table.rot tbody tr .dots i'), 'reminders as dots with their number: ' + cells.reminders);
+    assert.ok(/^\d+ · level 3$/.test(cells.reminders) && await d.$('table.rot tbody tr .dots i.l3'), 'reminders as dots with their number and the level reached: ' + cells.reminders);
     assert.ok(/^\d+ \w+ \/ to Team mailbox$/.test(cells.last), 'the last reminder and who got it: ' + cells.last);
-    assert.ok(/^Mon \d+ \w+ \/ reminder \d+ to the team mailbox$/.test(cells.next), 'the next step with its date: ' + cells.next);
+    assert.ok(/^Mon \d+ \w+ \/ reminder \d+ to the team mailbox · level 3$/.test(cells.next), 'the next step with its date and level: ' + cells.next);
     assert.ok(!/NaN|undefined|null/.test(await text(d, '#view')), 'no NaN/undefined/null');
     // the record opens in a panel beside the list
     const firstKey = await d.$eval('table.rot tbody tr', r => r.dataset.key);
@@ -149,6 +149,25 @@ const FOLDER = 'hometest', ANNA = 'anna@example.com', LEA = 'lea@example.com';
     // a note becomes part of the record
     await d.fill('#noteText', 'Called the owner, rotation planned for Friday'); await d.click('#drawer [data-action=addNote]'); await d.waitForTimeout(200);
     assert.ok(/Note by Anna Keller[\s\S]*Called the owner, rotation planned for Friday/.test(await text(d, '#drawer .tl')), 'the note is in the timeline');
+    // escalation is on the record with its level and who was written to
+    assert.ok(/Escalation · level 3 to Head of team · copy Team mailbox/.test(await text(d, '#drawer .tl')), 'the escalation to the head of team is in the timeline');
+    // a reminder by hand: the form proposes who gets it, people are picked as in the account panel
+    await d.click('#drawer [data-action=sendNow]');
+    assert.deepEqual(await d.$$eval('#drawer .send .row2', r => r.map(x => [...x.querySelectorAll('.chip')].map(c => c.innerText.replace('×', '').split('\n').map(t => t.trim()).filter(Boolean).pop()))), [['Team mailbox'], ['Head of team']], 'To and Copy are proposed from the rules of today');
+    await d.fill('#send-cc', 'mar'); await d.waitForTimeout(150);
+    assert.ok(/Marc Weber/.test(await text(d, '#send-cc-suggest')), 'typing suggests people');
+    await d.keyboard.press('Enter'); await d.waitForTimeout(150);
+    await d.fill('#send-cc', 'agency@partner.example'); await d.waitForTimeout(150); await d.keyboard.press('Enter'); await d.waitForTimeout(150);
+    await d.click('#drawer .send .row2:nth-of-type(2) .chip:first-child .x'); await d.waitForTimeout(150);
+    assert.deepEqual(await d.$$eval('#drawer .send .row2:nth-of-type(2) .chip', c => c.map(x => x.innerText.replace('×', '').split('\n').map(t => t.trim()).filter(Boolean).pop())), ['Marc Weber', 'agency@partner.example'], 'copy: one removed, a person and a plain address added');
+    await d.fill('#sendNote', 'Please rotate before Friday');
+    await d.screenshot({ path: 'h-send.png' });
+    await d.click('#drawer [data-action=sendGo]'); await d.waitForTimeout(300);
+    assert.ok((await text(d, '#toast')).startsWith('Demo: the reminder is on the record'), 'the demo says that no mail left');
+    assert.ok(/Reminder sent by hand by Anna Keller to Team mailbox · copy Marc Weber, agency@partner\.example[\s\S]*“Please rotate before Friday”/.test(await text(d, '#drawer .tl')), 'the hand-sent reminder with who asked, the recipients and the note: ' + (await text(d, '#drawer .tl')).slice(-400));
+    assert.ok(await d.$(`table.rot tr[data-key="${firstKey}"] .dots i.h`), 'a ring in the list marks the reminder sent by hand');
+    await d.click('#drawer [data-action=sendNow]'); await d.keyboard.press('Escape');
+    assert.ok(!(await d.$('#drawer .send')) && await d.$eval('#drawer', e => e.classList.contains('open')), 'Esc leaves the form, not the record');
     // the password before this one
     await d.click('#drawer [data-action=otherCycle]');
     assert.ok(/closed/.test(await text(d, '#drawer .p-next')) && /Password rotated/.test(await text(d, '#drawer .tl')), 'the earlier due date with its outcome');
@@ -159,13 +178,22 @@ const FOLDER = 'hometest', ANNA = 'anna@example.com', LEA = 'lea@example.com';
     assert.ok(!(await d.$eval('#drawer', e => e.classList.contains('open'))) && !(await d.$('table.rot tbody tr.cur')), 'Esc closes the panel');
     const [dl] = await Promise.all([d.waitForEvent('download'), d.click('#fbar [data-action=csv]')]);
     assert.ok(/Next step on/.test(fs.readFileSync(await dl.path(), 'utf8').split('\n')[0]), 'Export this view');
+    // several accounts at once: tick them, one confirmation, each goes to its own people
+    await d.check('table.rot tbody tr:nth-child(2) [data-change=sel]'); await d.check('table.rot tbody tr:nth-child(3) [data-change=sel]');
+    assert.ok(!(await d.$eval('#drawer', e => e.classList.contains('open'))), 'ticking a row does not open its record');
+    assert.equal((await text(d, '.selbar')).split('\n')[0], '2 accounts selected');
+    await d.click('[data-action=bulkSend]');
+    assert.ok(/Send a reminder for 2 accounts\?/.test(await text(d, '#modal')) && (await count(d, '#modal .sendlist li')) === 2);
+    await d.click('[data-action=modalYes]'); await d.waitForTimeout(400);
+    assert.equal(await count(d, 'table.rot tbody tr .dots i.h'), 3, 'three accounts now carry a hand-sent reminder');
+    assert.equal(await count(d, '.selbar'), 0, 'the selection is cleared');
     await d.screenshot({ path: 'h-overview.png', fullPage: true });
 
     // ---- audit report: one row per due date of a period, also the passwords rotated long ago ----
     await nav(d, 'report');
     assert.ok(/^Audit report · /.test(await text(d, '.page-title')));
     const nums = await d.$$eval('.nums div', n => n.map(x => x.innerText.replace(/\s*\n\s*/g, ' ')));
-    assert.ok(/^\d+ passwords came due$/.test(nums[0]) && /^\d+ rotated before the due date$/.test(nums[1]) && /^\d+ reminders sent$/.test(nums[2]) && /^\d+ of \d+ reminded with the first weekly run inside 30 days$/.test(nums[3]), nums.join(' | '));
+    assert.ok(/^\d+ passwords came due$/.test(nums[0]) && /^\d+ rotated before the due date$/.test(nums[1]) && /^\d+ reminders sent, \d+ due dates? escalated$/.test(nums[2]) && /^\d+ of \d+ reminded with the first weekly run inside 30 days$/.test(nums[3]), nums.join(' | '));
     assert.equal(String(await rowsN()), nums[0].split(' ')[0], 'one row per due date');
     const results = await d.$$eval('table.rot [data-col=result]', c => c.map(x => x.innerText));
     assert.ok(results.some(t => /early$/.test(t)) && results.some(t => /overdue$/.test(t)), 'rotated passwords and open ones side by side: ' + results.join(','));
@@ -192,6 +220,9 @@ const FOLDER = 'hometest', ANNA = 'anna@example.com', LEA = 'lea@example.com';
     await d.selectOption('[data-change=me]', 'p-jon'); await nav(d, 'home');
     assert.deepEqual(await d.$$eval('#nav > button', b => b.map(x => x.dataset.tab)), ['home', 'approvals', 'report']);
     assert.equal(await rowsN(), attention, 'everybody sees the passwords');
+    await d.click('table.rot tbody tr');
+    assert.ok(!(await d.$('#drawer [data-action=sendNow]')) && (await count(d, '[data-change=sel]')) === 0, 'sending by hand is for admins and Importers');
+    await d.keyboard.press('Escape');
     await nav(d, 'approvals');
   }
   await d.selectOption('[data-change=me]', 'p-jon');

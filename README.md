@@ -43,6 +43,7 @@ This prototype becomes the first workflow of the **Approval Desk**, one approval
 | `fallback-lists/` | Fallback: Microsoft Lists + Power Automate, if the diagnostic shows that folder access is blocked |
 | `docs/data-model.md` | Shared data model (fields, statuses, roles, files in the folder) |
 | `docs/use-cases/social-media-password-rotation.md` | **Use case 1:** password-rotation reminders for the social-media accounts in CyberArk, with Access Admins from AGNES. Requirements, the two real exports (columns only) and what the tool can do with them |
+| `power-automate/rotation-escalation-flow.md` | Two optional flows: escalation of overdue passwords (line manager, then head of team) and reminders sent by hand from the tool |
 | `power-automate/rotation-reminder-flow.md` | Power Automate flow: weekly rotation reminders to the team's shared mailbox, grouped by safe, with a send log (stage 1 of use case 1) |
 | `samples/` | Invented sample exports (CSV with a title row and German dates, JSON, XLSX, a 26-column vault export) for trying the import |
 | `install_access_approvals.py` | **Copy-paste installer** for the work machine (generated, do not edit) |

@@ -1,7 +1,7 @@
 import { defineWorkflow, approvalModeOf, requiredOf } from './workflows.js';
 import { canDecide, isAdmin, isImporter, bootstrapAdminsAt, ADMIN_ROLE, IMPORTER_ROLE } from './rules.js';
 import { approverEmailsFor } from './digest.js';
-import { list, EMAIL_RE } from './util.js';
+import { list, normEmail, EMAIL_RE } from './util.js';
 
 // The command layer (spec 5.7): every write goes through execute(). The browser uses it now, an MCP server later.
 // Pure: it returns what should be written and never writes. Replay stays the authority on what counts; execute is
@@ -37,7 +37,10 @@ const builtIn = id => ([ADMIN_ROLE, IMPORTER_ROLE].includes(id) ? `the ${id} rol
 const CONFIG_COMMANDS = {
   workspace_initialized: () => null,
   settings_set: (p) => (!p.key ? 'settings key is required'
-    : p.key === 'reminderTestRecipient' && String(p.value == null ? '' : p.value).trim() && !EMAIL_RE.test(String(p.value).trim()) ? 'the test address must be one e-mail address' : null),
+    : p.key === 'reminderTestRecipient' && String(p.value == null ? '' : p.value).trim() && !EMAIL_RE.test(String(p.value).trim()) ? 'the test address must be one e-mail address'
+    : p.key === 'reminderHeadOfTeam' && list(p.value).some(x => !EMAIL_RE.test(x)) ? 'the head of team must be an e-mail address'
+    : (p.key === 'reminderEscalation' || p.key === 'reminderSendNow') && !['on', 'off'].includes(p.value) ? 'choose on or off'
+    : p.key === 'reminderLevel3Days' && !(Number(p.value) >= 1) ? 'level 3 needs at least 1 day' : null),
   workflow_upsert: (p) => { const r = defineWorkflow(p); return r.ok ? null : r.errors.join('; '); },
   source_upsert: (p) => (!p.id || !p.name ? 'source needs an id and a name' : null),
   source_remove: (p) => (!p.id ? 'source id is required' : null),
@@ -78,16 +81,16 @@ export function execute(state, actor, command, { now, newId, setup } = {}) {
   const c = (state || {}).cfg, view = (state || {}).view;
   const cmd = command || {}, who = actor || {};
   const type = cmd.type;
-  const event = payload => ({ id: newId(), type: ({ comment: 'note_added', assign: 'item_assigned', decide: 'decision_recorded', send_to_flow: 'approval_requested' })[type] || type, at: now, by: who.name || 'unknown', payload });
+  const event = payload => ({ id: newId(), type: ({ comment: 'note_added', assign: 'item_assigned', decide: 'decision_recorded', send_to_flow: 'approval_requested', remind_now: 'reminder_requested' })[type] || type, at: now, by: who.name || 'unknown', payload });
   const item = () => (view && view.byKey ? view.byKey.get(cmd.itemKey) : null) || null;
   const config = Object.prototype.hasOwnProperty.call(CONFIG_COMMANDS, type);
-  if (!config && !['decide', 'comment', 'assign', 'send_to_flow', 'import'].includes(type)) return fail('unknown command: ' + type);
+  if (!config && !['decide', 'comment', 'assign', 'send_to_flow', 'remind_now', 'import'].includes(type)) return fail('unknown command: ' + type);
 
   // agents and flows never decide or configure, whatever else is true
   if ((type === 'decide' || config) && who.kind && who.kind !== 'person') return fail(who.kind === 'agent' ? AGENT_ERROR : 'flows may not decide or configure');
 
   // assign, send_to_flow and import are for people only (comment stays open to agents)
-  if (['assign', 'send_to_flow', 'import'].includes(type) && who.kind && who.kind !== 'person') return fail('only people may do this');
+  if (['assign', 'send_to_flow', 'remind_now', 'import'].includes(type) && who.kind && who.kind !== 'person') return fail('only people may do this');
 
   if (config) {
     if (!mayConfigure(c, who, now, setup)) return fail(NOT_ADMIN);
@@ -133,6 +136,28 @@ export function execute(state, actor, command, { now, newId, setup } = {}) {
       itemKey: it.key, requestId: it.requestId || '', account: it.accountName, platform: it.platform || '', requestType: it.requestType || '',
       requestedFor: it.requestedFor || '', requestedBy: it.requestedBy || '', requestedAt: it.requestedAt || '', ageDays: it.age,
       approverRoles: it.roles.map(r => r.name), approverEmails: emails, requiredApprovals: requiredOf(c, it.workflowId || 'access-approvals', 'decide', it.defVersion), sourceName: it.sourceName
+    })] };
+  }
+
+  // A reminder by hand for one rotation account: admins and Importers, when the team switched it on (the flow that
+  // sends it has to exist). The event carries everything the flow needs, so it reads no other file. With the test
+  // address set, the mail goes there only (fail closed, as in the weekly reminders).
+  if (type === 'remind_now') {
+    if (it.kind !== 'rotation') return fail('reminders are for password rotations');
+    if (c.settings.reminderSendNow !== 'on') return fail('sending a reminder by hand is switched off (Settings › Rotation reminders)');
+    const person = who.id ? c.people[who.id] : null;
+    if (!setup && c.admin.via !== 'demo' && !(mayConfigure(c, who, now, setup) || (person && isImporter(c, person.email, now)))) return fail('only admins and Importers may send a reminder by hand');
+    if (!it.due) return fail('this account has no due date');
+    const mails = x => [...new Set(list(x).map(normEmail).filter(Boolean))];
+    let to = mails(cmd.to), cc = mails(cmd.cc).filter(x => !to.includes(x));
+    if (!to.length) return fail('choose who gets the reminder');
+    if ([...to, ...cc].some(x => !EMAIL_RE.test(x))) return fail('every recipient must be an e-mail address');
+    const testRecipient = String(c.settings.reminderTestRecipient == null ? '' : c.settings.reminderTestRecipient).trim(), test = !!testRecipient;
+    const wouldGoTo = test ? to.join(', ') + (cc.length ? ' · cc ' + cc.join(', ') : '') : '';
+    if (test) { if (!EMAIL_RE.test(testRecipient)) return fail('the test address is not one e-mail address'); to = [testRecipient]; cc = []; }
+    return { events: [event({
+      itemKey: it.key, itemKeys: [it.key], to, cc, note: String(cmd.note == null ? '' : cmd.note).trim().slice(0, 500), test, wouldGoTo, requestedBy: who.name || 'unknown',
+      accounts: [{ key: it.key, account: it.accountName, platform: it.platform || '', safe: String(it.safe || '').trim() || null, nextDue: it.due, status: String(it.status == null ? '' : it.status).trim() }]
     })] };
   }
 

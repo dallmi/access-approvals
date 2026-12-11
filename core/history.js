@@ -20,7 +20,9 @@ export const firstRunFor = (due, leadDays) => runOnOrAfter(addDays(due, -leadDay
 const rotated = (cur, r, due) => (r.lastRotated && cur.lastRotated ? r.lastRotated > cur.lastRotated : !!(due && cur.due && due > cur.due));
 
 // Map: item key -> cycles, oldest first. A cycle is one due date:
-// { due, lastRotated, firstSeenAt, rotatedOn, seenAt, reminders: [{ at, day, to, cc, kinds, byHand }], held: [day] }.
+// { due, lastRotated, firstSeenAt, rotatedOn, seenAt, reminders: [{ at, day, to, cc, kinds, byHand, by, note }], held: [day],
+//   escalations: [{ at, day, level, to, cc }], requests: [{ at, day, by, to, cc, note, status }] }.
+// `requests` are reminders asked for by hand that the flow has not reported as sent yet.
 // `rotatedOn` is the new last-rotation date (the import day when the export has none); `seenAt` the import that showed it.
 export function rotationHistory(c, v) {
   const out = new Map();
@@ -30,7 +32,7 @@ export function rotationHistory(c, v) {
       const at = isoTime(imp.importedAt);
       for (const r of recordList(imp)) {
         const key = itemKey(c, x.src, r), due = dueOf(c, r), cycles = out.get(key) || [], cur = cycles[cycles.length - 1];
-        const fresh = () => ({ due, lastRotated: r.lastRotated || null, firstSeenAt: at, rotatedOn: null, seenAt: null, reminders: [], held: [] });
+        const fresh = () => ({ due, lastRotated: r.lastRotated || null, firstSeenAt: at, rotatedOn: null, seenAt: null, reminders: [], held: [], escalations: [], requests: [] });
         if (!cur) cycles.push(fresh());
         else if (rotated(cur, r, due)) {
           cur.rotatedOn = r.lastRotated && r.lastRotated !== cur.lastRotated ? r.lastRotated : at.slice(0, 10);
@@ -42,6 +44,9 @@ export function rotationHistory(c, v) {
   }
   const lead = Number(c.settings.reminderLeadDays), leadDays = Number.isFinite(lead) ? lead : 30;
   const open = (cy, at) => cy.firstSeenAt <= at && (!cy.seenAt || at < cy.seenAt);
+  // the due date that was open at a time; anything from before the first import belongs to the first one
+  const cycleAt = (key, at) => { const cycles = out.get(key); return cycles ? cycles.find(x => !x.seenAt || at < x.seenAt) || cycles[cycles.length - 1] : null; };
+  const requests = new Map((c.reminderRequests || []).map(q => [q.eventId, q]));
   for (const r of [...(c.reminders || [])].sort((a, b) => codeOrder(isoTime(a.at), isoTime(b.at)))) {
     const at = isoTime(r.at), day = at.slice(0, 10);
     if (r.kind === 'test') continue;   // a test mail reached nobody real
@@ -50,17 +55,30 @@ export function rotationHistory(c, v) {
       out.forEach(cycles => { const cy = cycles.find(x => open(x, at)); if (cy && cy.due && day >= addDays(cy.due, -leadDays) && !cy.held.includes(day)) cy.held.push(day); });
       continue;
     }
+    const asked = r.requestEventId ? requests.get(r.requestEventId) : null;
     for (const key of list(r.itemKeys)) {
-      const cycles = out.get(String(key)); if (!cycles) continue;
-      // the due date that was open when the mail went out; a mail from before the first import belongs to the first one
-      const cy = cycles.find(x => !x.seenAt || at < x.seenAt) || cycles[cycles.length - 1];
-      let e = cy.reminders.find(x => x.day === day);   // one run can log several mails for an account (one per person)
-      if (!e) { e = { at, day, to: [], cc: [], kinds: [], byHand: false }; cy.reminders.push(e); }
-      list(r.to).forEach(t => { if (!e.to.includes(t)) e.to.push(t); });
-      list(r.cc).forEach(t => { if (!e.cc.includes(t) && !e.to.includes(t)) e.cc.push(t); });
+      const cy = cycleAt(String(key), at); if (!cy) continue;
+      const merge = e => { list(r.to).forEach(t => { if (!e.to.includes(t)) e.to.push(t); }); list(r.cc).forEach(t => { if (!e.cc.includes(t) && !e.to.includes(t)) e.cc.push(t); }); };
+      if (r.kind === 'escalation') {
+        const level = r.level === 3 ? 3 : 2;
+        let e = cy.escalations.find(x => x.day === day && x.level === level);
+        if (!e) { e = { at, day, level, to: [], cc: [] }; cy.escalations.push(e); }
+        merge(e); continue;
+      }
+      // one weekly run can log several mails for an account (one per person): one reminder. A reminder by hand stands alone.
+      const hand = r.kind === 'manual', id = hand ? r.requestEventId || r.eventId : null;
+      let e = cy.reminders.find(x => x.day === day && (hand ? x.id === id : !x.byHand));
+      if (!e) { e = { at, day, to: [], cc: [], kinds: [], byHand: hand, id, by: asked ? asked.by : '', note: asked ? asked.note : '' }; cy.reminders.push(e); }
+      merge(e);
       if (r.kind && !e.kinds.includes(r.kind)) e.kinds.push(r.kind);
-      if (r.kind === 'manual') e.byHand = true;
     }
+  }
+  // asked for by hand and not reported as sent yet (a request that was not allowed stays out; Activity shows it)
+  const sentFor = new Set((c.reminders || []).map(r => r.requestEventId).filter(Boolean));
+  for (const q of c.reminderRequests || []) {
+    if (sentFor.has(q.eventId) || q.status === 'invalid') continue;
+    const at = isoTime(q.at);
+    for (const key of q.itemKeys) { const cy = cycleAt(key, at); if (cy) cy.requests.push({ at, day: at.slice(0, 10), by: q.by, to: q.to, cc: q.cc, note: q.note, status: q.status, test: q.test }); }
   }
   return out;
 }
@@ -94,6 +112,7 @@ export function auditRows(c, v, hist, from, to, now) {
       rows.push({
         key: it.key, cycle, due: cy.due, firstReminder: f ? f.day : null, daysBefore: f ? daysBetween(f.day, cy.due) : null,
         onSchedule: tracked ? !!f && f.day <= firstRun : null, reminders: cy.reminders.length, held: cy.held.length,
+        level: cy.escalations.reduce((m, e) => Math.max(m, e.level), 1),
         rotatedOn: cy.rotatedOn, daysEarly: cy.rotatedOn ? daysBetween(cy.rotatedOn, cy.due) : null,
         daysOverdue: cy.rotatedOn ? null : daysBetween(cy.due, today)
       });

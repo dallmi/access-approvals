@@ -1,0 +1,245 @@
+{
+  "displayName": "Approval Desk - rotation reminder by hand",
+  "connectionReferences": [
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+      "source": "Embedded"
+    },
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_office365",
+      "source": "Embedded"
+    }
+  ],
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+      "$connections": {
+        "defaultValue": {},
+        "type": "Object"
+      },
+      "$authentication": {
+        "defaultValue": {},
+        "type": "SecureObject"
+      }
+    },
+    "triggers": {
+      "When_a_file_is_created": {
+        "type": "OpenApiConnection",
+        "recurrence": {
+          "interval": 1,
+          "frequency": "Minute"
+        },
+        "splitOn": "@triggerOutputs()?['body/value']",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_sharepointonline",
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetOnNewFileItems",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": {
+            "dataset": "__SITE_URL__",
+            "table": "__LIBRARY__",
+            "folderPath": "__FOLDER__/events"
+          }
+        }
+      }
+    },
+    "actions": {
+      "Get_file_content": {
+        "type": "OpenApiConnection",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_sharepointonline",
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetFileContent",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": {
+            "dataset": "__SITE_URL__",
+            "id": "@triggerOutputs()?['body/{Identifier}']",
+            "inferContentType": false
+          }
+        },
+        "runAfter": {}
+      },
+      "Event": {
+        "type": "Compose",
+        "inputs": "@json(base64ToString(body('Get_file_content')?['$content']))",
+        "runAfter": {
+          "Get_file_content": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Is_reminder_request": {
+        "type": "If",
+        "expression": {
+          "and": [
+            {
+              "equals": [
+                "@outputs('Event')?['type']",
+                "reminder_requested"
+              ]
+            }
+          ]
+        },
+        "actions": {
+          "Today": {
+            "type": "Compose",
+            "inputs": "@utcNow('yyyy-MM-dd')",
+            "runAfter": {}
+          },
+          "Now_all": {
+            "type": "Select",
+            "runAfter": {
+              "Today": [
+                "Succeeded"
+              ]
+            },
+            "inputs": {
+              "from": "@coalesce(outputs('Event')?['payload']?['accounts'], json('[]'))",
+              "select": {
+                "Key": "@item()?['key']",
+                "Safe": "@coalesce(item()?['safe'], 'No safe')",
+                "Account": "@item()?['account']",
+                "Platform": "@item()?['platform']",
+                "Due": "@item()?['nextDue']",
+                "Days left": "@if(empty(item()?['nextDue']), 9999, div(sub(ticks(item()?['nextDue']), ticks(outputs('Today'))), 864000000000))",
+                "Status": "@item()?['status']"
+              }
+            }
+          },
+          "Table_now": {
+            "type": "Table",
+            "runAfter": {
+              "Now_all": [
+                "Succeeded"
+              ]
+            },
+            "inputs": {
+              "from": "@body('Now_all')",
+              "format": "HTML",
+              "columns": [
+                {
+                  "header": "Safe",
+                  "value": "@item()?['Safe']"
+                },
+                {
+                  "header": "Account",
+                  "value": "@item()?['Account']"
+                },
+                {
+                  "header": "Platform",
+                  "value": "@item()?['Platform']"
+                },
+                {
+                  "header": "Due",
+                  "value": "@item()?['Due']"
+                },
+                {
+                  "header": "Days left (negative = overdue)",
+                  "value": "@item()?['Days left']"
+                },
+                {
+                  "header": "Status",
+                  "value": "@item()?['Status']"
+                }
+              ]
+            }
+          },
+          "Now_keys": {
+            "type": "Select",
+            "runAfter": {
+              "Table_now": [
+                "Succeeded"
+              ]
+            },
+            "inputs": {
+              "from": "@body('Now_all')",
+              "select": "@item()?['Key']"
+            }
+          },
+          "Send_now_mail": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_office365",
+                "connectionName": "shared_office365",
+                "operationId": "SendEmailV2",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+              },
+              "parameters": {
+                "emailMessage/To": "@{join(outputs('Event')?['payload']?['to'], ';')}",
+                "emailMessage/Subject": "@{if(equals(outputs('Event')?['payload']?['test'], true), '[TEST] ', '')}Password rotation due: @{length(body('Now_all'))} account(s)",
+                "emailMessage/Body": "@{if(empty(outputs('Event')?['payload']?['wouldGoTo']), '', concat('<p><b>Test.</b> Would go to: ', replace(replace(replace(coalesce(outputs('Event')?['payload']?['wouldGoTo'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '</p>'))}<p>@{replace(replace(replace(coalesce(outputs('Event')?['payload']?['requestedBy'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;')} asks you to change @{if(equals(length(body('Now_all')), 1), 'this password', 'these passwords')} of the social-media accounts you look after in the vault.</p>@{if(empty(outputs('Event')?['payload']?['note']), '', concat('<p>', replace(replace(replace(coalesce(outputs('Event')?['payload']?['note'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '</p>'))}@{replace(replace(replace(body('Table_now'), '<table>', '<table style=\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\">'), '<th>', '<th style=\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\">'), '<td>', '<td style=\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top\">')}",
+                "emailMessage/Importance": "Normal",
+                "emailMessage/Sensitivity": "__LABEL_ID__",
+                "emailMessage/Cc": "@if(empty(outputs('Event')?['payload']?['cc']), null, join(outputs('Event')?['payload']?['cc'], ';'))"
+              }
+            },
+            "runAfter": {
+              "Now_keys": [
+                "Succeeded"
+              ]
+            }
+          },
+          "Now_result": {
+            "type": "Compose",
+            "inputs": {
+              "id": "@{substring(replace(guid(), '-', ''), 0, 8)}",
+              "type": "reminder_sent",
+              "at": "@{utcNow()}",
+              "by": "Power Automate",
+              "payload": {
+                "kind": "@if(equals(outputs('Event')?['payload']?['test'], true), 'test', 'manual')",
+                "group": null,
+                "to": "@outputs('Event')?['payload']?['to']",
+                "cc": "@coalesce(outputs('Event')?['payload']?['cc'], json('[]'))",
+                "itemKeys": "@body('Now_keys')",
+                "requestEventId": "@{outputs('Event')?['id']}",
+                "requestedBy": "@{outputs('Event')?['payload']?['requestedBy']}"
+              }
+            },
+            "runAfter": {
+              "Send_now_mail": [
+                "Succeeded"
+              ]
+            }
+          },
+          "Create_now_file": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_sharepointonline",
+                "connectionName": "shared_sharepointonline",
+                "operationId": "CreateFile",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+              },
+              "parameters": {
+                "dataset": "__SITE_URL__",
+                "folderPath": "__FOLDER__/events",
+                "name": "@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', substring(replace(guid(), '-', ''), 0, 8), '.json')}",
+                "body": "@string(outputs('Now_result'))"
+              }
+            },
+            "runAfter": {
+              "Now_result": [
+                "Succeeded"
+              ]
+            }
+          }
+        },
+        "else": {
+          "actions": {}
+        },
+        "runAfter": {
+          "Event": [
+            "Succeeded"
+          ]
+        }
+      }
+    }
+  }
+}

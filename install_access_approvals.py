@@ -70,6 +70,7 @@ This prototype becomes the first workflow of the **Approval Desk**, one approval
 | `fallback-lists/` | Fallback: Microsoft Lists + Power Automate, if the diagnostic shows that folder access is blocked |
 | `docs/data-model.md` | Shared data model (fields, statuses, roles, files in the folder) |
 | `docs/use-cases/social-media-password-rotation.md` | **Use case 1:** password-rotation reminders for the social-media accounts in CyberArk, with Access Admins from AGNES. Requirements, the two real exports (columns only) and what the tool can do with them |
+| `power-automate/rotation-escalation-flow.md` | Two optional flows: escalation of overdue passwords (line manager, then head of team) and reminders sent by hand from the tool |
 | `power-automate/rotation-reminder-flow.md` | Power Automate flow: weekly rotation reminders to the team's shared mailbox, grouped by safe, with a send log (stage 1 of use case 1) |
 | `samples/` | Invented sample exports (CSV with a title row and German dates, JSON, XLSX, a 26-column vault export) for trying the import |
 | `install_access_approvals.py` | **Copy-paste installer** for the work machine (generated, do not edit) |
@@ -246,6 +247,7 @@ tbody tr.cur td{background:var(--surface-alt)}
 tbody tr.cur td:first-child{box-shadow:inset 3px 0 0 var(--primary)}
 .dots{display:flex;align-items:center;gap:3px;min-height:1rem;flex-wrap:wrap}
 .dots i{width:8px;height:8px;border-radius:50%;background:var(--grey-3);display:block}
+.dots i.l2{background:var(--warning)}.dots i.l3{background:var(--danger)}
 .dots i.h{background:var(--white);border:2px solid var(--grey-6)}
 .dots i.due{width:2px;height:14px;border-radius:0;background:var(--grey-6);margin:0 2px}
 .legend{display:flex;gap:1rem;flex-wrap:wrap;align-items:center}
@@ -258,6 +260,15 @@ tbody tr.cur td:first-child{box-shadow:inset 3px 0 0 var(--primary)}
 .sstep .n{width:1.7rem;height:1.7rem;border-radius:50%;background:var(--success-bg);color:var(--success);display:flex;align-items:center;justify-content:center;font-weight:600;font-size:.8rem}
 .sstep .n.todo{background:var(--warning-bg);color:var(--warning-text)}
 .sstep b{color:var(--black);font-weight:600;display:block}.sstep small{font-size:.78rem;color:var(--grey-4)}
+.selbar{display:flex;justify-content:space-between;align-items:center;gap:1rem;background:var(--white);border:1px solid var(--grey-6);border-radius:var(--radius);padding:.45rem .9rem;font-size:.82rem}
+table.rot th.ck,table.rot td.ck{width:2rem;cursor:default}
+table.rot input[type=checkbox]{width:.95rem;height:.95rem;accent-color:var(--grey-6);cursor:pointer}
+.sendlist{list-style:none;margin:.6rem 0 0;border:1px solid var(--surface);border-radius:var(--radius);font-size:.82rem}
+.sendlist li{display:flex;justify-content:space-between;gap:1rem;padding:.35rem .6rem}
+.sendlist li+li{border-top:1px solid var(--surface)}
+#drawer .send .row2{display:grid;grid-template-columns:3.2rem 1fr;gap:.5rem;align-items:start;font-size:.82rem}
+#drawer .send .row2>span{color:var(--grey-4);padding-top:.45rem}
+#drawer .send .note-in{width:100%;border:1px solid var(--grey-2);border-radius:var(--radius);padding:.4rem .6rem;font-size:.82rem;color:var(--grey-6)}
 /* the record of an account in the panel */
 #drawer .p-head{margin:-.25rem 0 .9rem;padding:0 4.5rem .7rem 0;border-bottom:2px solid var(--primary)}
 #drawer .p-next{background:var(--row-alt);border:1px solid var(--grey-1);border-radius:var(--radius);padding:.8rem 1rem;display:grid;gap:.45rem}
@@ -270,6 +281,7 @@ tbody tr.cur td:first-child{box-shadow:inset 3px 0 0 var(--primary)}
 .tl{list-style:none;border-left:2px solid var(--grey-1);margin:.2rem 0 .4rem .4rem}
 .tl li{position:relative;padding:.1rem 0 .8rem 1.1rem;font-size:.82rem;display:grid;grid-template-columns:6.4rem 1fr;gap:.5rem}
 .tl li::before{content:"";position:absolute;left:-6px;top:.35rem;width:10px;height:10px;border-radius:50%;background:var(--white);border:2px solid var(--grey-3)}
+.tl li.esc::before{border-color:var(--warning);background:var(--warning-bg)}.tl li.esc.l3::before{border-color:var(--danger);background:var(--danger-bg)}
 .tl li.late::before{border-color:var(--danger)}.tl li.next::before{border-style:dashed}
 .tl li.hand::before{background:var(--grey-6);border-color:var(--grey-6)}
 .tl li.rot::before{border-color:var(--success);background:var(--success-bg)}
@@ -457,7 +469,7 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.76rem;background:var
 'use strict';
 // Pure helpers: no DOM, no clock. Time comes in as `now: Date`.
 const DAY = 864e5;
-const DEFAULT_SETTINGS = { defaultRotationDays: 90, platformRotationDays: {}, dueSoonDays: 30, warnDays: 7, staleAfterDays: 7, requiredApprovals: 1, oldRequestDays: 7, approvalMode: 'tool', baselineDaysToDecision: null, reminderLeadDays: 30, reminderMaxImportAgeDays: 14, reminderTeamMailbox: \'', reminderRecipients: 'team', reminderTestRecipient: \'', reminderRule: 'off' };
+const DEFAULT_SETTINGS = { defaultRotationDays: 90, platformRotationDays: {}, dueSoonDays: 30, warnDays: 7, staleAfterDays: 7, requiredApprovals: 1, oldRequestDays: 7, approvalMode: 'tool', baselineDaysToDecision: null, reminderLeadDays: 30, reminderMaxImportAgeDays: 14, reminderTeamMailbox: \'', reminderRecipients: 'team', reminderTestRecipient: \'', reminderRule: 'off', reminderEscalation: 'off', reminderLevel3Days: 14, reminderHeadOfTeam: \'', reminderSendNow: 'off' };
 // Checked in this order: "awaiting approval" must count as pending, not approved.
 const STATUS_RULES = [
   ['pending', /\\b(pending|awaiting|waiting|wartet|in (progress|review|bearbeitung|pr\u00fcfung)|open|offen|requested|submitted|new|neu|draft|on hold)\\b/],
@@ -1058,6 +1070,73 @@ function searchPeople(entries, query, limit = 8) {
   hits.sort((a, b) => grp(a) - grp(b) || pre(a) - pre(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   return hits.slice(0, limit);
 }
+// Escalation of overdue passwords (use case 1): a second mail beside the weekly reminder, to somebody above.
+// Level 2: the password is overdue -> the line manager of the responsible person (per-person mode; the manager
+//          comes from the HR directory), the person and the team mailbox in copy.
+// Level 3: overdue for reminderLevel3Days or more -> the head of team (reminderHeadOfTeam), team mailbox in copy.
+// Off unless reminderEscalation is 'on'. The digest only says who would be written to about which accounts; the
+// flow recomputes the days from the due date on the day it runs and keeps the accounts with
+// `Days left <= maxDaysLeft` of each group. Test switch (reminderTestRecipient): every mail goes to that address only.
+// Pure: no DOM, no I/O; time comes in as `now`.
+
+const uniqueOnce = a => { const seen = new Set(); return a.filter(x => x && !seen.has(x) && seen.add(x)); };
+const nameOrMail = p => p.name || p.email;
+
+// The line manager of a person, by the person's e-mail: { name, email } or null.
+function lineManagerOf(v, email) {
+  const dir = directoryOf(v), mail = normEmail(email);
+  const p = mail ? [...dir.values()].find(x => normEmail(x.email) === mail) : null;
+  const m = p && p.lineManagerGpn ? dir.get(gpnKey(p.lineManagerGpn)) : null;
+  return m && EMAIL_RE.test(normEmail(m.email)) ? { name: m.name || m.email, email: normEmail(m.email) } : null;
+}
+
+const escalationSettings = c => {
+  const s = (c && c.settings) || {}, l3 = Number(s.reminderLevel3Days);
+  return { on: s.reminderEscalation === 'on', level3Days: Number.isFinite(l3) && l3 >= 1 ? Math.round(l3) : 14,
+    headOfTeam: uniqueOnce(list(s.reminderHeadOfTeam).map(normEmail).filter(e => EMAIL_RE.test(e))), person: s.reminderRecipients === 'person' };
+};
+
+// The level a mail on `daysOverdue` days past the due date has (1 = the plain reminder).
+function escalationLevel(c, daysOverdue, hasManager) {
+  const e = escalationSettings(c);
+  if (!e.on || !(daysOverdue >= 1)) return 1;
+  if (e.headOfTeam.length && daysOverdue >= e.level3Days) return 3;
+  return e.person && hasManager ? 2 : 1;
+}
+
+function rotationEscalation(c, v, now) {
+  const e = escalationSettings(c), out = { on: e.on, level3Days: e.level3Days, headOfTeam: e.headOfTeam, groups: [] };
+  if (!e.on) return out;
+  const s = c.settings, testRecipient = String(s.reminderTestRecipient == null ? \'' : s.reminderTestRecipient).trim() || null, test = testRecipient !== null;
+  const testTo = test && EMAIL_RE.test(testRecipient) ? [testRecipient] : [];   // fail closed, as in the reminders
+  const teamMailbox = uniqueOnce(list(s.reminderTeamMailbox).map(normEmail).filter(x => EMAIL_RE.test(x)));
+  const account = (it, r) => ({ key: it.key, account: it.accountName, platform: it.platform || \'', safe: String(it.safe || \'').trim() || null,
+    nextDue: it.due, status: String(it.status == null ? \'' : it.status).trim(), responsible: r.to.map(nameOrMail).join(', ') });
+  const byDue = (a, b) => codeOrder(a.nextDue, b.nextDue) || codeOrder(a.account, b.account);
+  const wouldGo = (to, cc) => to.join(', ') + (cc.length ? ' \u00b7 cc ' + cc.join(', ') : \'');
+  const group = (level, key, to, cc, o) => ({ level, key, maxDaysLeft: level === 3 ? -e.level3Days : -1,
+    to: test ? testTo : to, cc: test ? [] : cc, kind: test ? 'test' : 'escalation', subjectPrefix: test ? '[TEST] ' : \'',
+    wouldGoTo: test ? wouldGo(to, cc) : \'', ...o, accounts: o.accounts.sort(byDue) });
+  const items = v.rotations.filter(it => it.due).map(it => ({ it, r: resolveRecipients(c, v, it) }));
+  if (e.person) {
+    const groups = new Map();
+    items.forEach(({ it, r }) => r.to.forEach(p => {
+      const m = lineManagerOf(v, p.email), mail = normEmail(p.email);
+      if (!m || m.email === mail) return;
+      const key = m.email + '|' + mail, g = groups.get(key) || { toName: m.name, about: nameOrMail(p), manager: m.email, person: mail, accounts: [] };
+      g.accounts.push(account(it, r)); groups.set(key, g);
+    }));
+    [...groups.entries()].sort((a, b) => codeOrder(a[0], b[0])).forEach(([key, g]) => out.groups.push(group(2, key, [g.manager], uniqueOnce([g.person, ...teamMailbox]).filter(x => x !== g.manager), {
+      toName: g.toName, about: g.about, accounts: g.accounts,
+      intro: `The passwords of these social-media accounts are overdue. ${g.about} looks after them and has been reminded every Monday. Please make sure they are changed in the vault.`
+    })));
+  }
+  if (e.headOfTeam.length && items.length) out.groups.push(group(3, 'head-of-team', e.headOfTeam, teamMailbox.filter(x => !e.headOfTeam.includes(x)), {
+    toName: \'', about: \'', accounts: items.map(x => account(x.it, x.r)),
+    intro: `The passwords of these social-media accounts have been overdue for ${e.level3Days} days or more, although reminders went out every Monday. Please help to get them changed in the vault.`
+  }));
+  return out;
+}
 
 const CONFIG_TYPES = ['workspace_initialized', 'settings_set', 'workflow_upsert', 'source_upsert', 'source_remove', 'person_upsert', 'person_remove', 'role_upsert', 'role_remove', 'alias_set', 'alias_remove', 'recipients_set', 'recipients_reset', 'group_upsert', 'group_remove'];
 
@@ -1141,7 +1220,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   mode = mode || 'stamp';
   stamps = stamps || {};
   const enforced = mode !== 'demo';
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, recipientOverrides: {}, groups: {}, notes: {}, assign: {}, decisions: {}, flow: {}, reminders: [], lastReminded: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, touch: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, recipientOverrides: {}, groups: {}, notes: {}, assign: {}, decisions: {}, flow: {}, reminders: [], lastReminded: {}, reminderRequests: [], workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, touch: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
   const addVersion = (def, e, at) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
   (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { by: 'bundled', id: null }, \''); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
   function badDefinition(e, errors) { mark(e, { status: 'invalid', reason: 'bad-definition' }, errors); }
@@ -1444,6 +1523,16 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
         (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).completed = { at: e.at, outcome: p.outcome, responses: p.responses || [], eventId: e.id, checked };
         break;
       }
+      // a reminder sent by hand: asked for by an admin or an Importer, sent by the flow that watches events/, which
+      // then logs a reminder_sent of kind 'manual' naming this event. Kept with its validity, so the record can show
+      // a request that is still waiting or was not allowed.
+      case 'reminder_requested': {
+        let v = signinValidity(id);
+        if (!v && id.status !== 'demo' && !(byAdmin(id, t) || isImporter(c, id.email, t))) v = { status: 'invalid', reason: 'not-allowed' };
+        mark(e, v || { status: 'valid' });
+        c.reminderRequests.push({ at: t, by: e.by, itemKeys: list(p.itemKeys).map(String), to: list(p.to), cc: list(p.cc), note: String(p.note || \''), test: p.test === true, eventId: e.id, status: v ? v.status : 'valid' });
+        break;
+      }
       // the send log (plan 5): the flow reports each reminder mail it sent; like a flow result it counts only from a flow account
       case 'reminder_sent': {
         let v = signinValidity(id);
@@ -1451,7 +1540,8 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
         mark(e, v || { status: 'valid' });
         if (v) break;
         const keys = list(p.itemKeys).map(String);
-        c.reminders.push({ at: t, kind: p.kind, group: p.group == null ? null : p.group, to: list(p.to), cc: list(p.cc), itemKeys: keys, eventId: e.id });
+        c.reminders.push({ at: t, kind: p.kind, group: p.group == null ? null : p.group, to: list(p.to), cc: list(p.cc), itemKeys: keys, eventId: e.id,
+          level: Number(p.level) || null, requestEventId: p.requestEventId ? String(p.requestEventId) : null });
         if (p.kind !== 'test') keys.forEach(k => { c.lastReminded[k] = t; });  // a test mail reached nobody real
         break;
       }
@@ -1662,7 +1752,9 @@ const firstRunFor = (due, leadDays) => runOnOrAfter(addDays(due, -leadDays));
 const rotated = (cur, r, due) => (r.lastRotated && cur.lastRotated ? r.lastRotated > cur.lastRotated : !!(due && cur.due && due > cur.due));
 
 // Map: item key -> cycles, oldest first. A cycle is one due date:
-// { due, lastRotated, firstSeenAt, rotatedOn, seenAt, reminders: [{ at, day, to, cc, kinds, byHand }], held: [day] }.
+// { due, lastRotated, firstSeenAt, rotatedOn, seenAt, reminders: [{ at, day, to, cc, kinds, byHand, by, note }], held: [day],
+//   escalations: [{ at, day, level, to, cc }], requests: [{ at, day, by, to, cc, note, status }] }.
+// `requests` are reminders asked for by hand that the flow has not reported as sent yet.
 // `rotatedOn` is the new last-rotation date (the import day when the export has none); `seenAt` the import that showed it.
 function rotationHistory(c, v) {
   const out = new Map();
@@ -1672,7 +1764,7 @@ function rotationHistory(c, v) {
       const at = isoTime(imp.importedAt);
       for (const r of recordList(imp)) {
         const key = itemKey(c, x.src, r), due = dueOf(c, r), cycles = out.get(key) || [], cur = cycles[cycles.length - 1];
-        const fresh = () => ({ due, lastRotated: r.lastRotated || null, firstSeenAt: at, rotatedOn: null, seenAt: null, reminders: [], held: [] });
+        const fresh = () => ({ due, lastRotated: r.lastRotated || null, firstSeenAt: at, rotatedOn: null, seenAt: null, reminders: [], held: [], escalations: [], requests: [] });
         if (!cur) cycles.push(fresh());
         else if (rotated(cur, r, due)) {
           cur.rotatedOn = r.lastRotated && r.lastRotated !== cur.lastRotated ? r.lastRotated : at.slice(0, 10);
@@ -1684,6 +1776,9 @@ function rotationHistory(c, v) {
   }
   const lead = Number(c.settings.reminderLeadDays), leadDays = Number.isFinite(lead) ? lead : 30;
   const open = (cy, at) => cy.firstSeenAt <= at && (!cy.seenAt || at < cy.seenAt);
+  // the due date that was open at a time; anything from before the first import belongs to the first one
+  const cycleAt = (key, at) => { const cycles = out.get(key); return cycles ? cycles.find(x => !x.seenAt || at < x.seenAt) || cycles[cycles.length - 1] : null; };
+  const requests = new Map((c.reminderRequests || []).map(q => [q.eventId, q]));
   for (const r of [...(c.reminders || [])].sort((a, b) => codeOrder(isoTime(a.at), isoTime(b.at)))) {
     const at = isoTime(r.at), day = at.slice(0, 10);
     if (r.kind === 'test') continue;   // a test mail reached nobody real
@@ -1692,17 +1787,30 @@ function rotationHistory(c, v) {
       out.forEach(cycles => { const cy = cycles.find(x => open(x, at)); if (cy && cy.due && day >= addDays(cy.due, -leadDays) && !cy.held.includes(day)) cy.held.push(day); });
       continue;
     }
+    const asked = r.requestEventId ? requests.get(r.requestEventId) : null;
     for (const key of list(r.itemKeys)) {
-      const cycles = out.get(String(key)); if (!cycles) continue;
-      // the due date that was open when the mail went out; a mail from before the first import belongs to the first one
-      const cy = cycles.find(x => !x.seenAt || at < x.seenAt) || cycles[cycles.length - 1];
-      let e = cy.reminders.find(x => x.day === day);   // one run can log several mails for an account (one per person)
-      if (!e) { e = { at, day, to: [], cc: [], kinds: [], byHand: false }; cy.reminders.push(e); }
-      list(r.to).forEach(t => { if (!e.to.includes(t)) e.to.push(t); });
-      list(r.cc).forEach(t => { if (!e.cc.includes(t) && !e.to.includes(t)) e.cc.push(t); });
+      const cy = cycleAt(String(key), at); if (!cy) continue;
+      const merge = e => { list(r.to).forEach(t => { if (!e.to.includes(t)) e.to.push(t); }); list(r.cc).forEach(t => { if (!e.cc.includes(t) && !e.to.includes(t)) e.cc.push(t); }); };
+      if (r.kind === 'escalation') {
+        const level = r.level === 3 ? 3 : 2;
+        let e = cy.escalations.find(x => x.day === day && x.level === level);
+        if (!e) { e = { at, day, level, to: [], cc: [] }; cy.escalations.push(e); }
+        merge(e); continue;
+      }
+      // one weekly run can log several mails for an account (one per person): one reminder. A reminder by hand stands alone.
+      const hand = r.kind === 'manual', id = hand ? r.requestEventId || r.eventId : null;
+      let e = cy.reminders.find(x => x.day === day && (hand ? x.id === id : !x.byHand));
+      if (!e) { e = { at, day, to: [], cc: [], kinds: [], byHand: hand, id, by: asked ? asked.by : \'', note: asked ? asked.note : \'' }; cy.reminders.push(e); }
+      merge(e);
       if (r.kind && !e.kinds.includes(r.kind)) e.kinds.push(r.kind);
-      if (r.kind === 'manual') e.byHand = true;
     }
+  }
+  // asked for by hand and not reported as sent yet (a request that was not allowed stays out; Activity shows it)
+  const sentFor = new Set((c.reminders || []).map(r => r.requestEventId).filter(Boolean));
+  for (const q of c.reminderRequests || []) {
+    if (sentFor.has(q.eventId) || q.status === 'invalid') continue;
+    const at = isoTime(q.at);
+    for (const key of q.itemKeys) { const cy = cycleAt(key, at); if (cy) cy.requests.push({ at, day: at.slice(0, 10), by: q.by, to: q.to, cc: q.cc, note: q.note, status: q.status, test: q.test }); }
   }
   return out;
 }
@@ -1736,6 +1844,7 @@ function auditRows(c, v, hist, from, to, now) {
       rows.push({
         key: it.key, cycle, due: cy.due, firstReminder: f ? f.day : null, daysBefore: f ? daysBetween(f.day, cy.due) : null,
         onSchedule: tracked ? !!f && f.day <= firstRun : null, reminders: cy.reminders.length, held: cy.held.length,
+        level: cy.escalations.reduce((m, e) => Math.max(m, e.level), 1),
         rotatedOn: cy.rotatedOn, daysEarly: cy.rotatedOn ? daysBetween(cy.rotatedOn, cy.due) : null,
         daysOverdue: cy.rotatedOn ? null : daysBetween(cy.due, today)
       });
@@ -1765,7 +1874,9 @@ function buildDigest(c, v, now, by) {
     teamEmails: Object.values(c.people).map(p => p.email).filter(Boolean),
     // spec 5.11: new data goes into a new key, every field above stays as it was
     metrics: metrics(c, v, now),
-    rotationReminders: rotationReminders(c, v, now)
+    rotationReminders: rotationReminders(c, v, now),
+    // escalation of overdue passwords: its own key and its own flow, so the weekly reminder stays as it was
+    rotationEscalation: rotationEscalation(c, v, now)
   };
 }
 
@@ -1803,7 +1914,10 @@ const builtIn = id => ([ADMIN_ROLE, IMPORTER_ROLE].includes(id) ? `the ${id} rol
 const CONFIG_COMMANDS = {
   workspace_initialized: () => null,
   settings_set: (p) => (!p.key ? 'settings key is required'
-    : p.key === 'reminderTestRecipient' && String(p.value == null ? \'' : p.value).trim() && !EMAIL_RE.test(String(p.value).trim()) ? 'the test address must be one e-mail address' : null),
+    : p.key === 'reminderTestRecipient' && String(p.value == null ? \'' : p.value).trim() && !EMAIL_RE.test(String(p.value).trim()) ? 'the test address must be one e-mail address'
+    : p.key === 'reminderHeadOfTeam' && list(p.value).some(x => !EMAIL_RE.test(x)) ? 'the head of team must be an e-mail address'
+    : (p.key === 'reminderEscalation' || p.key === 'reminderSendNow') && !['on', 'off'].includes(p.value) ? 'choose on or off'
+    : p.key === 'reminderLevel3Days' && !(Number(p.value) >= 1) ? 'level 3 needs at least 1 day' : null),
   workflow_upsert: (p) => { const r = defineWorkflow(p); return r.ok ? null : r.errors.join('; '); },
   source_upsert: (p) => (!p.id || !p.name ? 'source needs an id and a name' : null),
   source_remove: (p) => (!p.id ? 'source id is required' : null),
@@ -1844,16 +1958,16 @@ function execute(state, actor, command, { now, newId, setup } = {}) {
   const c = (state || {}).cfg, view = (state || {}).view;
   const cmd = command || {}, who = actor || {};
   const type = cmd.type;
-  const event = payload => ({ id: newId(), type: ({ comment: 'note_added', assign: 'item_assigned', decide: 'decision_recorded', send_to_flow: 'approval_requested' })[type] || type, at: now, by: who.name || 'unknown', payload });
+  const event = payload => ({ id: newId(), type: ({ comment: 'note_added', assign: 'item_assigned', decide: 'decision_recorded', send_to_flow: 'approval_requested', remind_now: 'reminder_requested' })[type] || type, at: now, by: who.name || 'unknown', payload });
   const item = () => (view && view.byKey ? view.byKey.get(cmd.itemKey) : null) || null;
   const config = Object.prototype.hasOwnProperty.call(CONFIG_COMMANDS, type);
-  if (!config && !['decide', 'comment', 'assign', 'send_to_flow', 'import'].includes(type)) return fail('unknown command: ' + type);
+  if (!config && !['decide', 'comment', 'assign', 'send_to_flow', 'remind_now', 'import'].includes(type)) return fail('unknown command: ' + type);
 
   // agents and flows never decide or configure, whatever else is true
   if ((type === 'decide' || config) && who.kind && who.kind !== 'person') return fail(who.kind === 'agent' ? AGENT_ERROR : 'flows may not decide or configure');
 
   // assign, send_to_flow and import are for people only (comment stays open to agents)
-  if (['assign', 'send_to_flow', 'import'].includes(type) && who.kind && who.kind !== 'person') return fail('only people may do this');
+  if (['assign', 'send_to_flow', 'remind_now', 'import'].includes(type) && who.kind && who.kind !== 'person') return fail('only people may do this');
 
   if (config) {
     if (!mayConfigure(c, who, now, setup)) return fail(NOT_ADMIN);
@@ -1899,6 +2013,28 @@ function execute(state, actor, command, { now, newId, setup } = {}) {
       itemKey: it.key, requestId: it.requestId || \'', account: it.accountName, platform: it.platform || \'', requestType: it.requestType || \'',
       requestedFor: it.requestedFor || \'', requestedBy: it.requestedBy || \'', requestedAt: it.requestedAt || \'', ageDays: it.age,
       approverRoles: it.roles.map(r => r.name), approverEmails: emails, requiredApprovals: requiredOf(c, it.workflowId || 'access-approvals', 'decide', it.defVersion), sourceName: it.sourceName
+    })] };
+  }
+
+  // A reminder by hand for one rotation account: admins and Importers, when the team switched it on (the flow that
+  // sends it has to exist). The event carries everything the flow needs, so it reads no other file. With the test
+  // address set, the mail goes there only (fail closed, as in the weekly reminders).
+  if (type === 'remind_now') {
+    if (it.kind !== 'rotation') return fail('reminders are for password rotations');
+    if (c.settings.reminderSendNow !== 'on') return fail('sending a reminder by hand is switched off (Settings \u203a Rotation reminders)');
+    const person = who.id ? c.people[who.id] : null;
+    if (!setup && c.admin.via !== 'demo' && !(mayConfigure(c, who, now, setup) || (person && isImporter(c, person.email, now)))) return fail('only admins and Importers may send a reminder by hand');
+    if (!it.due) return fail('this account has no due date');
+    const mails = x => [...new Set(list(x).map(normEmail).filter(Boolean))];
+    let to = mails(cmd.to), cc = mails(cmd.cc).filter(x => !to.includes(x));
+    if (!to.length) return fail('choose who gets the reminder');
+    if ([...to, ...cc].some(x => !EMAIL_RE.test(x))) return fail('every recipient must be an e-mail address');
+    const testRecipient = String(c.settings.reminderTestRecipient == null ? \'' : c.settings.reminderTestRecipient).trim(), test = !!testRecipient;
+    const wouldGoTo = test ? to.join(', ') + (cc.length ? ' \u00b7 cc ' + cc.join(', ') : \'') : \'';
+    if (test) { if (!EMAIL_RE.test(testRecipient)) return fail('the test address is not one e-mail address'); to = [testRecipient]; cc = []; }
+    return { events: [event({
+      itemKey: it.key, itemKeys: [it.key], to, cc, note: String(cmd.note == null ? \'' : cmd.note).trim().slice(0, 500), test, wouldGoTo, requestedBy: who.name || 'unknown',
+      accounts: [{ key: it.key, account: it.accountName, platform: it.platform || \'', safe: String(it.safe || \'').trim() || null, nextDue: it.due, status: String(it.status == null ? \'' : it.status).trim() }]
     })] };
   }
 
@@ -2444,7 +2580,7 @@ const BUNDLED_WORKFLOWS = [
     }
   }
 ];  // filled by scripts/build_app.py from workflows/*.json
-const ui = { tab: 'home', f: {}, sort: {}, drawer: null, showAll: false, sheet: 0, rejecting: null, pending: null, more: false, navMore: false, cycle: null, rows: [], tlOpen: null, acctMore: false };
+const ui = { tab: 'home', f: {}, sort: {}, drawer: null, showAll: false, sheet: 0, rejecting: null, pending: null, more: false, navMore: false, cycle: null, rows: [], tlOpen: null, acctMore: false, send: null, sel: new Set() };
 
 const me = () => cfg && cfg.people[localStorage.getItem('aa_me') || \''] || null;
 
@@ -2829,7 +2965,7 @@ function rcptSuggestHTML(pk) {
   st.hl = Math.min(st.hl, Math.max(st.hits.length - 1, 0));
   if (!st.hits.length) return '<div class="suggest"><div class="sg muted">No match in the people lists. Type a full e-mail address.</div></div>';
   const anyGroup = st.hits.some(e => e.group);
-  return `<div class="suggest">${st.hits.map((e, n) => (anyGroup && n === 0 ? '<div class="sgh">Groups</div>' : anyGroup && !e.group && st.hits[n - 1].group ? '<div class="sgh">People</div>' : \'') + `<div class="sg ${n === st.hl ? 'hl' : \''}" data-action="${pk.groups ? 'rcptPick' : 'grpPick'}" data-i="${n}">`
+  return `<div class="suggest">${st.hits.map((e, n) => (anyGroup && n === 0 ? '<div class="sgh">Groups</div>' : anyGroup && !e.group && st.hits[n - 1].group ? '<div class="sgh">People</div>' : \'') + `<div class="sg ${n === st.hl ? 'hl' : \''}" data-action="${pk.act || (pk.groups ? 'rcptPick' : 'grpPick')}" data-i="${n}">`
     + (e.from === 'typed' ? `<span class="av box">@</span><span><div class="n">Use \u201c${esc(e.email)}\u201d</div><div class="e">not in any list yet</div></span>`
       : e.group ? `<span class="av">\U0001f465</span><span><div class="n">${esc(e.name)}</div></span><span class="why">${esc(rcptMeta(e))}</span>`
       : `${avatar(e)}<span><div class="n">${esc(e.name)}</div><div class="e">${esc(e.email)}</div></span><span class="why">${esc(rcptMeta(e))}</span>`) + '</div>').join(\'')}</div>`;
@@ -3088,9 +3224,10 @@ function describeEvent(e) {
     case 'sign_in_check': return `opened the tool in a new browser (sign-in check)`;
     case 'approval_requested': return `sent ${what} to approvers (${(p.approverEmails || []).join(', ')})`;
     case 'approval_completed': return `${p.outcome === 'approved' ? 'approved' : 'rejected'} ${what} via Power Automate \u2014 ${(p.responses || []).map(r => (r.name || r.email) + ': ' + r.response).join('; ')}`;
+    case 'reminder_requested': return `asked for a reminder by hand to ${list(p.to).join(', ') || '\u2014'}${p.test ? ' (test)' : \''}`;
     case 'reminder_sent': {
       const n = list(p.itemKeys).length, ac = `${n} account${n === 1 ? \'' : 's'}`, to = list(p.to).join(', ');
-      return p.kind === 'test' ? `Test mail to ${to}` : p.kind === 'person' ? `Reminder sent to ${to} (${ac})` : p.kind === 'no-recipient' ? `Reminder sent to the team mailbox, no person found (${ac})`
+      return p.kind === 'test' ? `Test mail to ${to}` : p.kind === 'escalation' ? `Escalation level ${p.level || 2} sent to ${to} (${ac})` : p.kind === 'manual' ? `Reminder by hand sent to ${to}` : p.kind === 'person' ? `Reminder sent to ${to} (${ac})` : p.kind === 'no-recipient' ? `Reminder sent to the team mailbox, no person found (${ac})`
         : p.kind === 'team' ? `Reminder sent to the team mailbox (${ac})` : p.kind === 'held' ? 'Reminders held: exports too old' : `Reminder event (${p.kind == null ? 'unknown' : p.kind})`;
     }
     case 'settings_set': return `changed setting ${p.key} to ${typeof p.value === 'object' ? JSON.stringify(p.value) : p.value}`;
@@ -3209,6 +3346,14 @@ function vGeneral() {
         <label for="s-rrule">Recipient rule</label><div><select id="s-rrule" data-setting="reminderRule">${[['off', 'Off'], ['modifier', 'Last modifier'], ['owner', 'Owner (from the object name)'], ['both', 'Both, last modifier first']].map(([k, l]) => `<option value="${k}" ${(s.reminderRule || 'off') === k ? 'selected' : \''}>${l}</option>`).join(\'')}</select><div class="hint">Looks the person up in the HR directory when the account has no hand-set or listed recipient.</div></div>
         <label for="s-rmail">Team mailbox</label><div><input id="s-rmail" type="text" style="width:100%" value="${esc(s.reminderTeamMailbox || \'')}" data-setting="reminderTeamMailbox" placeholder="e.g. team@example.com"><div class="hint">Team mailbox only: one weekly mail goes here, grouped by safe. Per person: in CC on every person's mail, and it gets the mail for accounts without a person. Several addresses: separate with commas.</div></div>
         <label for="s-rtest">Send all reminders to (test)</label><div><input id="s-rtest" type="text" style="width:100%" value="${esc(s.reminderTestRecipient || \'')}" data-setting="reminderTestRecipient" placeholder="e.g. you@example.com"><div class="hint">While set, every reminder goes only to this address, marked [TEST].</div></div>
+      </div>
+    </div>
+  <div class="card"><h2>Escalation and reminders by hand <small>each needs its own flow: power-automate/rotation-escalation-flow.md</small></h2>
+      <div class="form">
+        <label for="s-resc">Escalate overdue passwords</label><div><select id="s-resc" data-setting="reminderEscalation"><option value="off" ${s.reminderEscalation === 'on' ? \'' : 'selected'}>Off</option><option value="on" ${s.reminderEscalation === 'on' ? 'selected' : \''}>On</option></select><div class="hint">Level 2, once a password is overdue: the line manager of the responsible person gets a mail (per-person recipients and the HR directory). Level 3: the head of team.</div></div>
+        <label for="s-rhead">Head of team (level 3)</label><div><input id="s-rhead" type="text" style="width:100%" value="${esc(s.reminderHeadOfTeam || \'')}" data-setting="reminderHeadOfTeam" placeholder="e.g. head@example.com"><div class="hint">Empty: no level 3.</div></div>
+        <label for="s-rl3">Level 3 from (days overdue)</label><input id="s-rl3" type="number" min="1" value="${esc(s.reminderLevel3Days)}" data-setting="reminderLevel3Days">
+        <label for="s-rnow">Send a reminder by hand</label><div><select id="s-rnow" data-setting="reminderSendNow"><option value="off" ${s.reminderSendNow === 'on' ? \'' : 'selected'}>Off</option><option value="on" ${s.reminderSendNow === 'on' ? 'selected' : \''}>On</option></select><div class="hint">Admins and Importers get \u201cSend reminder now\u201d on an account. Switch it on once the flow \u201crotation reminder by hand\u201d runs; without the flow nothing is sent.</div></div>
       </div>
     </div>
   <div class="actions" style="display:flex;justify-content:flex-end;margin-top:.75rem"><button class="btn primary" data-action="saveSettings">Save settings</button></div>`;
@@ -3367,7 +3512,7 @@ function importNote(it) {
   if (!latest || !bs.length || (cfg.importTrust[latest.id] || {}).status === 'verified') return \'';
   return `<div class="note">The import this request comes from: ${pills(bs)}<div class="meta">Decisions are judged only against confirmed imports.</div></div>`;
 }
-function closeDrawer() { ui.drawer = null; ui.rcpt = null; ui.cycle = null; $('#drawer').classList.remove('open'); markOpenRow(); }
+function closeDrawer() { ui.drawer = null; ui.rcpt = null; ui.cycle = null; ui.send = null; $('#drawer').classList.remove('open'); markOpenRow(); }
 
 /* ---------- modal ---------- */
 let modalResolve = null;
@@ -3522,6 +3667,8 @@ async function saveSettings() {
     else if (k === 'reminderRecipients') v = v === 'person' ? 'person' : 'team';
     else if (k === 'reminderRule') v = ['modifier', 'owner', 'both'].includes(v) ? v : 'off';
     else if (k === 'reminderTestRecipient') { v = String(v).trim(); if (v && !EMAIL_RE.test(v)) { badTest = true; return; } }
+    else if (k === 'reminderEscalation' || k === 'reminderSendNow') v = v === 'on' ? 'on' : 'off';
+    else if (k === 'reminderHeadOfTeam') { v = String(v).trim(); if (list(v).some(x => !EMAIL_RE.test(x))) { badTest = true; return; } }
     else if (k === 'baselineDaysToDecision') { if (String(v).trim() === \'') v = null; else { v = Number(v); if (!(v >= 0)) return; } }
     else { v = Number(v); if (!(v > 0)) return; }
     const cur = k === 'approvalMode' ? approvalModeOf(cfg, AA) : k === 'requiredApprovals' ? requiredOf(cfg, AA, 'decide') : s[k];
@@ -3679,6 +3826,13 @@ document.addEventListener('click', async e => {
       case 'otherCycle': ui.cycle = { key: a.dataset.key, i: +a.dataset.i }; renderDrawer(a.dataset.key); break;
       case 'tlOpen': ui.tlOpen = a.dataset.k; renderDrawer(ui.drawer); break;
       case 'exportRecord': exportRecord(); break;
+      case 'sendNow': openSend(); break;
+      case 'sendCancel': ui.send = null; renderDrawer(ui.drawer); break;
+      case 'sendGo': await sendGo(); break;
+      case 'sendPickto': case 'sendPickcc': { const w = act.slice(8), h = ui.send['pk' + w].hits[+a.dataset.i]; if (h) sendAdd(w, h); break; }
+      case 'sendRemove': sendRemove(a.dataset.w, a.dataset.k); break;
+      case 'bulkSend': await bulkSend(); break;
+      case 'bulkClear': ui.sel = new Set(); renderView(); break;
       case 'goto': {
         await flushPending();
         ui.tab = a.dataset.tab; ui.f[ui.tab] = {};
@@ -3686,7 +3840,7 @@ document.addEventListener('click', async e => {
         if (pr.startsWith('b:')) ui.f[ui.tab].b = pr.slice(2);
         closeDrawer(); refresh(); window.scrollTo(0, 0); break;
       }
-      case 'open': ui.cycle = null; renderDrawer(a.dataset.key); break;
+      case 'open': ui.cycle = null; ui.send = null; renderDrawer(a.dataset.key); break;
       case 'closeDrawer': closeDrawer(); break;
       case 'rcptPick': { const h = ui.rcpt.hits[+a.dataset.i]; if (h) await rcptAdd(h); break; }
       case 'rcptRemove': await rcptSave(rcptCurrent().filter(x => (a.dataset.group ? x.group !== a.dataset.group : x.email !== a.dataset.email))); break;
@@ -3824,6 +3978,8 @@ document.addEventListener('change', async e => {
   if (ch === 'me') { if (t.value) localStorage.setItem('aa_me', t.value); else localStorage.removeItem('aa_me'); refresh(); return; }
   if (ch === 'who') { ui.who = t.value; renderView(); return; }
   if (ch === 'showAll') { ui.showAll = t.checked; renderView(); return; }
+  if (ch === 'sel') { ui.sel = ui.sel || new Set(); if (t.checked) ui.sel.add(t.dataset.key); else ui.sel.delete(t.dataset.key); renderView(); return; }
+  if (ch === 'selAll') { ui.sel = new Set(t.checked ? overviewRows().filter(i => i.due).map(i => i.key) : []); renderView(); return; }
   if (ch === 'assign') { if (!(await run({ type: 'assign', itemKey: ui.drawer, personId: t.value })).error) toast('Assignment saved'); return; }
   if (t.dataset.filter) return;
   if (t.id === 'fileIn' && t.files[0]) { startImport(t.files[0]); t.value = \''; return; }
@@ -3864,7 +4020,7 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'Enter') { e.preventDefault(); palGo(pal.sel); }
     return;
   }
-  if (e.key === 'Escape') { if ($('#overlay').classList.contains('open')) { closeModal(false); wiz = null; } else if (ui.rejecting) { ui.rejecting = null; refresh(); } else closeDrawer(); }
+  if (e.key === 'Escape') { if ($('#overlay').classList.contains('open')) { closeModal(false); wiz = null; } else if (ui.rejecting) { ui.rejecting = null; refresh(); } else if (ui.send) { ui.send = null; renderDrawer(ui.drawer); } else closeDrawer(); }
   // with a record open, the arrow keys walk through the list behind it
   else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && ui.drawer && !$('#overlay').classList.contains('open') && !/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && stepRecord(e.key === 'ArrowDown' ? 1 : -1)) e.preventDefault();
 });
@@ -4110,26 +4266,33 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 // "7 Dec", with the year when it is not this year; wd: "Mon 14 Dec"
 const fmtDay = (s, wd) => { if (!s) return '\u2014'; const d = toDate(s); return (wd ? WEEKDAYS[d.getDay()] + ' ' : \'') + d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }); };
 // an address of the send log as a name, where the tool knows one
-const mailNames = () => memo('names', () => { const m = new Map(); pickerPeople(cfg, view).forEach(p => { if (p.email) m.set(normEmail(p.email), p.name || p.email); }); list(cfg.settings.reminderTeamMailbox).forEach(e => m.set(normEmail(e), 'Team mailbox')); return m; });
+const mailNames = () => memo('names', () => { const m = new Map(); pickerPeople(cfg, view).forEach(p => { if (p.email) m.set(normEmail(p.email), p.name || p.email); }); escalationSettings(cfg).headOfTeam.forEach(e => { if (!m.has(e)) m.set(e, 'Head of team'); }); list(cfg.settings.reminderTeamMailbox).forEach(e => m.set(normEmail(e), 'Team mailbox')); return m; });
 const mailName = e => mailNames().get(normEmail(e)) || e;
 const sentTo = r => `to ${esc(r.to.map(mailName).join(', ') || '\u2014')}${r.cc.length ? ' \u00b7 copy ' + esc(r.cc.map(mailName).join(', ')) : \''}`;
 // the person who answers for the account (what per-person mode resolves to), and who the next mail goes to
 const respOf = it => { const r = resolveRecipients(cfg, view, it); return r.to.length ? r.to.map(p => p.name || p.email).join(', ') : 'Team mailbox'; };
 const remindedWho = it => (remNow().mode === 'person' && resolveRecipients(cfg, view, it).to.length ? respOf(it) : 'the team mailbox');
 const nextOf = it => nextReminder(cfg, it, cyclesOf(it), new Date(), remNow().freshUntil);
-const nextText = (it, nx) => `${nx.first ? 'first reminder' : 'reminder ' + nx.n} to ${remindedWho(it)}`;
+// escalation: the highest level a due date reached, and the level the next run would have
+const levelOfCycle = cy => (cy ? cy.escalations.reduce((m, e) => Math.max(m, e.level), 1) : 1);
+const hasManager = it => resolveRecipients(cfg, view, it).to.some(p => !!lineManagerOf(view, p.email));
+const nextLevel = (it, nx) => escalationLevel(cfg, daysBetween(it.due, nx.date), hasManager(it));
+const nextText = (it, nx) => {
+  const c = cyclesOf(it), had = levelOfCycle(c[c.length - 1]), lv = nextLevel(it, nx);
+  return `${nx.first ? 'first reminder' : 'reminder ' + nx.n} to ${remindedWho(it)}` + (lv > had ? ` \u00b7 level ${lv}: adds ${lv === 3 ? 'the head of team' : 'the line manager'}` : lv > 1 ? ` \u00b7 level ${lv}` : \'');
+};
 const DUE_NOW = ['overdue', 'week', 'month'];
-const rotStage = it => { const c = cyclesOf(it), cy = c[c.length - 1]; return cy && cy.reminders.length ? 'reminded' : DUE_NOW.includes(it.bucket) ? 'none' : \''; };
+const rotStage = it => { const c = cyclesOf(it), cy = c[c.length - 1]; return cy && cy.escalations.length ? 'esc' : cy && cy.reminders.length ? 'reminded' : DUE_NOW.includes(it.bucket) ? 'none' : \''; };
 // the reminders of one due date as dots; the bar marks the due date, a ring a reminder sent by hand
 function dotsOf(cy) {
   let out = \'', passed = false;
-  cy.reminders.forEach(r => { if (!passed && cy.due && r.day > cy.due) { out += '<i class="due" title="Due date"></i>'; passed = true; } out += `<i class="${r.byHand ? 'h' : \''}" title="${esc(fmtDay(r.day) + ' \u00b7 ' + r.to.map(mailName).join(', '))}"></i>`; });
+  cy.reminders.forEach(r => { if (!passed && cy.due && r.day > cy.due) { out += '<i class="due" title="Due date"></i>'; passed = true; } const lv = cy.escalations.filter(e => e.day === r.day).reduce((m, e) => Math.max(m, e.level), 1); out += `<i class="${r.byHand ? 'h' : lv > 1 ? 'l' + lv : \''}" title="${esc(fmtDay(r.day) + ' \u00b7 ' + r.to.map(mailName).join(', '))}"></i>`; });
   return `<span class="dots">${out}</span>`;
 }
 
 /* ---------- the filter bar, in the top bar ---------- */
 const ROT_VIEWS = { attention: i => DUE_NOW.includes(i.bucket), overdue: i => i.bucket === 'overdue', due: i => i.bucket === 'week' || i.bucket === 'month', all: () => true };
-const REM_STAGES = [['none', 'Not reminded yet'], ['reminded', 'Reminded']];
+const REM_STAGES = [['none', 'Not reminded yet'], ['reminded', 'Reminded'], ['esc', 'Escalated']];
 const PERIODS = [['quarter', 'This quarter'], ['last', 'Last quarter'], ['year', 'This year']];
 const rotView = () => (ROT_VIEWS[fval('home', 'view')] ? fval('home', 'view') : 'attention');
 const overviewShown = () => ui.tab === 'home' && view.rotations.length > 0;
@@ -4160,6 +4323,8 @@ function renderFbar() {
 function vOverview() {
   const rot = view.rotations, s = cfg.settings, over = rot.filter(ROT_VIEWS.overdue).length, due = rot.filter(ROT_VIEWS.due).length, rows = overviewRows(), rr = remNow();
   ui.rows = rows.map(i => ({ key: i.key }));
+  const pick = maySendNow(), sel = ui.sel || new Set(), picked = rows.filter(i => sel.has(i.key));
+  const anyEsc = escalationSettings(cfg).on || rows.some(i => levelOfCycle(cyclesOf(i)[cyclesOf(i).length - 1]) > 1);
   const title = over || due ? [over ? `${plural(over, 'password')} ${over === 1 ? 'is' : 'are'} overdue` : \'', due ? `${over ? due + ' more' : plural(due, 'password')} ${due === 1 ? 'is' : 'are'} due within ${s.dueSoonDays} days` : \''].filter(Boolean).join(', ')
     : `No password is due within ${s.dueSoonDays} days`;
   const latest = view.sources.filter(x => x.src.kind === 'rotation' && x.latest).map(x => x.latest.importedAt).sort().pop();
@@ -4175,13 +4340,14 @@ function vOverview() {
     <p class="subtitle">Where every password stands today \u00b7 ${plural(rot.length, 'account')}${latest ? ' \u00b7 last export ' + ago(latest) : \''}</p>
     <div class="auto ${staleNow || heldNext ? 'hold' : \''}"><span>${auto}${cfg.reminders.length ? \'' : ' No reminder is on record yet: the weekly flow has to be set up once.'}</span></div>
     <div class="tools"><span>${plural(rows.length, 'account')}${rows.length !== rot.length ? ' of ' + rot.length : \''} \u00b7 click a row for its record</span>
-      <span class="legend"><span><span class="dots"><i></i></span>reminder</span><span><span class="dots"><i class="due"></i></span>due date</span></span></div>
-    <div class="card wide">${rows.length ? `<table class="rot"><thead><tr><th>Account</th><th>Password due</th><th>Reminders</th><th>Last reminder</th><th>Next step</th></tr></thead><tbody>
+      <span class="legend"><span><span class="dots"><i></i></span>reminder</span>${anyEsc ? '<span><span class="dots"><i class="l2"></i></span>line manager written to</span><span><span class="dots"><i class="l3"></i></span>head of team written to</span>' : \''}${pick ? '<span><span class="dots"><i class="h"></i></span>sent by hand</span>' : \''}<span><span class="dots"><i class="due"></i></span>due date</span></span></div>
+    ${pick && picked.length ? `<div class="selbar"><span><b>${plural(picked.length, 'account')} selected</b></span><span><button class="btn primary sm" data-action="bulkSend">Send reminder now</button> <button class="btn sm" data-action="bulkClear">Clear</button></span></div>` : \''}
+    <div class="card wide">${rows.length ? `<table class="rot"><thead><tr>${pick ? `<th class="ck"><input type="checkbox" data-change="selAll" aria-label="Select all shown" ${picked.length && picked.length === rows.filter(i => i.due).length ? 'checked' : \''}></th>` : \''}<th>Account</th><th>Password due</th><th>Reminders</th><th>Last reminder</th><th>Next step</th></tr></thead><tbody>
       ${rows.map(i => { const c = cyclesOf(i), cy = c[c.length - 1], r = cy ? cy.reminders : [], last = r[r.length - 1], nx = nextOf(i);
-        return `<tr class="click" data-action="open" data-key="${esc(i.key)}">
+        return `<tr class="click" data-action="open" data-key="${esc(i.key)}">${pick ? `<td class="ck" data-action="noop">${i.due ? `<input type="checkbox" data-change="sel" data-key="${esc(i.key)}" aria-label="Select ${esc(i.accountName)}" ${sel.has(i.key) ? 'checked' : \''}>` : \''}</td>` : \''}
           <td data-col="account"><b>${esc(i.accountName)}</b><small>${esc([i.platform, i.safe].filter(Boolean).join(' \u00b7 ') || '\u2014')}</small></td>
           <td data-col="due">${bucketPill(i.bucket, i.daysLeft)}<small>${i.due ? 'due ' + fmtDay(i.due) : 'no date in the export'}</small></td>
-          <td data-col="reminders">${r.length ? dotsOf(cy) : \''}<small>${r.length || (DUE_NOW.includes(i.bucket) ? 'not reminded yet' : '\u2014')}</small></td>
+          <td data-col="reminders">${r.length ? dotsOf(cy) : \''}<small>${r.length ? r.length + (levelOfCycle(cy) > 1 ? ' \u00b7 level ' + levelOfCycle(cy) : \'') : DUE_NOW.includes(i.bucket) ? 'not reminded yet' : '\u2014'}</small></td>
           <td data-col="last">${last ? fmtDay(last.day) + `<small>${sentTo(last)}</small>` : '\u2014'}</td>
           <td data-col="next">${nx ? fmtDay(nx.date, true) + `<small>${esc(nextText(i, nx))}${nx.held ? ' \u00b7 on hold without a fresh export' : \''}</small>` : '\u2014'}</td></tr>`; }).join(\'')}
       </tbody></table>` : `<div class="empty">No account matches. <button class="btn link" data-action="resetFilters" data-tab="home">Show all accounts</button></div>`}</div>`;
@@ -4204,19 +4370,19 @@ function vReport() {
   ui.rows = rows.map(r => ({ key: r.key, cycle: r.cycle }));
   const early = rows.filter(r => r.daysEarly != null && r.daysEarly >= 0).length, sent = rows.reduce((n, r) => n + r.reminders, 0);
   const judged = rows.filter(r => r.onSchedule !== null), ok = judged.filter(r => r.onSchedule).length, held = rows.filter(r => r.held).length;
-  const num = (v, l) => `<div><b>${v}</b>${l}</div>`;
+  const num = (v, l) => `<div><b>${v}</b>${l}</div>`, lvCol = escalationSettings(cfg).on || rows.some(r => r.level > 1), escal = rows.filter(r => r.level > 1).length;
   return `<h1 class="page-title">Audit report \u00b7 ${fmtDay(from)} to ${fmtDate(to)}</h1>
     <p class="subtitle">Every password that came due in this period, also the ones rotated long ago, and what was done about each. One row per due date.</p>
-    <div class="nums">${num(rows.length, rows.length === 1 ? 'password came due' : 'passwords came due')}${num(early, 'rotated before the due date')}${num(sent, sent === 1 ? 'reminder sent' : 'reminders sent')}${num(`${ok} of ${judged.length}`, `reminded with the first weekly run inside ${lead} days`)}</div>
+    <div class="nums">${num(rows.length, rows.length === 1 ? 'password came due' : 'passwords came due')}${num(early, 'rotated before the due date')}${num(sent, (sent === 1 ? 'reminder sent' : 'reminders sent') + (escal ? `, ${escal} due ${escal === 1 ? 'date' : 'dates'} escalated` : \''))}${num(`${ok} of ${judged.length}`, `reminded with the first weekly run inside ${lead} days`)}</div>
     ${rows.length - judged.length ? `<p class="subtitle">${plural(rows.length - judged.length, 'due date')} ${rows.length - judged.length === 1 ? 'is' : 'are'} not judged: the tool did not hold the account yet when its first reminder was due.</p>` : \''}
     ${held ? `<p class="subtitle">For ${plural(held, 'due date')} the reminders were held for at least one week because the export was too old.</p>` : \''}
-    <div class="card wide">${rows.length ? `<table class="rot"><thead><tr><th>Account</th><th>Due</th><th>First reminder</th><th>Reminders</th><th>Rotated</th><th>Result</th></tr></thead><tbody>
+    <div class="card wide">${rows.length ? `<table class="rot"><thead><tr><th>Account</th><th>Due</th><th>First reminder</th><th>Reminders</th>${lvCol ? '<th>Highest level</th>' : \''}<th>Rotated</th><th>Result</th></tr></thead><tbody>
       ${rows.map(r => { const cy = cyclesOf(r.it)[r.cycle];
         return `<tr class="click" data-action="openCycle" data-key="${esc(r.key)}" data-cycle="${r.cycle}">
           <td data-col="account"><b>${esc(r.it.accountName)}</b><small>${esc([r.it.platform, r.it.safe].filter(Boolean).join(' \u00b7 ') || '\u2014')}</small></td>
           <td data-col="due">${fmtDay(r.due)}</td>
           <td data-col="first">${r.firstReminder ? fmtDay(r.firstReminder) + `<small>${r.daysBefore >= 0 ? r.daysBefore + ' days before' : -r.daysBefore + ' days after the due date'}${r.held ? ' \u00b7 held ' + plural(r.held, 'week') : \''}</small>` : '\u2014'}</td>
-          <td data-col="reminders">${r.reminders ? dotsOf(cy) : \''}<small>${r.reminders}</small></td>
+          <td data-col="reminders">${r.reminders ? dotsOf(cy) : \''}<small>${r.reminders}</small></td>${lvCol ? `<td data-col="level">${r.level > 1 ? r.level : '\u2014'}</td>` : \''}
           <td data-col="rotated">${r.rotatedOn ? fmtDay(r.rotatedOn) : '\u2014'}</td><td data-col="result">${resultPill(r)}</td></tr>`; }).join(\'')}
       </tbody></table>` : `<div class="empty">${view.rotations.length ? 'No password came due in this period.' : 'No rotation data imported yet.'}</div>`}</div>`;
 }
@@ -4226,7 +4392,13 @@ function vReport() {
 function recordEvents(it, ci) {
   const cycles = cyclesOf(it), cy = cycles[ci], ev = [], today = isoDate(new Date());
   if (!cy) return ev;
-  cy.reminders.forEach((r, n) => ev.push({ at: r.at, day: r.day, kind: 'reminder', n: n + 1, what: r.byHand ? 'Reminder sent by hand' : 'Reminder ' + (n + 1), to: r.to, cc: r.cc, html: `<b>${r.byHand ? 'Reminder sent by hand' : 'Reminder ' + (n + 1)}</b> ${sentTo(r)}${n === 0 && cy.due ? `<small>${daysBetween(r.day, cy.due) >= 0 ? daysBetween(r.day, cy.due) + ' days before the due date' : 'after the due date'}</small>` : \''}` }));
+  let n = 0;
+  cy.reminders.forEach(r => {
+    if (r.byHand) { ev.push({ at: r.at, day: r.day, kind: 'hand', cls: 'hand', what: 'Reminder sent by hand' + (r.by ? ' (' + r.by + ')' : \'') + (r.note ? ': ' + r.note : \''), to: r.to, cc: r.cc, html: `<b>Reminder sent by hand</b>${r.by ? ' by ' + esc(r.by) : \''} ${sentTo(r)}${r.note ? `<small>\u201c${esc(r.note)}\u201d</small>` : \''}` }); return; }
+    n++; ev.push({ at: r.at, day: r.day, kind: 'reminder', n, what: 'Reminder ' + n, to: r.to, cc: r.cc, html: `<b>Reminder ${n}</b> ${sentTo(r)}${n === 1 && cy.due ? `<small>${daysBetween(r.day, cy.due) >= 0 ? daysBetween(r.day, cy.due) + ' days before the due date' : 'after the due date'}</small>` : \''}` });
+  });
+  cy.escalations.forEach(e => ev.push({ at: e.at, day: e.day, kind: 'esc', cls: 'esc l' + e.level, what: 'Escalation level ' + e.level, to: e.to, cc: e.cc, html: `<b>Escalation \u00b7 level ${e.level}</b> ${sentTo(e)}<small>${e.level === 3 ? 'head of team' : 'line manager of the responsible person'}</small>` }));
+  cy.requests.forEach(q => ev.push({ at: q.at, day: q.day, kind: 'request', cls: 'hand', what: 'Reminder asked for by hand (' + q.by + '), not reported as sent yet', to: q.to, cc: q.cc, html: `<b>Reminder asked for</b> by ${esc(q.by)} ${sentTo(q)}<small>${q.test ? 'test \u00b7 ' : \''}handed to Power Automate; it shows here as sent once the flow has run${q.note ? ' \u00b7 \u201c' + esc(q.note) + '\u201d' : \''}</small>` }));
   cy.held.forEach(d => ev.push({ at: d + 'T00:00:01', day: d, kind: 'held', cls: 'late', what: 'Reminders held: the export was too old', html: '<b>Reminders held</b> this week<small>the export was too old</small>' }));
   if (cy.due && cy.due <= today && (!cy.rotatedOn || cy.rotatedOn > cy.due)) ev.push({ at: cy.due + 'T23:59:59', day: cy.due, kind: 'due', cls: 'late', what: 'Due date passed', html: '<b>Due date passed</b>' });
   (it.notes || []).filter(n => { const at = isoTime(n.at), i = cycles.findIndex(x => !x.seenAt || at < x.seenAt); return (i < 0 ? cycles.length - 1 : i) === ci; })
@@ -4255,11 +4427,12 @@ function rotationPanel(it, factsHTML, people, hist) {
   const pos = (ui.rows || []).findIndex(r => r.key === it.key && (r.cycle == null || r.cycle === ci));
   const top = !cy ? \'' : isCur ? `<div class="p-next"><span>${bucketPill(it.bucket, it.daysLeft)} <span class="muted small">${it.due ? 'due ' + fmtDate(it.due) : 'no due date in the export'}</span></span>
       <span class="big">${nx ? `Next: ${fmtDay(nx.date, true)} \u00b7 ${esc(nextText(it, nx))}` : 'No reminders: the export has no due date for this account'}</span>
-      ${nx && nx.held ? '<span class="muted small">On hold unless a fresh export is imported before then.</span>' : \''}</div>`
+      ${nx && nx.held ? '<span class="muted small">On hold unless a fresh export is imported before then.</span>' : \''}
+      ${maySendNow() && it.due ? '<div><button class="btn primary" data-action="sendNow">Send reminder now</button></div>' : \''}</div>`
     : `<div class="p-next"><span><span class="pill p-grey">closed</span> <span class="muted small">due ${fmtDate(cy.due)} \u00b7 rotated ${fmtDate(cy.rotatedOn)}</span></span>
       <span class="big">This password was rotated ${daysBetween(cy.rotatedOn, cy.due) >= 0 ? daysBetween(cy.rotatedOn, cy.due) + ' days before' : -daysBetween(cy.rotatedOn, cy.due) + ' days after'} its due date</span></div>`;
   return `<div class="p-head"><h3>${esc(it.accountName)}${it.platform ? ' \u00b7 ' + esc(it.platform) : \''}</h3><p class="muted small">${esc([it.safe, owner ? 'owner ' + owner : \''].filter(Boolean).join(' \u00b7 ') || KINDS.rotation.single)}</p></div>
-    ${top}
+    ${ui.send && ui.send.key === it.key ? sendSheet(it) : top}
     <div class="sec who">${rcptSection(it, true)}</div>
     <div class="sec"><h4>What was done <small>${cy ? `${plural(cy.reminders.length, 'reminder')} for the password due ${fmtDay(cy.due)}` : \''}</small></h4>
       ${cy ? timelineHTML(it, ci) : '<p class="muted small">Nothing on record yet.</p>'}
@@ -4303,8 +4476,8 @@ function rotationCSV(tab) {
   if (tab === 'home') return [['Account', 'Platform', 'Safe', 'Due', 'Days left', 'Responsible', 'Reminders', 'Last reminder', 'Last reminder to', 'Next step', 'Next step on'], ...overviewRows().map(i => {
     const c = cyclesOf(i), r = c.length ? c[c.length - 1].reminders : [], l = r[r.length - 1], nx = nextOf(i);
     return [i.accountName, i.platform, i.safe, i.due, i.daysLeft, respOf(i), r.length, l ? l.day : \'', l ? l.to.join(', ') : \'', nx ? nextText(i, nx) : \'', nx ? nx.date : \'']; })];
-  return [['Account', 'Platform', 'Safe', 'Due', 'First reminder', 'Days before due', 'Reminders', 'Weeks held', 'Reminded with the first weekly run', 'Rotated', 'Days early (negative: late)', 'Days overdue'], ...reportRows().map(r =>
-    [r.it.accountName, r.it.platform, r.it.safe, r.due, r.firstReminder, r.daysBefore, r.reminders, r.held, r.onSchedule == null ? 'not judged' : r.onSchedule ? 'yes' : 'no', r.rotatedOn, r.daysEarly, r.daysOverdue])];
+  return [['Account', 'Platform', 'Safe', 'Due', 'First reminder', 'Days before due', 'Reminders', 'Highest level', 'Weeks held', 'Reminded with the first weekly run', 'Rotated', 'Days early (negative: late)', 'Days overdue'], ...reportRows().map(r =>
+    [r.it.accountName, r.it.platform, r.it.safe, r.due, r.firstReminder, r.daysBefore, r.reminders, r.level, r.held, r.onSchedule == null ? 'not judged' : r.onSchedule ? 'yes' : 'no', r.rotatedOn, r.daysEarly, r.daysOverdue])];
 }
 
 /* ---------- set-up: the three things that keep the reminders running ---------- */
@@ -4324,6 +4497,75 @@ function vSetup() {
 }
 // remember whether the account details were open (toggle does not bubble: capture)
 document.addEventListener('toggle', e => { if (e.target.classList && e.target.classList.contains('acct-more')) ui.acctMore = e.target.open; }, true);
+
+/* ---------- a reminder by hand: admins and Importers, once the team switched it on ---------- */
+const maySendNow = () => cfg.settings.reminderSendNow === 'on' && (demoMode() ? coordinator() : canConfigure() || canImport());
+const mailEntry = e => ({ name: mailName(e), email: normEmail(e) });
+const entryKey = x => (x.group ? 'g:' + x.group : x.email);
+// groups become their members; one address once
+const entryMails = es => [...new Set(es.flatMap(x => (x.group ? ((cfg.groups[x.group] || {}).members || []).map(m => m.email) : [x.email])).map(normEmail).filter(Boolean))];
+// who a reminder sent now would go to: the responsible people (else the team mailbox), with the copies of today's level
+function sendDefaults(it) {
+  const r = resolveRecipients(cfg, view, it), e = escalationSettings(cfg), team = list(cfg.settings.reminderTeamMailbox).map(normEmail).filter(x => EMAIL_RE.test(x)).map(mailEntry);
+  const to = r.to.length ? r.to.map(p => ({ name: p.name || p.email, email: normEmail(p.email) })) : team;
+  const lv = escalationLevel(cfg, -it.daysLeft, hasManager(it)), cc = [...(r.to.length ? team : []), ...r.cc.map(p => ({ name: p.name || p.email, email: normEmail(p.email) }))];
+  if (lv >= 2) r.to.forEach(p => { const m = lineManagerOf(view, p.email); if (m) cc.push(m); });
+  if (lv >= 3) e.headOfTeam.forEach(x => cc.push(mailEntry(x)));
+  const seen = new Set(to.map(x => x.email));
+  return { to, cc: cc.filter(x => x.email && !seen.has(x.email) && seen.add(x.email)) };
+}
+const sendPicker = w => ({ st: () => ui.send['pk' + w], box: `#send-${w}-suggest`, groups: true, act: 'sendPick' + w, chosen: () => rcptChosen(ui.send[w]),
+  add: async e => sendAdd(w, e), last: async () => { if (ui.send && ui.send[w].length) { ui.send[w].pop(); keepNote(); renderDrawer(ui.drawer); focusSend(w); } } });
+PICKERS['send-to'] = sendPicker('to'); PICKERS['send-cc'] = sendPicker('cc');
+const focusSend = w => { const el = document.getElementById('send-' + w); if (el) el.focus(); };
+function openSend() {
+  const it = view.byKey.get(ui.drawer); if (!it) return;
+  ui.send = { key: it.key, ...sendDefaults(it), note: \'', pkto: { q: \'', hl: 0, hits: [] }, pkcc: { q: \'', hl: 0, hits: [] } };
+  ui.cycle = null; renderDrawer(it.key); focusSend('to');
+}
+function sendAdd(w, e) {
+  const x = e.group ? { group: e.group } : { name: e.name || e.email, email: normEmail(e.email) };
+  if (!ui.send[w].some(y => entryKey(y) === entryKey(x))) ui.send[w].push(x);
+  ui.send['pk' + w] = { q: \'', hl: 0, hits: [] }; keepNote(); renderDrawer(ui.drawer); focusSend(w);
+}
+function sendRemove(w, k) { ui.send[w] = ui.send[w].filter(x => entryKey(x) !== k); keepNote(); renderDrawer(ui.drawer); }
+const keepNote = () => { const n = document.getElementById('sendNote'); if (n && ui.send) ui.send.note = n.value; };
+function sendSheet(it) {
+  const x = (w, e) => `<span class="x" title="Remove" data-action="sendRemove" data-w="${w}" data-k="${esc(entryKey(e))}">\u00d7</span>`;
+  const chipOf = (w, e) => { const g = e.group ? cfg.groups[e.group] : null; return `<span class="chip ${e.group ? 'grp' : \''}">${e.group ? '\U0001f465 ' + esc(g ? g.name + ' \u00b7 ' + g.members.length : e.group) : avatar(e) + esc(e.name || e.email)}${x(w, e)}</span>`; };
+  const row = (w, label, hint) => `<div class="row2"><span>${label}</span><div class="field">${ui.send[w].map(e => chipOf(w, e)).join(\'')}
+      <input id="send-${w}" type="text" value="${esc(ui.send['pk' + w].q)}" placeholder="${hint}" autocomplete="off"><div id="send-${w}-suggest">${rcptSuggestHTML(PICKERS['send-' + w])}</div></div></div>`;
+  const test = String(cfg.settings.reminderTestRecipient || \'').trim();
+  return `<div class="p-next send"><span class="big">Send a reminder now</span>
+      ${row('to', 'To', 'Add a name, group or e-mail')}${row('cc', 'Copy', 'Add someone in copy')}
+      <input class="note-in" id="sendNote" type="text" maxlength="500" placeholder="Add a line of your own (optional)" value="${esc(ui.send.note)}">
+      <span class="muted small">They get the account, its due date and ${it.daysLeft < 0 ? -it.daysLeft + ' days overdue' : it.daysLeft + ' days left'}. The weekly reminders carry on as before.${test ? ` Test is on: the mail goes to ${esc(test)} only.` : \''}</span>
+      <div class="toolbar" style="margin:0"><button class="btn primary" data-action="sendGo" ${ui.send.to.length ? \'' : 'disabled'}>Send now</button><button class="btn" data-action="sendCancel">Cancel</button></div></div>`;
+}
+// In the demo nothing leaves the browser: the flow's send report is added at once, so the record shows the whole loop.
+function demoSent(ev) {
+  if (!demoMode()) return;
+  const p = ev.payload;
+  data.events.push({ id: uid(), type: 'reminder_sent', at: new Date(Date.now() + 1000).toISOString(), by: 'Power Automate', payload: { kind: p.test ? 'test' : 'manual', group: null, to: p.to, cc: p.cc, itemKeys: p.itemKeys, requestEventId: ev.id } });
+}
+async function sendGo() {
+  keepNote();
+  const r = await run({ type: 'remind_now', itemKey: ui.send.key, to: entryMails(ui.send.to), cc: entryMails(ui.send.cc), note: ui.send.note }, { silent: true });
+  if (r.error) return;
+  r.events.forEach(demoSent); ui.send = null; refresh(); scheduleDigest();
+  toast(demoMode() ? 'Demo: the reminder is on the record, no mail was sent.' : 'Handed to Power Automate. The mail leaves within a few minutes and shows on the record once it is sent.');
+}
+async function bulkSend() {
+  const items = overviewRows().filter(i => (ui.sel || new Set()).has(i.key) && i.due), plan = items.map(i => ({ i, d: sendDefaults(i) })), none = plan.filter(x => !x.d.to.length);
+  if (!items.length) return;
+  if (none.length) return toast(`${plural(none.length, 'account')} ${none.length === 1 ? 'has' : 'have'} nobody to write to: set a team mailbox or a recipient first`);
+  const lines = plan.slice(0, 8).map(x => `<li><b>${esc(x.i.accountName)}${x.i.platform ? ' \u00b7 ' + esc(x.i.platform) : \''}</b><span>${esc(x.d.to.map(y => y.name).join(', '))}</span></li>`).join(\'');
+  if (!(await confirmModal(`Send a reminder for ${plural(items.length, 'account')}?`, `Each account goes to its own people, with the copies of its current level.<ul class="sendlist">${lines}</ul>${plan.length > 8 ? `<p class="muted small">and ${plan.length - 8} more</p>` : \''}`, 'Send now'))) return;
+  let sent = 0;
+  for (const x of plan) { const r = await run({ type: 'remind_now', itemKey: x.i.key, to: entryMails(x.d.to), cc: entryMails(x.d.cc), note: \'' }, { silent: true }); if (r.error) break; r.events.forEach(demoSent); sent++; }
+  ui.sel = new Set(); refresh(); scheduleDigest();
+  if (sent) toast(demoMode() ? `Demo: ${plural(sent, 'reminder')} on the record, no mail was sent.` : `${plural(sent, 'reminder')} handed to Power Automate. They leave within a few minutes.`);
+}
 /* =========================================================================
    Demo data (invented)
    ========================================================================= */
@@ -4390,7 +4632,8 @@ function buildDemo() {
   ev('approval_requested', { itemKey: 'req:portal:REQ-4108', approverEmails: ['anna.keller@example.com', 'marc.weber@example.com', 'lea.brunner@example.com'] }, ts(-1, 9), 'Lea Brunner');
   ev('approval_completed', { itemKey: 'req:portal:REQ-4108', outcome: 'approved', responses: [{ name: 'Marc Weber', email: 'marc.weber@example.com', response: 'Approve', comments: 'Approved for the conference week.', at: ts(-1, 11) }] }, ts(-1, 11), 'Power Automate');
   ev('approval_requested', { itemKey: 'req:portal:REQ-4109', approverEmails: ['anna.keller@example.com', 'marc.weber@example.com'] }, ts(0, 8), 'Lea Brunner');
-  ev('settings_set', { key: 'reminderTeamMailbox', value: 'social-media-team@example.com' }, new Date(Date.now() - 30 * 864e5).toISOString());
+  [['reminderTeamMailbox', 'social-media-team@example.com'], ['reminderEscalation', 'on'], ['reminderHeadOfTeam', 'eva.lang@example.com'], ['reminderLevel3Days', 7], ['reminderSendNow', 'on']]
+    .forEach(([key, value]) => ev('settings_set', { key, value }, new Date(Date.now() - 30 * 864e5).toISOString()));
   // History for the rotation overview: the password before the current one, a weekly export for 20 weeks, and the
   // reminder the flow logged every Monday for what was due within 30 days. One week is held (no fresh export).
   const today = isoDate(new Date()), keyOf = r => `rot:vault:${r.account.replace(/^@/, \'')}|${norm(r.platform)}`;
@@ -4409,6 +4652,8 @@ function buildDemo() {
     if (friday < addDays(today, -2)) imports.push({ id: uid(), sourceId: 'vault', sourceName: 'Credential vault export', kind: 'rotation', importedAt: friday + 'T09:00:00.000Z', importedBy: 'Tom Fischer', fileName: 'vault_export.xlsx', rowCount: rotRecords.length, records: stateOn(friday) });
     const keys = stateOn(monday).filter(r => daysUntil(dueAt(r), toDate(monday)) <= 30).map(keyOf);
     if (keys.length) ev('reminder_sent', { kind: 'team', group: null, to: ['social-media-team@example.com'], cc: [], itemKeys: keys }, at, 'Power Automate');
+    const late = stateOn(monday).filter(r => daysUntil(dueAt(r), toDate(monday)) <= -7).map(keyOf);
+    if (late.length) ev('reminder_sent', { kind: 'escalation', level: 3, group: 'head-of-team', to: ['eva.lang@example.com'], cc: ['social-media-team@example.com'], itemKeys: late }, monday + 'T07:30:00.000Z', 'Power Automate');
   }
   return { events, imports };
 }
@@ -6953,6 +7198,12 @@ Event: `{ id, type, at, by, payload, actor? }`. `actor` is written only by agent
 
 Import snapshot: `{ id, sourceId, sourceName, kind, importedAt, importedBy, fileName, rowCount, records[] }`.
 
+Event type `reminder_requested` (use case 1, reminder by hand): payload `{ itemKey, itemKeys, to, cc, note, test, wouldGoTo, requestedBy, accounts: [{ key, account, platform, safe, nextDue, status }] }`, written by the command `remind_now` for one rotation account. It counts only from an admin or an Importer (replay: `not-allowed` otherwise) and only while the setting `reminderSendNow` is `on` (checked by the command). State keeps every request in `reminderRequests` with its validity. The flow *rotation reminder by hand* sends the mail and answers with a `reminder_sent` of kind `manual` (or `test`) carrying `requestEventId`.
+
+`reminder_sent` kinds: `team`, `person`, `no-recipient`, `held`, `test` (weekly reminder flow), `escalation` with `level` 2 or 3 (escalation flow), `manual` with `requestEventId` (reminder by hand). State keeps `level` and `requestEventId` on each entry of `reminders`.
+
+Settings added for these (all `settings_set`): `reminderEscalation` (`off`/`on`, default `off`), `reminderLevel3Days` (default 14), `reminderHeadOfTeam` (e-mail, default empty), `reminderSendNow` (`off`/`on`, default `off`).
+
 Event type `sign_in_check` (payload `{}`): written once by a browser that has no file of its own in the folder yet, so the identity stamp flow has something to stamp. Replay resolves its identity like any event's and gives it no effect on any state; it shows in Activity. The browser keeps, per workspace, the ids of the events it wrote (`aa_sent`) and the confirmed sign-in (`aa_signin`) in its local storage. Both only drive what the UI shows (whose queue, which name in the header); what counts is decided per event by its stamp.
 
 Item keys: `rot:<sourceId>:<accountKey>`, `req:<sourceId>:<requestId>`, `acc:<sourceId>:<person>|<accountKey>|<accessRole>`. `accountKey` = canonical account (after aliases), lowercased, leading `@` removed, plus `|` + lowercased platform.
@@ -7060,6 +7311,8 @@ Only possible when SharePoint itself serves the tool page (diagnostic Section 2)
     "months": [ { "month": "2026-12", "decided": 3, "medianDaysToDecision": 2 } ] }
 }
 ```
+
+`rotationEscalation` (`core/escalation.js`) is a further key, read by the escalation flow only: `{ on, level3Days, headOfTeam, groups }`; while escalation is off, `groups` is empty. A group is `{ level, key, maxDaysLeft, to, cc, kind, subjectPrefix, wouldGoTo, toName, about, intro, accounts }`; the flow keeps the accounts with `Days left <= maxDaysLeft`. Details: `power-automate/rotation-escalation-flow.md`.
 
 `rotationReminders` (Plan 5, `core/reminders.js`) is a new key for the weekly rotation-reminder flow: `freshUntil` is the latest import date plus `maxImportAgeDays`, taken as the oldest over all sources of kind rotation (none: `null`; the flow then holds the reminders); `groups` are by safe in code order (accounts without a safe last), accounts by due date; `accounts` is the flat list; each account carries `to` (names, else e-mails) and `via` (`hand`, `list`, `rule`, `none`). **Person mode** (`reminderRecipients: "person"`, default `team`): `mode` is `person` and `groups` are `[{ key, toName, to, cc, kind: "person" | "no-recipient" | "test", noRecipient, subjectPrefix, wouldGoTo, accounts: [account + alsoTo] }]`, one group per To e-mail (`key`, sorted), then `__none__` (to the team, `noRecipient: true`) for accounts nobody owns, hand-set to nobody included. `cc` = team mailbox + the list's CC rows of the group's accounts, without the To address. An account with two people is in both groups (`alsoTo` names the other). **Test switch** (`reminderTestRecipient`, fail closed: any non-empty value): `test: true`, every group (and `team`, also in team mode) has `to` = the test address, `cc` empty, `subjectPrefix` `"[TEST] "`, `kind: "test"`, and `wouldGoTo` names the real addresses (`"\u2039to\u203a \u00b7 cc \u2039cc\u203a"`); the flow only sends what the digest says. `team` = `{ to, cc, subjectPrefix, wouldGoTo }` with `to` = the team mailbox, else `teamEmails`. A `reminder_sent` with `kind: "test"` never sets `lastReminded`. `coverage` counts the dated accounts by level (`byHand + byList + byRule + none = accounts`; a hand-set account with nobody counts under `none`). New settings: `reminderTestRecipient` (default empty), `reminderRule` (`off`, default, `modifier`, `owner`, `both`). `metrics` (spec 5.11, `core/metrics.js`) is a new key; every field above it stays as it was. Only items of the workflow `access-approvals` count (an item's workflow comes from its source). A request is decided by the counted entry that made its tally (of the definition version it pinned) reach the required approvals, or by the first counted rejection; that entry's `at` is the close time and its `via` (`tool` or `flow`) feeds `viaTool`/`viaFlow`. `daysToDecision` is in whole days from `requestedAt` to the close date (none without `requestedAt`). `openByAge` counts pending requests not decided here by age in days; a request without a readable `requestedAt` is in no bucket. `peopleInvolved` = distinct people in `State.touch` of the decided requests.
 
@@ -7241,6 +7494,7 @@ Stage 1 is built (Plan 5, Tasks 1-5, 2026-12-10). What the tool does with the Cy
 - **Weekly flow** `power-automate/rotation-reminder-flow.md` (definition `power-automate/definitions/rotation-reminder.json`): every Monday one mail to the team mailbox, grouped by safe, with safe, account, due date and days left or overdue, CyberArk's own `RotationComplianceStatus` shown as is. Without a team mailbox it falls back to the digest's `teamEmails`. From a stale import it sends a warning to the team instead of reminders.
 - **Send log**: the flow writes a `reminder_sent` event per mail; it shows in Activity and fills Last reminded. While reminders are on hold, the tool shows a banner on the home screen of admins and Importers.
 - **Overview, record and audit report** (R8, the team's view; built 2026-12-11): the tool opens on the **Overview** of every password: days left or overdue, the reminders so far as dots, the last reminder with its recipients, and the next step with its date (the next Monday run, or the first run inside the lead time). Four presets in the top bar (Needs attention, Overdue, Due within 30 days, All); reminder state, platform, safe and responsible person are behind *Filters*. A row opens the **record** in a panel: who is reminded, and everything on record for that due date in order (each reminder, held weeks, the due date passing, the team's notes, the rotation as seen in an export), plus the password before. The **Audit report** lists every due date of a period (this quarter, last quarter, this year), also passwords rotated long ago: first reminder and how many days ahead, number of reminders, rotation date, days early or late, and whether the first reminder went out with the first weekly run. Both lists and each record export as CSV. All of this is derived from the imports and the send log (`core/history.js`); nothing new is stored. A rotation is recognised when a later export shows a later last-rotation date (or, without that column, a later due date). Admins and Importers also see a warning when a rotation export lost a fifth or more of its accounts (at least three) against the import before.
+- **Escalation and reminders by hand** (built 2026-12-11, both off until switched on, flows not yet run in the real tenant): once a password is overdue, the line manager of the responsible person gets a mail (level 2; per-person mode and the HR directory), and from 14 days overdue the head of team (level 3). Admins and Importers can send a reminder for one account or several from the tool, choosing the recipients with the people picker. Both are logged like the weekly reminders and show in the record, the overview and the audit report. Rules, flows and the test: `power-automate/rotation-escalation-flow.md`.
 - Reminder cadence and stop rule: first reminder at the lead time, then every Monday, also while overdue, until the next import shows a new due date.
 
 An invented sample with the 26 catalogue columns is in `samples/sample-vault-rotations.csv`. The browser test `stage 1 end to end with the sample` imports it with the filter `Team equals Social Media` (an example value; the real one comes from the export), `SAFE starts with SM-`, `Deleted is no / false / empty` and checks the digest.
@@ -9271,6 +9525,8 @@ Statt jeden Flow nach den Anleitungen in diesem Ordner von Hand zu bauen, erzeug
 | Approval Desk - weekday reminder | werktags 8 Uhr eine E-Mail aus `state/digest.json` | SharePoint, Office 365 Outlook |
 | Approval Desk - weekly rotation reminder | montags 8 Uhr eine E-Mail an das Team-Postfach mit den f\u00e4lligen Passwort-Rotationen (oder eine Warnung, wenn die Exporte zu alt sind); schreibt je Versand ein `reminder_sent`-Ereignis nach `events/` | SharePoint, Office 365 Outlook |
 
+**Zwei weitere Flows nur bei Bedarf (seit 11.12.2026, noch nicht in der echten Umgebung gelaufen):** *Approval Desk - rotation escalation* (montags 8:30 Uhr eine zweite Mail zu \u00fcberf\u00e4lligen Passw\u00f6rtern an die F\u00fchrungskraft, sp\u00e4ter an die Teamleitung) und *Approval Desk - rotation reminder by hand* (verschickt eine Erinnerung, die im Tool mit \u201eSend reminder now\u201c ausgel\u00f6st wurde). Sie geh\u00f6ren nicht zu den f\u00fcnf Flows oben und werden nur mit Namen vorbereitet: `python power-automate\\scripts\\prepare_flows.py rotation-escalation rotation-reminder-now`. Regeln, Einschalten im Tool und Test: `rotation-escalation-flow.md`.
+
 **Erst ausprobieren, ob Erinnerungs-Mails \u00fcberhaupt ankommen?** Der Wegwerf-Flow aus `TEST-ERINNERUNG.md` braucht weder Daten-Ordner noch Tool, nur die Outlook-Verbindung.
 
 Fachliche Regeln und was der Tool mit den Ergebnissen macht: `identity-stamp-flow.md`, `approval-flow.md`, `reminder-flow.md`, `rotation-reminder-flow.md`. Die Definitionen in `definitions/` entsprechen deren Bautabellen.
@@ -10645,6 +10901,545 @@ FILES['power-automate/definitions/reminder.json'] = '''{
 }
 '''
 
+FILES['power-automate/definitions/rotation-escalation.json'] = '''{
+  "displayName": "Approval Desk - rotation escalation",
+  "connectionReferences": [
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+      "source": "Embedded"
+    },
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_office365",
+      "source": "Embedded"
+    }
+  ],
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+      "$connections": {
+        "defaultValue": {},
+        "type": "Object"
+      },
+      "$authentication": {
+        "defaultValue": {},
+        "type": "SecureObject"
+      }
+    },
+    "triggers": {
+      "Mondays_at_8_30": {
+        "type": "Recurrence",
+        "recurrence": {
+          "frequency": "Week",
+          "interval": 1,
+          "timeZone": "W. Europe Standard Time",
+          "schedule": {
+            "weekDays": [
+              "Monday"
+            ],
+            "hours": [
+              "8"
+            ],
+            "minutes": [
+              30
+            ]
+          }
+        }
+      }
+    },
+    "actions": {
+      "Get_digest": {
+        "type": "OpenApiConnection",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_sharepointonline",
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetFileContentByPath",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": {
+            "dataset": "__SITE_URL__",
+            "path": "__FOLDER__/state/digest.json",
+            "inferContentType": false
+          }
+        },
+        "runAfter": {}
+      },
+      "Digest": {
+        "type": "Compose",
+        "inputs": "@json(base64ToString(body('Get_digest')?['$content']))",
+        "runAfter": {
+          "Get_digest": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Today": {
+        "type": "Compose",
+        "inputs": "@utcNow('yyyy-MM-dd')",
+        "runAfter": {
+          "Digest": [
+            "Succeeded"
+          ]
+        }
+      },
+      "E": {
+        "type": "Compose",
+        "inputs": "@outputs('Digest')?['rotationEscalation']",
+        "runAfter": {
+          "Today": [
+            "Succeeded"
+          ]
+        }
+      },
+      "On_and_fresh": {
+        "type": "If",
+        "expression": "@and(equals(outputs('E')?['on'], true), not(empty(outputs('Digest')?['rotationReminders']?['freshUntil'])), lessOrEquals(outputs('Today'), outputs('Digest')?['rotationReminders']?['freshUntil']))",
+        "actions": {
+          "Escalations": {
+            "type": "Foreach",
+            "foreach": "@coalesce(outputs('E')?['groups'], json('[]'))",
+            "actions": {
+              "Esc_all": {
+                "type": "Select",
+                "runAfter": {},
+                "inputs": {
+                  "from": "@items('Escalations')?['accounts']",
+                  "select": {
+                    "Key": "@item()?['key']",
+                    "Safe": "@coalesce(item()?['safe'], 'No safe')",
+                    "Account": "@item()?['account']",
+                    "Platform": "@item()?['platform']",
+                    "Due": "@item()?['nextDue']",
+                    "Days left": "@if(empty(item()?['nextDue']), 9999, div(sub(ticks(item()?['nextDue']), ticks(outputs('Today'))), 864000000000))",
+                    "Responsible": "@coalesce(item()?['responsible'], \'')",
+                    "Status": "@item()?['status']"
+                  }
+                }
+              },
+              "Esc_due": {
+                "type": "Query",
+                "runAfter": {
+                  "Esc_all": [
+                    "Succeeded"
+                  ]
+                },
+                "inputs": {
+                  "from": "@body('Esc_all')",
+                  "where": "@lessOrEquals(item()?['Days left'], items('Escalations')?['maxDaysLeft'])"
+                }
+              },
+              "Esc_anything_due": {
+                "type": "If",
+                "expression": {
+                  "and": [
+                    {
+                      "greater": [
+                        "@length(body('Esc_due'))",
+                        0
+                      ]
+                    }
+                  ]
+                },
+                "actions": {
+                  "Table_esc": {
+                    "type": "Table",
+                    "runAfter": {},
+                    "inputs": {
+                      "from": "@body('Esc_due')",
+                      "format": "HTML",
+                      "columns": [
+                        {
+                          "header": "Safe",
+                          "value": "@item()?['Safe']"
+                        },
+                        {
+                          "header": "Account",
+                          "value": "@item()?['Account']"
+                        },
+                        {
+                          "header": "Platform",
+                          "value": "@item()?['Platform']"
+                        },
+                        {
+                          "header": "Due",
+                          "value": "@item()?['Due']"
+                        },
+                        {
+                          "header": "Days left (negative = overdue)",
+                          "value": "@item()?['Days left']"
+                        },
+                        {
+                          "header": "Responsible",
+                          "value": "@item()?['Responsible']"
+                        },
+                        {
+                          "header": "Status",
+                          "value": "@item()?['Status']"
+                        }
+                      ]
+                    }
+                  },
+                  "Esc_keys": {
+                    "type": "Select",
+                    "runAfter": {
+                      "Table_esc": [
+                        "Succeeded"
+                      ]
+                    },
+                    "inputs": {
+                      "from": "@body('Esc_due')",
+                      "select": "@item()?['Key']"
+                    }
+                  },
+                  "Send_escalation_mail": {
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "connectionReferenceName": "shared_office365",
+                        "connectionName": "shared_office365",
+                        "operationId": "SendEmailV2",
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                      },
+                      "parameters": {
+                        "emailMessage/To": "@{join(items('Escalations')?['to'], ';')}",
+                        "emailMessage/Subject": "@{items('Escalations')?['subjectPrefix']}Overdue password rotations: @{length(body('Esc_due'))} account(s)@{if(empty(items('Escalations')?['about']), \'', concat(', looked after by ', items('Escalations')?['about']))}",
+                        "emailMessage/Body": "@{if(empty(items('Escalations')?['toName']), \'', concat('<p>Hello ', items('Escalations')?['toName'], ',</p>'))}@{if(empty(items('Escalations')?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', items('Escalations')?['wouldGoTo'], '</p>'))}<p>@{items('Escalations')?['intro']}</p>@{replace(replace(replace(body('Table_esc'), '<table>', '<table style=\\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\\">'), '<th>', '<th style=\\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\\">'), '<td>', '<td style=\\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top\\">')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
+                        "emailMessage/Importance": "Normal",
+                        "emailMessage/Sensitivity": "__LABEL_ID__",
+                        "emailMessage/Cc": "@if(empty(items('Escalations')?['cc']), null, join(items('Escalations')?['cc'], ';'))"
+                      }
+                    },
+                    "runAfter": {
+                      "Esc_keys": [
+                        "Succeeded"
+                      ]
+                    }
+                  },
+                  "Escalation_result": {
+                    "type": "Compose",
+                    "inputs": {
+                      "id": "@{substring(replace(guid(), '-', \''), 0, 8)}",
+                      "type": "reminder_sent",
+                      "at": "@{utcNow()}",
+                      "by": "Power Automate",
+                      "payload": {
+                        "kind": "@items('Escalations')?['kind']",
+                        "level": "@items('Escalations')?['level']",
+                        "group": "@items('Escalations')?['key']",
+                        "to": "@items('Escalations')?['to']",
+                        "cc": "@items('Escalations')?['cc']",
+                        "itemKeys": "@body('Esc_keys')"
+                      }
+                    },
+                    "runAfter": {
+                      "Send_escalation_mail": [
+                        "Succeeded"
+                      ]
+                    }
+                  },
+                  "Create_escalation_file": {
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "connectionReferenceName": "shared_sharepointonline",
+                        "connectionName": "shared_sharepointonline",
+                        "operationId": "CreateFile",
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                      },
+                      "parameters": {
+                        "dataset": "__SITE_URL__",
+                        "folderPath": "__FOLDER__/events",
+                        "name": "@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', substring(replace(guid(), '-', \''), 0, 8), '.json')}",
+                        "body": "@string(outputs('Escalation_result'))"
+                      }
+                    },
+                    "runAfter": {
+                      "Escalation_result": [
+                        "Succeeded"
+                      ]
+                    }
+                  }
+                },
+                "else": {
+                  "actions": {}
+                },
+                "runAfter": {
+                  "Esc_due": [
+                    "Succeeded"
+                  ]
+                }
+              }
+            },
+            "runAfter": {},
+            "runtimeConfiguration": {
+              "concurrency": {
+                "repetitions": 1
+              }
+            }
+          }
+        },
+        "else": {
+          "actions": {}
+        },
+        "runAfter": {
+          "E": [
+            "Succeeded"
+          ]
+        }
+      }
+    }
+  }
+}
+'''
+
+FILES['power-automate/definitions/rotation-reminder-now.json'] = '''{
+  "displayName": "Approval Desk - rotation reminder by hand",
+  "connectionReferences": [
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+      "source": "Embedded"
+    },
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_office365",
+      "source": "Embedded"
+    }
+  ],
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+      "$connections": {
+        "defaultValue": {},
+        "type": "Object"
+      },
+      "$authentication": {
+        "defaultValue": {},
+        "type": "SecureObject"
+      }
+    },
+    "triggers": {
+      "When_a_file_is_created": {
+        "type": "OpenApiConnection",
+        "recurrence": {
+          "interval": 1,
+          "frequency": "Minute"
+        },
+        "splitOn": "@triggerOutputs()?['body/value']",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_sharepointonline",
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetOnNewFileItems",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": {
+            "dataset": "__SITE_URL__",
+            "table": "__LIBRARY__",
+            "folderPath": "__FOLDER__/events"
+          }
+        }
+      }
+    },
+    "actions": {
+      "Get_file_content": {
+        "type": "OpenApiConnection",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_sharepointonline",
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetFileContent",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": {
+            "dataset": "__SITE_URL__",
+            "id": "@triggerOutputs()?['body/{Identifier}']",
+            "inferContentType": false
+          }
+        },
+        "runAfter": {}
+      },
+      "Event": {
+        "type": "Compose",
+        "inputs": "@json(base64ToString(body('Get_file_content')?['$content']))",
+        "runAfter": {
+          "Get_file_content": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Is_reminder_request": {
+        "type": "If",
+        "expression": {
+          "and": [
+            {
+              "equals": [
+                "@outputs('Event')?['type']",
+                "reminder_requested"
+              ]
+            }
+          ]
+        },
+        "actions": {
+          "Today": {
+            "type": "Compose",
+            "inputs": "@utcNow('yyyy-MM-dd')",
+            "runAfter": {}
+          },
+          "Now_all": {
+            "type": "Select",
+            "runAfter": {
+              "Today": [
+                "Succeeded"
+              ]
+            },
+            "inputs": {
+              "from": "@coalesce(outputs('Event')?['payload']?['accounts'], json('[]'))",
+              "select": {
+                "Key": "@item()?['key']",
+                "Safe": "@coalesce(item()?['safe'], 'No safe')",
+                "Account": "@item()?['account']",
+                "Platform": "@item()?['platform']",
+                "Due": "@item()?['nextDue']",
+                "Days left": "@if(empty(item()?['nextDue']), 9999, div(sub(ticks(item()?['nextDue']), ticks(outputs('Today'))), 864000000000))",
+                "Status": "@item()?['status']"
+              }
+            }
+          },
+          "Table_now": {
+            "type": "Table",
+            "runAfter": {
+              "Now_all": [
+                "Succeeded"
+              ]
+            },
+            "inputs": {
+              "from": "@body('Now_all')",
+              "format": "HTML",
+              "columns": [
+                {
+                  "header": "Safe",
+                  "value": "@item()?['Safe']"
+                },
+                {
+                  "header": "Account",
+                  "value": "@item()?['Account']"
+                },
+                {
+                  "header": "Platform",
+                  "value": "@item()?['Platform']"
+                },
+                {
+                  "header": "Due",
+                  "value": "@item()?['Due']"
+                },
+                {
+                  "header": "Days left (negative = overdue)",
+                  "value": "@item()?['Days left']"
+                },
+                {
+                  "header": "Status",
+                  "value": "@item()?['Status']"
+                }
+              ]
+            }
+          },
+          "Now_keys": {
+            "type": "Select",
+            "runAfter": {
+              "Table_now": [
+                "Succeeded"
+              ]
+            },
+            "inputs": {
+              "from": "@body('Now_all')",
+              "select": "@item()?['Key']"
+            }
+          },
+          "Send_now_mail": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_office365",
+                "connectionName": "shared_office365",
+                "operationId": "SendEmailV2",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+              },
+              "parameters": {
+                "emailMessage/To": "@{join(outputs('Event')?['payload']?['to'], ';')}",
+                "emailMessage/Subject": "@{if(equals(outputs('Event')?['payload']?['test'], true), '[TEST] ', \'')}Password rotation due: @{length(body('Now_all'))} account(s)",
+                "emailMessage/Body": "@{if(empty(outputs('Event')?['payload']?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', replace(replace(replace(coalesce(outputs('Event')?['payload']?['wouldGoTo'], \''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '</p>'))}<p>@{replace(replace(replace(coalesce(outputs('Event')?['payload']?['requestedBy'], \''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;')} asks you to change @{if(equals(length(body('Now_all')), 1), 'this password', 'these passwords')} of the social-media accounts you look after in the vault.</p>@{if(empty(outputs('Event')?['payload']?['note']), \'', concat('<p>', replace(replace(replace(coalesce(outputs('Event')?['payload']?['note'], \''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '</p>'))}@{replace(replace(replace(body('Table_now'), '<table>', '<table style=\\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\\">'), '<th>', '<th style=\\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\\">'), '<td>', '<td style=\\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top\\">')}",
+                "emailMessage/Importance": "Normal",
+                "emailMessage/Sensitivity": "__LABEL_ID__",
+                "emailMessage/Cc": "@if(empty(outputs('Event')?['payload']?['cc']), null, join(outputs('Event')?['payload']?['cc'], ';'))"
+              }
+            },
+            "runAfter": {
+              "Now_keys": [
+                "Succeeded"
+              ]
+            }
+          },
+          "Now_result": {
+            "type": "Compose",
+            "inputs": {
+              "id": "@{substring(replace(guid(), '-', \''), 0, 8)}",
+              "type": "reminder_sent",
+              "at": "@{utcNow()}",
+              "by": "Power Automate",
+              "payload": {
+                "kind": "@if(equals(outputs('Event')?['payload']?['test'], true), 'test', 'manual')",
+                "group": null,
+                "to": "@outputs('Event')?['payload']?['to']",
+                "cc": "@coalesce(outputs('Event')?['payload']?['cc'], json('[]'))",
+                "itemKeys": "@body('Now_keys')",
+                "requestEventId": "@{outputs('Event')?['id']}",
+                "requestedBy": "@{outputs('Event')?['payload']?['requestedBy']}"
+              }
+            },
+            "runAfter": {
+              "Send_now_mail": [
+                "Succeeded"
+              ]
+            }
+          },
+          "Create_now_file": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_sharepointonline",
+                "connectionName": "shared_sharepointonline",
+                "operationId": "CreateFile",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+              },
+              "parameters": {
+                "dataset": "__SITE_URL__",
+                "folderPath": "__FOLDER__/events",
+                "name": "@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', substring(replace(guid(), '-', \''), 0, 8), '.json')}",
+                "body": "@string(outputs('Now_result'))"
+              }
+            },
+            "runAfter": {
+              "Now_result": [
+                "Succeeded"
+              ]
+            }
+          }
+        },
+        "else": {
+          "actions": {}
+        },
+        "runAfter": {
+          "Event": [
+            "Succeeded"
+          ]
+        }
+      }
+    }
+  }
+}
+'''
+
 FILES['power-automate/definitions/rotation-reminder.json'] = '''{
   "displayName": "Approval Desk - weekly rotation reminder",
   "connectionReferences": [
@@ -11726,6 +12521,68 @@ Then check every action against the manual steps below. Copilot often gets the e
 - **Test before switching it on.** Use *Test* \u2192 *Manually* once. Check that step 3 returns JSON and that the tables in the email are filled.
 '''
 
+FILES['power-automate/rotation-escalation-flow.md'] = '''# Escalation and reminders by hand (Power Automate)
+
+Status: draft, 2026-12-11 \u2014 the definitions pass the structure tests; neither flow has run in the real tenant yet. Both are optional and off until the team switches them on in the tool. The weekly reminder flow (`rotation-reminder-flow.md`) is unchanged and does not depend on them.
+
+Two flows, each generated by `scripts/build_flow_definitions.py` and created through the flow factory (`FLOWS-AUS-DER-FABRIK.md`):
+
+| Flow | Definition | What it does |
+|---|---|---|
+| Approval Desk - rotation escalation | `definitions/rotation-escalation.json` | Every Monday 08:30, half an hour after the reminder: a second mail about overdue passwords, to somebody above |
+| Approval Desk - rotation reminder by hand | `definitions/rotation-reminder-now.json` | Sends one reminder when an admin or an Importer clicks **Send reminder now** in the tool |
+
+Create them by name (they are not part of "all flows"):
+
+```
+python power-automate\\scripts\\prepare_flows.py rotation-escalation rotation-reminder-now
+```
+
+Both use the SharePoint and Office 365 Outlook connections the reminder flow already has. The account the flows run under must be listed under **Settings \u203a Workflows \u203a Flow accounts**, as for the reminder flow: otherwise their send log is ignored.
+
+## Escalation
+
+**Rules** (tool: **More \u203a Settings \u203a Escalation and reminders by hand**):
+
+| Level | When | To | Copy |
+|---|---|---|---|
+| 1 | From the lead time (30 days) before the due date, every Monday | The weekly reminder, unchanged | |
+| 2 | The password is overdue (1 day or more) | The line manager of the responsible person | The person, the team mailbox |
+| 3 | Overdue for *Level 3 from (days overdue)* or more, 14 by default | The head of team | The team mailbox |
+
+- Level 2 needs **per-person recipients** and the **HR directory** (the line manager is the directory's `lineManagerGpn`). An account without a person, or a person without a line manager in the directory, has no level 2. Team mode has no level 2.
+- Level 3 needs **Head of team** to be set. It works in both modes. The line manager keeps getting the level-2 mail while the password stays overdue.
+- Escalation mails are extra mails. The weekly reminder to the person or the team mailbox goes out as before.
+- With the test address set, every escalation mail goes to that address only, marked `[TEST]`, and says where it would have gone.
+- When the exports are older than the limit, nothing is escalated (the reminder flow reports the held week).
+
+**How it works.** The tool writes `rotationEscalation` into `state/digest.json`: `{ on, level3Days, headOfTeam, groups }`. A group is `{ level, key, maxDaysLeft, to, cc, kind, subjectPrefix, wouldGoTo, toName, about, intro, accounts }`: one group per responsible person for level 2 (to their line manager) and one for level 3 (to the head of team, every account with a due date). The digest lists all accounts of a group; the flow recomputes *days left* from the due date on the day it runs and keeps those with `Days left <= maxDaysLeft` (`-1` for level 2, `-level3Days` for level 3). For every group with at least one such account it sends one mail and writes one `reminder_sent` event with `kind: "escalation"` (or `"test"`), `level`, `group`, `to`, `cc` and `itemKeys`.
+
+**In the tool.** The record of an account shows each escalation with its level and recipients; the overview colours the dot of that week and names the level; the audit report has a *Highest level* column; the next step says when a level is about to be added.
+
+## Reminder by hand
+
+**Rules.** Admins and Importers get **Send reminder now** on a rotation account once *Send a reminder by hand* is switched on (same settings card). The form proposes who gets the mail (the responsible people, or the team mailbox, with the copies of today's escalation level); people, groups and plain addresses can be added or removed. Ticking several accounts in the overview sends one reminder per account to its own people.
+
+**How it works.** The tool writes a `reminder_requested` event into `events/`. Its payload carries everything the flow needs: `{ itemKey, itemKeys, to, cc, note, test, wouldGoTo, requestedBy, accounts: [{ key, account, platform, safe, nextDue, status }] }`. The flow starts on every new file in `events/`, ends at once unless the type is `reminder_requested`, sends one mail to `to` (copy `cc`) with the account, its due date and the days left as of today, and writes a `reminder_sent` event with `kind: "manual"` (or `"test"`) and `requestEventId`. The note is HTML-escaped. With the test address set, the tool itself puts that address into `to` and empties `cc`, so the flow needs no test logic.
+
+**In the tool.** Until the flow has reported the mail, the record shows "Reminder asked for by \u2039name\u203a". After that it shows "Reminder sent by hand by \u2039name\u203a" with the recipients and the note, and the overview marks it with a ring. A request from somebody who is neither admin nor Importer does not count (replay marks it `not-allowed`); the flow cannot check this, because it starts before the identity stamp exists, exactly like the approval flow.
+
+## Switching them on
+
+1. Create the flows (above). They are created switched off.
+2. Set the **test address** in the tool (*Send all reminders to (test)*), then switch on *Escalate overdue passwords* and *Send a reminder by hand* and save.
+3. **Reminder by hand:** switch the flow on, open an overdue account, **Send reminder now**. Within a few minutes the test address gets a `[TEST]` mail and the record shows the reminder. Check the table, the note and the "Would go to" line.
+4. **Escalation:** switch the flow on and use *Test \u203a Manually* once. With at least one overdue account, the test address gets one mail per group. Check recipients ("Would go to"), the table and the level in the record of an account.
+5. Remove the test address. From then on the mails go to real people.
+
+## What to check in the first real run
+
+- The escalation flow reads `rotationEscalation` from the digest. A digest written by an older version of the tool has no such key; the flow then sends nothing. Open the tool once after updating so a current digest is written.
+- Both flows write into `events/`, which starts the stamp flow, the approval flow and the reminder-by-hand flow for that file; all three end at their first condition.
+- The CC field uses the same expression as the per-person reminder (`null` when the list is empty).
+'''
+
 FILES['power-automate/rotation-reminder-flow.md'] = '''# Weekly rotation-reminder flow (Power Automate)
 
 Status: draft, 2026-12-11 \u2014 not yet tested in the real tenant. Team mode: one mail per week to the team. Person mode: one mail per person. Test switch: every mail to one test address.
@@ -11880,6 +12737,12 @@ FLOWS = [
     ("approval", "Freigabe in Teams/Outlook"),
     ("reminder", "Erinnerung per E-Mail (werktags 8 Uhr)"),
     ("rotation-reminder", "Passwort-Rotation: Erinnerung woechentlich (Montag 8 Uhr)"),
+]
+# Only by name, never in "all flows": flows for functions the team switches on in the tool first
+# (Settings, Rotation reminders): escalation of overdue passwords and reminders sent by hand.
+EXTRA_FLOWS = [
+    ("rotation-escalation", "Passwort-Rotation: Eskalation ueberfaelliger Passwoerter (Montag 8:30 Uhr)"),
+    ("rotation-reminder-now", "Passwort-Rotation: Erinnerung von Hand aus dem Tool"),
 ]
 # Only by name, never in "all flows": a throwaway flow that mails the tester every 5 minutes
 # until STOP_HOURS after it was prepared (power-automate/TEST-ERINNERUNG.md).
@@ -12063,11 +12926,11 @@ def get_label(local_file):
 def main(argv=None, root=None, now=None):
     root = Path(root or ROOT)
     wanted = [a for a in (argv if argv is not None else sys.argv[1:]) if not a.startswith("-")]
-    unknown = [w for w in wanted if w not in dict(FLOWS + TEST_FLOWS)]
+    unknown = [w for w in wanted if w not in dict(FLOWS + EXTRA_FLOWS + TEST_FLOWS)]
     if unknown:
-        print("Unbekannt: " + ", ".join(unknown) + ". Moeglich: " + ", ".join(k for k, _ in FLOWS + TEST_FLOWS))
+        print("Unbekannt: " + ", ".join(unknown) + ". Moeglich: " + ", ".join(k for k, _ in FLOWS + EXTRA_FLOWS + TEST_FLOWS))
         return 2
-    flows = [(k, t) for k, t in FLOWS if not wanted or k in wanted] + [(k, t) for k, t in TEST_FLOWS if k in wanted]
+    flows = [(k, t) for k, t in FLOWS if not wanted or k in wanted] + [(k, t) for k, t in EXTRA_FLOWS + TEST_FLOWS if k in wanted]
     diag = root / "_diagnostics"
     local_file = diag / "automation.local.json"
     print("Flows fuer die Flow-Fabrik vorbereiten.")

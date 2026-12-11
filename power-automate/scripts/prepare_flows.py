@@ -35,6 +35,12 @@ FLOWS = [
     ("reminder", "Erinnerung per E-Mail (werktags 8 Uhr)"),
     ("rotation-reminder", "Passwort-Rotation: Erinnerung woechentlich (Montag 8 Uhr)"),
 ]
+# Only by name, never in "all flows": flows for functions the team switches on in the tool first
+# (Settings, Rotation reminders): escalation of overdue passwords and reminders sent by hand.
+EXTRA_FLOWS = [
+    ("rotation-escalation", "Passwort-Rotation: Eskalation ueberfaelliger Passwoerter (Montag 8:30 Uhr)"),
+    ("rotation-reminder-now", "Passwort-Rotation: Erinnerung von Hand aus dem Tool"),
+]
 # Only by name, never in "all flows": a throwaway flow that mails the tester every 5 minutes
 # until STOP_HOURS after it was prepared (power-automate/TEST-ERINNERUNG.md).
 TEST_FLOWS = [
@@ -217,11 +223,11 @@ def get_label(local_file):
 def main(argv=None, root=None, now=None):
     root = Path(root or ROOT)
     wanted = [a for a in (argv if argv is not None else sys.argv[1:]) if not a.startswith("-")]
-    unknown = [w for w in wanted if w not in dict(FLOWS + TEST_FLOWS)]
+    unknown = [w for w in wanted if w not in dict(FLOWS + EXTRA_FLOWS + TEST_FLOWS)]
     if unknown:
-        print("Unbekannt: " + ", ".join(unknown) + ". Moeglich: " + ", ".join(k for k, _ in FLOWS + TEST_FLOWS))
+        print("Unbekannt: " + ", ".join(unknown) + ". Moeglich: " + ", ".join(k for k, _ in FLOWS + EXTRA_FLOWS + TEST_FLOWS))
         return 2
-    flows = [(k, t) for k, t in FLOWS if not wanted or k in wanted] + [(k, t) for k, t in TEST_FLOWS if k in wanted]
+    flows = [(k, t) for k, t in FLOWS if not wanted or k in wanted] + [(k, t) for k, t in EXTRA_FLOWS + TEST_FLOWS if k in wanted]
     diag = root / "_diagnostics"
     local_file = diag / "automation.local.json"
     print("Flows fuer die Flow-Fabrik vorbereiten.")

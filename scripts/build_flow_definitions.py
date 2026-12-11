@@ -467,6 +467,147 @@ def rotation_reminder():
     return flow("Approval Desk - weekly rotation reminder", ["shared_sharepointonline", "shared_office365"], trigger, actions)
 
 
+# ------------------------------------------------------------------ escalation of overdue rotations
+def rotation_escalation():
+    """Weekly, half an hour after the reminder: for every group of digest.rotationEscalation one mail about the
+    accounts that are overdue enough for its level (the days are recomputed here, as in the reminder), then a
+    reminder_sent event of kind 'escalation' with the level. Does nothing unless the team switched escalation on
+    and the exports are fresh (the reminder flow already reports a held week)."""
+    E = "outputs('E')?['{0}']".format
+    R = "outputs('Digest')?['rotationReminders']?['{0}']".format
+    G = "items('Escalations')?['{0}']".format
+    result_name = ("@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', "
+                   "substring(replace(guid(), '-', ''), 0, 8), '.json')}")
+    body = ("@{if(empty(" + G("toName") + "), '', concat('<p>Hello ', " + G("toName") + ", ',</p>'))}"
+            "@{if(empty(" + G("wouldGoTo") + "), '', concat('<p><b>Test.</b> Would go to: ', " + G("wouldGoTo") + ", '</p>'))}"
+            "<p>@{" + G("intro") + "}</p>@{body('Table_esc')}"
+            "<p style=\"color:#7A7870\">Data as of @{outputs('Digest')?['generatedAt']}.</p>")
+    send = {
+        "Table_esc": {"type": "Table", "runAfter": {}, "inputs": {
+            "from": "@body('Esc_due')", "format": "HTML", "columns": [
+                {"header": "Safe", "value": "@item()?['Safe']"},
+                {"header": "Account", "value": "@item()?['Account']"},
+                {"header": "Platform", "value": "@item()?['Platform']"},
+                {"header": "Due", "value": "@item()?['Due']"},
+                {"header": "Days left (negative = overdue)", "value": "@item()?['Days left']"},
+                {"header": "Responsible", "value": "@item()?['Responsible']"},
+                {"header": "Status", "value": "@item()?['Status']"}]}},
+        "Esc_keys": {"type": "Select", "runAfter": after("Table_esc"),
+                     "inputs": {"from": "@body('Esc_due')", "select": "@item()?['Key']"}},
+        "Send_escalation_mail": send_mail(
+            "@{join(" + G("to") + ", ';')}",
+            "@{" + G("subjectPrefix") + "}Overdue password rotations: @{length(body('Esc_due'))} account(s)"
+            "@{if(empty(" + G("about") + "), '', concat(', looked after by ', " + G("about") + "))}",
+            body, after("Esc_keys"),
+            cc="@if(empty(" + G("cc") + "), null, join(" + G("cc") + ", ';'))"),
+        "Escalation_result": compose({"id": "@{substring(replace(guid(), '-', ''), 0, 8)}", "type": "reminder_sent",
+                                      "at": "@{utcNow()}", "by": "Power Automate",
+                                      "payload": {"kind": "@" + G("kind"), "level": "@" + G("level"), "group": "@" + G("key"),
+                                                  "to": "@" + G("to"), "cc": "@" + G("cc"), "itemKeys": "@body('Esc_keys')"}},
+                                     after("Send_escalation_mail")),
+        "Create_escalation_file": conn("shared_sharepointonline", "CreateFile", {
+            "dataset": "__SITE_URL__", "folderPath": "__FOLDER__/events", "name": result_name,
+            "body": "@string(outputs('Escalation_result'))"}, after("Escalation_result")),
+    }
+    group_actions = {
+        "Esc_all": {"type": "Select", "runAfter": {}, "inputs": {
+            "from": "@" + G("accounts"),
+            "select": {"Key": "@item()?['key']", "Safe": "@coalesce(item()?['safe'], 'No safe')",
+                       "Account": "@item()?['account']", "Platform": "@item()?['platform']",
+                       "Due": "@item()?['nextDue']", "Days left": DAYS_LEFT,
+                       "Responsible": "@coalesce(item()?['responsible'], '')",
+                       "Status": "@item()?['status']"}}},
+        "Esc_due": {"type": "Query", "runAfter": after("Esc_all"),
+                    "inputs": {"from": "@body('Esc_all')",
+                               "where": "@lessOrEquals(item()?['Days left'], " + G("maxDaysLeft") + ")"}},
+        "Esc_anything_due": condition({"and": [{"greater": ["@length(body('Esc_due'))", 0]}]}, send, {}, after("Esc_due")),
+    }
+    go = {
+        "Escalations": {"type": "Foreach", "foreach": "@coalesce(" + E("groups") + ", json('[]'))",
+                        "actions": group_actions, "runAfter": {},
+                        "runtimeConfiguration": {"concurrency": {"repetitions": 1}}},
+    }
+    actions = {
+        "Get_digest": conn("shared_sharepointonline", "GetFileContentByPath",
+                           {"dataset": "__SITE_URL__", "path": "__FOLDER__/state/digest.json", "inferContentType": False}),
+        "Digest": compose(parsed("Get_digest"), after("Get_digest")),
+        "Today": compose("@utcNow('yyyy-MM-dd')", after("Digest")),
+        # older digests have no rotationEscalation: null, so nothing is sent
+        "E": compose("@outputs('Digest')?['rotationEscalation']", after("Today")),
+        "On_and_fresh": {"type": "If",
+                         "expression": "@and(equals(" + E("on") + ", true), not(empty(" + R("freshUntil") + ")), "
+                                       "lessOrEquals(outputs('Today'), " + R("freshUntil") + "))",
+                         "actions": go, "else": {"actions": {}}, "runAfter": after("E")},
+    }
+    trigger = {"Mondays_at_8_30": {"type": "Recurrence", "recurrence": {
+        "frequency": "Week", "interval": 1, "timeZone": "W. Europe Standard Time",
+        "schedule": {"weekDays": ["Monday"], "hours": ["8"], "minutes": [30]}}}}
+    return flow("Approval Desk - rotation escalation", ["shared_sharepointonline", "shared_office365"], trigger, actions)
+
+
+# ------------------------------------------------------------------ rotation reminder by hand (asked for in the tool)
+def html_text(expr):
+    """Text typed by a person, safe inside an HTML mail body."""
+    return "replace(replace(replace(coalesce(" + expr + ", ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;')"
+
+
+def rotation_reminder_now():
+    """For a reminder_requested event in events/: one mail to the people the event names, with the account(s) and
+    days left as of today, then a reminder_sent event of kind 'manual' that names the request. The event carries
+    everything; no other file is read. Any other new file in events/ ends the run at the condition."""
+    P = "outputs('Event')?['payload']?['{0}']".format
+    test_on = "equals(" + P("test") + ", true)"
+    body = ("@{if(empty(" + P("wouldGoTo") + "), '', concat('<p><b>Test.</b> Would go to: ', " + html_text(P("wouldGoTo")) + ", '</p>'))}"
+            "<p>@{" + html_text(P("requestedBy")) + "} asks you to change "
+            "@{if(equals(length(body('Now_all')), 1), 'this password', 'these passwords')} of the social-media "
+            "accounts you look after in the vault.</p>"
+            "@{if(empty(" + P("note") + "), '', concat('<p>', " + html_text(P("note")) + ", '</p>'))}"
+            "@{body('Table_now')}")
+    send = {
+        "Today": compose("@utcNow('yyyy-MM-dd')", {}),
+        "Now_all": {"type": "Select", "runAfter": after("Today"), "inputs": {
+            "from": "@coalesce(" + P("accounts") + ", json('[]'))",
+            "select": {"Key": "@item()?['key']", "Safe": "@coalesce(item()?['safe'], 'No safe')",
+                       "Account": "@item()?['account']", "Platform": "@item()?['platform']",
+                       "Due": "@item()?['nextDue']", "Days left": DAYS_LEFT,
+                       "Status": "@item()?['status']"}}},
+        "Table_now": {"type": "Table", "runAfter": after("Now_all"), "inputs": {
+            "from": "@body('Now_all')", "format": "HTML", "columns": [
+                {"header": "Safe", "value": "@item()?['Safe']"},
+                {"header": "Account", "value": "@item()?['Account']"},
+                {"header": "Platform", "value": "@item()?['Platform']"},
+                {"header": "Due", "value": "@item()?['Due']"},
+                {"header": "Days left (negative = overdue)", "value": "@item()?['Days left']"},
+                {"header": "Status", "value": "@item()?['Status']"}]}},
+        "Now_keys": {"type": "Select", "runAfter": after("Table_now"),
+                     "inputs": {"from": "@body('Now_all')", "select": "@item()?['Key']"}},
+        "Send_now_mail": send_mail(
+            "@{join(" + P("to") + ", ';')}",
+            "@{if(" + test_on + ", '[TEST] ', '')}Password rotation due: @{length(body('Now_all'))} account(s)",
+            body, after("Now_keys"),
+            cc="@if(empty(" + P("cc") + "), null, join(" + P("cc") + ", ';'))"),
+        "Now_result": compose({"id": "@{substring(replace(guid(), '-', ''), 0, 8)}", "type": "reminder_sent",
+                               "at": "@{utcNow()}", "by": "Power Automate",
+                               "payload": {"kind": "@if(" + test_on + ", 'test', 'manual')", "group": None,
+                                           "to": "@" + P("to"), "cc": "@coalesce(" + P("cc") + ", json('[]'))",
+                                           "itemKeys": "@body('Now_keys')",
+                                           "requestEventId": "@{outputs('Event')?['id']}",
+                                           "requestedBy": "@{" + P("requestedBy") + "}"}},
+                              after("Send_now_mail")),
+        "Create_now_file": conn("shared_sharepointonline", "CreateFile", {
+            "dataset": "__SITE_URL__", "folderPath": "__FOLDER__/events",
+            "name": "@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', substring(replace(guid(), '-', ''), 0, 8), '.json')}",
+            "body": "@string(outputs('Now_result'))"}, after("Now_result")),
+    }
+    actions = {}
+    actions.update(read_json_file("Get_file_content", "@triggerOutputs()?['body/{Identifier}']", {}))
+    actions["Event"] = compose(parsed("Get_file_content"), after("Get_file_content"))
+    actions["Is_reminder_request"] = condition(
+        {"and": [{"equals": ["@outputs('Event')?['type']", "reminder_requested"]}]}, send, {}, after("Event"))
+    return flow("Approval Desk - rotation reminder by hand", ["shared_sharepointonline", "shared_office365"],
+                {"When_a_file_is_created": sp_file_trigger("GetOnNewFileItems", "events")}, actions)
+
+
 # ------------------------------------------------------------------ test mail (smoke test, no SharePoint)
 def test_mail():
     """Throwaway flow that proves scheduled reminder mails work: a 5-minute schedule, the Outlook
@@ -513,6 +654,8 @@ def render():
         "approval": approval(),
         "reminder": reminder(),
         "rotation-reminder": rotation_reminder(),
+        "rotation-escalation": rotation_escalation(),
+        "rotation-reminder-now": rotation_reminder_now(),
         "test-mail": test_mail(),
     }
 

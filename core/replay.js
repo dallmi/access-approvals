@@ -87,7 +87,7 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
   mode = mode || 'stamp';
   stamps = stamps || {};
   const enforced = mode !== 'demo';
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, recipientOverrides: {}, groups: {}, notes: {}, assign: {}, decisions: {}, flow: {}, reminders: [], lastReminded: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, touch: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, recipientOverrides: {}, groups: {}, notes: {}, assign: {}, decisions: {}, flow: {}, reminders: [], lastReminded: {}, reminderRequests: [], workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, touch: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
   const addVersion = (def, e, at) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
   (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { by: 'bundled', id: null }, ''); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
   function badDefinition(e, errors) { mark(e, { status: 'invalid', reason: 'bad-definition' }, errors); }
@@ -390,6 +390,16 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
         (c.flow[p.itemKey] = c.flow[p.itemKey] || {}).completed = { at: e.at, outcome: p.outcome, responses: p.responses || [], eventId: e.id, checked };
         break;
       }
+      // a reminder sent by hand: asked for by an admin or an Importer, sent by the flow that watches events/, which
+      // then logs a reminder_sent of kind 'manual' naming this event. Kept with its validity, so the record can show
+      // a request that is still waiting or was not allowed.
+      case 'reminder_requested': {
+        let v = signinValidity(id);
+        if (!v && id.status !== 'demo' && !(byAdmin(id, t) || isImporter(c, id.email, t))) v = { status: 'invalid', reason: 'not-allowed' };
+        mark(e, v || { status: 'valid' });
+        c.reminderRequests.push({ at: t, by: e.by, itemKeys: list(p.itemKeys).map(String), to: list(p.to), cc: list(p.cc), note: String(p.note || ''), test: p.test === true, eventId: e.id, status: v ? v.status : 'valid' });
+        break;
+      }
       // the send log (plan 5): the flow reports each reminder mail it sent; like a flow result it counts only from a flow account
       case 'reminder_sent': {
         let v = signinValidity(id);
@@ -397,7 +407,8 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
         mark(e, v || { status: 'valid' });
         if (v) break;
         const keys = list(p.itemKeys).map(String);
-        c.reminders.push({ at: t, kind: p.kind, group: p.group == null ? null : p.group, to: list(p.to), cc: list(p.cc), itemKeys: keys, eventId: e.id });
+        c.reminders.push({ at: t, kind: p.kind, group: p.group == null ? null : p.group, to: list(p.to), cc: list(p.cc), itemKeys: keys, eventId: e.id,
+          level: Number(p.level) || null, requestEventId: p.requestEventId ? String(p.requestEventId) : null });
         if (p.kind !== 'test') keys.forEach(k => { c.lastReminded[k] = t; });  // a test mail reached nobody real
         break;
       }

@@ -258,7 +258,7 @@ function rcptSuggestHTML(pk) {
   st.hl = Math.min(st.hl, Math.max(st.hits.length - 1, 0));
   if (!st.hits.length) return '<div class="suggest"><div class="sg muted">No match in the people lists. Type a full e-mail address.</div></div>';
   const anyGroup = st.hits.some(e => e.group);
-  return `<div class="suggest">${st.hits.map((e, n) => (anyGroup && n === 0 ? '<div class="sgh">Groups</div>' : anyGroup && !e.group && st.hits[n - 1].group ? '<div class="sgh">People</div>' : '') + `<div class="sg ${n === st.hl ? 'hl' : ''}" data-action="${pk.groups ? 'rcptPick' : 'grpPick'}" data-i="${n}">`
+  return `<div class="suggest">${st.hits.map((e, n) => (anyGroup && n === 0 ? '<div class="sgh">Groups</div>' : anyGroup && !e.group && st.hits[n - 1].group ? '<div class="sgh">People</div>' : '') + `<div class="sg ${n === st.hl ? 'hl' : ''}" data-action="${pk.act || (pk.groups ? 'rcptPick' : 'grpPick')}" data-i="${n}">`
     + (e.from === 'typed' ? `<span class="av box">@</span><span><div class="n">Use “${esc(e.email)}”</div><div class="e">not in any list yet</div></span>`
       : e.group ? `<span class="av">👥</span><span><div class="n">${esc(e.name)}</div></span><span class="why">${esc(rcptMeta(e))}</span>`
       : `${avatar(e)}<span><div class="n">${esc(e.name)}</div><div class="e">${esc(e.email)}</div></span><span class="why">${esc(rcptMeta(e))}</span>`) + '</div>').join('')}</div>`;
@@ -517,9 +517,10 @@ function describeEvent(e) {
     case 'sign_in_check': return `opened the tool in a new browser (sign-in check)`;
     case 'approval_requested': return `sent ${what} to approvers (${(p.approverEmails || []).join(', ')})`;
     case 'approval_completed': return `${p.outcome === 'approved' ? 'approved' : 'rejected'} ${what} via Power Automate — ${(p.responses || []).map(r => (r.name || r.email) + ': ' + r.response).join('; ')}`;
+    case 'reminder_requested': return `asked for a reminder by hand to ${list(p.to).join(', ') || '—'}${p.test ? ' (test)' : ''}`;
     case 'reminder_sent': {
       const n = list(p.itemKeys).length, ac = `${n} account${n === 1 ? '' : 's'}`, to = list(p.to).join(', ');
-      return p.kind === 'test' ? `Test mail to ${to}` : p.kind === 'person' ? `Reminder sent to ${to} (${ac})` : p.kind === 'no-recipient' ? `Reminder sent to the team mailbox, no person found (${ac})`
+      return p.kind === 'test' ? `Test mail to ${to}` : p.kind === 'escalation' ? `Escalation level ${p.level || 2} sent to ${to} (${ac})` : p.kind === 'manual' ? `Reminder by hand sent to ${to}` : p.kind === 'person' ? `Reminder sent to ${to} (${ac})` : p.kind === 'no-recipient' ? `Reminder sent to the team mailbox, no person found (${ac})`
         : p.kind === 'team' ? `Reminder sent to the team mailbox (${ac})` : p.kind === 'held' ? 'Reminders held: exports too old' : `Reminder event (${p.kind == null ? 'unknown' : p.kind})`;
     }
     case 'settings_set': return `changed setting ${p.key} to ${typeof p.value === 'object' ? JSON.stringify(p.value) : p.value}`;
@@ -638,6 +639,14 @@ function vGeneral() {
         <label for="s-rrule">Recipient rule</label><div><select id="s-rrule" data-setting="reminderRule">${[['off', 'Off'], ['modifier', 'Last modifier'], ['owner', 'Owner (from the object name)'], ['both', 'Both, last modifier first']].map(([k, l]) => `<option value="${k}" ${(s.reminderRule || 'off') === k ? 'selected' : ''}>${l}</option>`).join('')}</select><div class="hint">Looks the person up in the HR directory when the account has no hand-set or listed recipient.</div></div>
         <label for="s-rmail">Team mailbox</label><div><input id="s-rmail" type="text" style="width:100%" value="${esc(s.reminderTeamMailbox || '')}" data-setting="reminderTeamMailbox" placeholder="e.g. team@example.com"><div class="hint">Team mailbox only: one weekly mail goes here, grouped by safe. Per person: in CC on every person's mail, and it gets the mail for accounts without a person. Several addresses: separate with commas.</div></div>
         <label for="s-rtest">Send all reminders to (test)</label><div><input id="s-rtest" type="text" style="width:100%" value="${esc(s.reminderTestRecipient || '')}" data-setting="reminderTestRecipient" placeholder="e.g. you@example.com"><div class="hint">While set, every reminder goes only to this address, marked [TEST].</div></div>
+      </div>
+    </div>
+  <div class="card"><h2>Escalation and reminders by hand <small>each needs its own flow: power-automate/rotation-escalation-flow.md</small></h2>
+      <div class="form">
+        <label for="s-resc">Escalate overdue passwords</label><div><select id="s-resc" data-setting="reminderEscalation"><option value="off" ${s.reminderEscalation === 'on' ? '' : 'selected'}>Off</option><option value="on" ${s.reminderEscalation === 'on' ? 'selected' : ''}>On</option></select><div class="hint">Level 2, once a password is overdue: the line manager of the responsible person gets a mail (per-person recipients and the HR directory). Level 3: the head of team.</div></div>
+        <label for="s-rhead">Head of team (level 3)</label><div><input id="s-rhead" type="text" style="width:100%" value="${esc(s.reminderHeadOfTeam || '')}" data-setting="reminderHeadOfTeam" placeholder="e.g. head@example.com"><div class="hint">Empty: no level 3.</div></div>
+        <label for="s-rl3">Level 3 from (days overdue)</label><input id="s-rl3" type="number" min="1" value="${esc(s.reminderLevel3Days)}" data-setting="reminderLevel3Days">
+        <label for="s-rnow">Send a reminder by hand</label><div><select id="s-rnow" data-setting="reminderSendNow"><option value="off" ${s.reminderSendNow === 'on' ? '' : 'selected'}>Off</option><option value="on" ${s.reminderSendNow === 'on' ? 'selected' : ''}>On</option></select><div class="hint">Admins and Importers get “Send reminder now” on an account. Switch it on once the flow “rotation reminder by hand” runs; without the flow nothing is sent.</div></div>
       </div>
     </div>
   <div class="actions" style="display:flex;justify-content:flex-end;margin-top:.75rem"><button class="btn primary" data-action="saveSettings">Save settings</button></div>`;
@@ -796,7 +805,7 @@ function importNote(it) {
   if (!latest || !bs.length || (cfg.importTrust[latest.id] || {}).status === 'verified') return '';
   return `<div class="note">The import this request comes from: ${pills(bs)}<div class="meta">Decisions are judged only against confirmed imports.</div></div>`;
 }
-function closeDrawer() { ui.drawer = null; ui.rcpt = null; ui.cycle = null; $('#drawer').classList.remove('open'); markOpenRow(); }
+function closeDrawer() { ui.drawer = null; ui.rcpt = null; ui.cycle = null; ui.send = null; $('#drawer').classList.remove('open'); markOpenRow(); }
 
 /* ---------- modal ---------- */
 let modalResolve = null;
@@ -951,6 +960,8 @@ async function saveSettings() {
     else if (k === 'reminderRecipients') v = v === 'person' ? 'person' : 'team';
     else if (k === 'reminderRule') v = ['modifier', 'owner', 'both'].includes(v) ? v : 'off';
     else if (k === 'reminderTestRecipient') { v = String(v).trim(); if (v && !EMAIL_RE.test(v)) { badTest = true; return; } }
+    else if (k === 'reminderEscalation' || k === 'reminderSendNow') v = v === 'on' ? 'on' : 'off';
+    else if (k === 'reminderHeadOfTeam') { v = String(v).trim(); if (list(v).some(x => !EMAIL_RE.test(x))) { badTest = true; return; } }
     else if (k === 'baselineDaysToDecision') { if (String(v).trim() === '') v = null; else { v = Number(v); if (!(v >= 0)) return; } }
     else { v = Number(v); if (!(v > 0)) return; }
     const cur = k === 'approvalMode' ? approvalModeOf(cfg, AA) : k === 'requiredApprovals' ? requiredOf(cfg, AA, 'decide') : s[k];
@@ -1108,6 +1119,13 @@ document.addEventListener('click', async e => {
       case 'otherCycle': ui.cycle = { key: a.dataset.key, i: +a.dataset.i }; renderDrawer(a.dataset.key); break;
       case 'tlOpen': ui.tlOpen = a.dataset.k; renderDrawer(ui.drawer); break;
       case 'exportRecord': exportRecord(); break;
+      case 'sendNow': openSend(); break;
+      case 'sendCancel': ui.send = null; renderDrawer(ui.drawer); break;
+      case 'sendGo': await sendGo(); break;
+      case 'sendPickto': case 'sendPickcc': { const w = act.slice(8), h = ui.send['pk' + w].hits[+a.dataset.i]; if (h) sendAdd(w, h); break; }
+      case 'sendRemove': sendRemove(a.dataset.w, a.dataset.k); break;
+      case 'bulkSend': await bulkSend(); break;
+      case 'bulkClear': ui.sel = new Set(); renderView(); break;
       case 'goto': {
         await flushPending();
         ui.tab = a.dataset.tab; ui.f[ui.tab] = {};
@@ -1115,7 +1133,7 @@ document.addEventListener('click', async e => {
         if (pr.startsWith('b:')) ui.f[ui.tab].b = pr.slice(2);
         closeDrawer(); refresh(); window.scrollTo(0, 0); break;
       }
-      case 'open': ui.cycle = null; renderDrawer(a.dataset.key); break;
+      case 'open': ui.cycle = null; ui.send = null; renderDrawer(a.dataset.key); break;
       case 'closeDrawer': closeDrawer(); break;
       case 'rcptPick': { const h = ui.rcpt.hits[+a.dataset.i]; if (h) await rcptAdd(h); break; }
       case 'rcptRemove': await rcptSave(rcptCurrent().filter(x => (a.dataset.group ? x.group !== a.dataset.group : x.email !== a.dataset.email))); break;
@@ -1253,6 +1271,8 @@ document.addEventListener('change', async e => {
   if (ch === 'me') { if (t.value) localStorage.setItem('aa_me', t.value); else localStorage.removeItem('aa_me'); refresh(); return; }
   if (ch === 'who') { ui.who = t.value; renderView(); return; }
   if (ch === 'showAll') { ui.showAll = t.checked; renderView(); return; }
+  if (ch === 'sel') { ui.sel = ui.sel || new Set(); if (t.checked) ui.sel.add(t.dataset.key); else ui.sel.delete(t.dataset.key); renderView(); return; }
+  if (ch === 'selAll') { ui.sel = new Set(t.checked ? overviewRows().filter(i => i.due).map(i => i.key) : []); renderView(); return; }
   if (ch === 'assign') { if (!(await run({ type: 'assign', itemKey: ui.drawer, personId: t.value })).error) toast('Assignment saved'); return; }
   if (t.dataset.filter) return;
   if (t.id === 'fileIn' && t.files[0]) { startImport(t.files[0]); t.value = ''; return; }
@@ -1293,7 +1313,7 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'Enter') { e.preventDefault(); palGo(pal.sel); }
     return;
   }
-  if (e.key === 'Escape') { if ($('#overlay').classList.contains('open')) { closeModal(false); wiz = null; } else if (ui.rejecting) { ui.rejecting = null; refresh(); } else closeDrawer(); }
+  if (e.key === 'Escape') { if ($('#overlay').classList.contains('open')) { closeModal(false); wiz = null; } else if (ui.rejecting) { ui.rejecting = null; refresh(); } else if (ui.send) { ui.send = null; renderDrawer(ui.drawer); } else closeDrawer(); }
   // with a record open, the arrow keys walk through the list behind it
   else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && ui.drawer && !$('#overlay').classList.contains('open') && !/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && stepRecord(e.key === 'ArrowDown' ? 1 : -1)) e.preventDefault();
 });

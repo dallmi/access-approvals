@@ -63,6 +63,7 @@ tbody tr.cur td{background:var(--surface-alt)}
 tbody tr.cur td:first-child{box-shadow:inset 3px 0 0 var(--primary)}
 .dots{display:flex;align-items:center;gap:3px;min-height:1rem;flex-wrap:wrap}
 .dots i{width:8px;height:8px;border-radius:50%;background:var(--grey-3);display:block}
+.dots i.l2{background:var(--warning)}.dots i.l3{background:var(--danger)}
 .dots i.h{background:var(--white);border:2px solid var(--grey-6)}
 .dots i.due{width:2px;height:14px;border-radius:0;background:var(--grey-6);margin:0 2px}
 .legend{display:flex;gap:1rem;flex-wrap:wrap;align-items:center}
@@ -75,6 +76,15 @@ tbody tr.cur td:first-child{box-shadow:inset 3px 0 0 var(--primary)}
 .sstep .n{width:1.7rem;height:1.7rem;border-radius:50%;background:var(--success-bg);color:var(--success);display:flex;align-items:center;justify-content:center;font-weight:600;font-size:.8rem}
 .sstep .n.todo{background:var(--warning-bg);color:var(--warning-text)}
 .sstep b{color:var(--black);font-weight:600;display:block}.sstep small{font-size:.78rem;color:var(--grey-4)}
+.selbar{display:flex;justify-content:space-between;align-items:center;gap:1rem;background:var(--white);border:1px solid var(--grey-6);border-radius:var(--radius);padding:.45rem .9rem;font-size:.82rem}
+table.rot th.ck,table.rot td.ck{width:2rem;cursor:default}
+table.rot input[type=checkbox]{width:.95rem;height:.95rem;accent-color:var(--grey-6);cursor:pointer}
+.sendlist{list-style:none;margin:.6rem 0 0;border:1px solid var(--surface);border-radius:var(--radius);font-size:.82rem}
+.sendlist li{display:flex;justify-content:space-between;gap:1rem;padding:.35rem .6rem}
+.sendlist li+li{border-top:1px solid var(--surface)}
+#drawer .send .row2{display:grid;grid-template-columns:3.2rem 1fr;gap:.5rem;align-items:start;font-size:.82rem}
+#drawer .send .row2>span{color:var(--grey-4);padding-top:.45rem}
+#drawer .send .note-in{width:100%;border:1px solid var(--grey-2);border-radius:var(--radius);padding:.4rem .6rem;font-size:.82rem;color:var(--grey-6)}
 /* the record of an account in the panel */
 #drawer .p-head{margin:-.25rem 0 .9rem;padding:0 4.5rem .7rem 0;border-bottom:2px solid var(--primary)}
 #drawer .p-next{background:var(--row-alt);border:1px solid var(--grey-1);border-radius:var(--radius);padding:.8rem 1rem;display:grid;gap:.45rem}
@@ -87,6 +97,7 @@ tbody tr.cur td:first-child{box-shadow:inset 3px 0 0 var(--primary)}
 .tl{list-style:none;border-left:2px solid var(--grey-1);margin:.2rem 0 .4rem .4rem}
 .tl li{position:relative;padding:.1rem 0 .8rem 1.1rem;font-size:.82rem;display:grid;grid-template-columns:6.4rem 1fr;gap:.5rem}
 .tl li::before{content:"";position:absolute;left:-6px;top:.35rem;width:10px;height:10px;border-radius:50%;background:var(--white);border:2px solid var(--grey-3)}
+.tl li.esc::before{border-color:var(--warning);background:var(--warning-bg)}.tl li.esc.l3::before{border-color:var(--danger);background:var(--danger-bg)}
 .tl li.late::before{border-color:var(--danger)}.tl li.next::before{border-style:dashed}
 .tl li.hand::before{background:var(--grey-6);border-color:var(--grey-6)}
 .tl li.rot::before{border-color:var(--success);background:var(--success-bg)}

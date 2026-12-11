@@ -11,26 +11,33 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 // "7 Dec", with the year when it is not this year; wd: "Mon 14 Dec"
 const fmtDay = (s, wd) => { if (!s) return '—'; const d = toDate(s); return (wd ? WEEKDAYS[d.getDay()] + ' ' : '') + d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }); };
 // an address of the send log as a name, where the tool knows one
-const mailNames = () => memo('names', () => { const m = new Map(); pickerPeople(cfg, view).forEach(p => { if (p.email) m.set(normEmail(p.email), p.name || p.email); }); list(cfg.settings.reminderTeamMailbox).forEach(e => m.set(normEmail(e), 'Team mailbox')); return m; });
+const mailNames = () => memo('names', () => { const m = new Map(); pickerPeople(cfg, view).forEach(p => { if (p.email) m.set(normEmail(p.email), p.name || p.email); }); escalationSettings(cfg).headOfTeam.forEach(e => { if (!m.has(e)) m.set(e, 'Head of team'); }); list(cfg.settings.reminderTeamMailbox).forEach(e => m.set(normEmail(e), 'Team mailbox')); return m; });
 const mailName = e => mailNames().get(normEmail(e)) || e;
 const sentTo = r => `to ${esc(r.to.map(mailName).join(', ') || '—')}${r.cc.length ? ' · copy ' + esc(r.cc.map(mailName).join(', ')) : ''}`;
 // the person who answers for the account (what per-person mode resolves to), and who the next mail goes to
 const respOf = it => { const r = resolveRecipients(cfg, view, it); return r.to.length ? r.to.map(p => p.name || p.email).join(', ') : 'Team mailbox'; };
 const remindedWho = it => (remNow().mode === 'person' && resolveRecipients(cfg, view, it).to.length ? respOf(it) : 'the team mailbox');
 const nextOf = it => nextReminder(cfg, it, cyclesOf(it), new Date(), remNow().freshUntil);
-const nextText = (it, nx) => `${nx.first ? 'first reminder' : 'reminder ' + nx.n} to ${remindedWho(it)}`;
+// escalation: the highest level a due date reached, and the level the next run would have
+const levelOfCycle = cy => (cy ? cy.escalations.reduce((m, e) => Math.max(m, e.level), 1) : 1);
+const hasManager = it => resolveRecipients(cfg, view, it).to.some(p => !!lineManagerOf(view, p.email));
+const nextLevel = (it, nx) => escalationLevel(cfg, daysBetween(it.due, nx.date), hasManager(it));
+const nextText = (it, nx) => {
+  const c = cyclesOf(it), had = levelOfCycle(c[c.length - 1]), lv = nextLevel(it, nx);
+  return `${nx.first ? 'first reminder' : 'reminder ' + nx.n} to ${remindedWho(it)}` + (lv > had ? ` · level ${lv}: adds ${lv === 3 ? 'the head of team' : 'the line manager'}` : lv > 1 ? ` · level ${lv}` : '');
+};
 const DUE_NOW = ['overdue', 'week', 'month'];
-const rotStage = it => { const c = cyclesOf(it), cy = c[c.length - 1]; return cy && cy.reminders.length ? 'reminded' : DUE_NOW.includes(it.bucket) ? 'none' : ''; };
+const rotStage = it => { const c = cyclesOf(it), cy = c[c.length - 1]; return cy && cy.escalations.length ? 'esc' : cy && cy.reminders.length ? 'reminded' : DUE_NOW.includes(it.bucket) ? 'none' : ''; };
 // the reminders of one due date as dots; the bar marks the due date, a ring a reminder sent by hand
 function dotsOf(cy) {
   let out = '', passed = false;
-  cy.reminders.forEach(r => { if (!passed && cy.due && r.day > cy.due) { out += '<i class="due" title="Due date"></i>'; passed = true; } out += `<i class="${r.byHand ? 'h' : ''}" title="${esc(fmtDay(r.day) + ' · ' + r.to.map(mailName).join(', '))}"></i>`; });
+  cy.reminders.forEach(r => { if (!passed && cy.due && r.day > cy.due) { out += '<i class="due" title="Due date"></i>'; passed = true; } const lv = cy.escalations.filter(e => e.day === r.day).reduce((m, e) => Math.max(m, e.level), 1); out += `<i class="${r.byHand ? 'h' : lv > 1 ? 'l' + lv : ''}" title="${esc(fmtDay(r.day) + ' · ' + r.to.map(mailName).join(', '))}"></i>`; });
   return `<span class="dots">${out}</span>`;
 }
 
 /* ---------- the filter bar, in the top bar ---------- */
 const ROT_VIEWS = { attention: i => DUE_NOW.includes(i.bucket), overdue: i => i.bucket === 'overdue', due: i => i.bucket === 'week' || i.bucket === 'month', all: () => true };
-const REM_STAGES = [['none', 'Not reminded yet'], ['reminded', 'Reminded']];
+const REM_STAGES = [['none', 'Not reminded yet'], ['reminded', 'Reminded'], ['esc', 'Escalated']];
 const PERIODS = [['quarter', 'This quarter'], ['last', 'Last quarter'], ['year', 'This year']];
 const rotView = () => (ROT_VIEWS[fval('home', 'view')] ? fval('home', 'view') : 'attention');
 const overviewShown = () => ui.tab === 'home' && view.rotations.length > 0;
@@ -61,6 +68,8 @@ function renderFbar() {
 function vOverview() {
   const rot = view.rotations, s = cfg.settings, over = rot.filter(ROT_VIEWS.overdue).length, due = rot.filter(ROT_VIEWS.due).length, rows = overviewRows(), rr = remNow();
   ui.rows = rows.map(i => ({ key: i.key }));
+  const pick = maySendNow(), sel = ui.sel || new Set(), picked = rows.filter(i => sel.has(i.key));
+  const anyEsc = escalationSettings(cfg).on || rows.some(i => levelOfCycle(cyclesOf(i)[cyclesOf(i).length - 1]) > 1);
   const title = over || due ? [over ? `${plural(over, 'password')} ${over === 1 ? 'is' : 'are'} overdue` : '', due ? `${over ? due + ' more' : plural(due, 'password')} ${due === 1 ? 'is' : 'are'} due within ${s.dueSoonDays} days` : ''].filter(Boolean).join(', ')
     : `No password is due within ${s.dueSoonDays} days`;
   const latest = view.sources.filter(x => x.src.kind === 'rotation' && x.latest).map(x => x.latest.importedAt).sort().pop();
@@ -76,13 +85,14 @@ function vOverview() {
     <p class="subtitle">Where every password stands today · ${plural(rot.length, 'account')}${latest ? ' · last export ' + ago(latest) : ''}</p>
     <div class="auto ${staleNow || heldNext ? 'hold' : ''}"><span>${auto}${cfg.reminders.length ? '' : ' No reminder is on record yet: the weekly flow has to be set up once.'}</span></div>
     <div class="tools"><span>${plural(rows.length, 'account')}${rows.length !== rot.length ? ' of ' + rot.length : ''} · click a row for its record</span>
-      <span class="legend"><span><span class="dots"><i></i></span>reminder</span><span><span class="dots"><i class="due"></i></span>due date</span></span></div>
-    <div class="card wide">${rows.length ? `<table class="rot"><thead><tr><th>Account</th><th>Password due</th><th>Reminders</th><th>Last reminder</th><th>Next step</th></tr></thead><tbody>
+      <span class="legend"><span><span class="dots"><i></i></span>reminder</span>${anyEsc ? '<span><span class="dots"><i class="l2"></i></span>line manager written to</span><span><span class="dots"><i class="l3"></i></span>head of team written to</span>' : ''}${pick ? '<span><span class="dots"><i class="h"></i></span>sent by hand</span>' : ''}<span><span class="dots"><i class="due"></i></span>due date</span></span></div>
+    ${pick && picked.length ? `<div class="selbar"><span><b>${plural(picked.length, 'account')} selected</b></span><span><button class="btn primary sm" data-action="bulkSend">Send reminder now</button> <button class="btn sm" data-action="bulkClear">Clear</button></span></div>` : ''}
+    <div class="card wide">${rows.length ? `<table class="rot"><thead><tr>${pick ? `<th class="ck"><input type="checkbox" data-change="selAll" aria-label="Select all shown" ${picked.length && picked.length === rows.filter(i => i.due).length ? 'checked' : ''}></th>` : ''}<th>Account</th><th>Password due</th><th>Reminders</th><th>Last reminder</th><th>Next step</th></tr></thead><tbody>
       ${rows.map(i => { const c = cyclesOf(i), cy = c[c.length - 1], r = cy ? cy.reminders : [], last = r[r.length - 1], nx = nextOf(i);
-        return `<tr class="click" data-action="open" data-key="${esc(i.key)}">
+        return `<tr class="click" data-action="open" data-key="${esc(i.key)}">${pick ? `<td class="ck" data-action="noop">${i.due ? `<input type="checkbox" data-change="sel" data-key="${esc(i.key)}" aria-label="Select ${esc(i.accountName)}" ${sel.has(i.key) ? 'checked' : ''}>` : ''}</td>` : ''}
           <td data-col="account"><b>${esc(i.accountName)}</b><small>${esc([i.platform, i.safe].filter(Boolean).join(' · ') || '—')}</small></td>
           <td data-col="due">${bucketPill(i.bucket, i.daysLeft)}<small>${i.due ? 'due ' + fmtDay(i.due) : 'no date in the export'}</small></td>
-          <td data-col="reminders">${r.length ? dotsOf(cy) : ''}<small>${r.length || (DUE_NOW.includes(i.bucket) ? 'not reminded yet' : '—')}</small></td>
+          <td data-col="reminders">${r.length ? dotsOf(cy) : ''}<small>${r.length ? r.length + (levelOfCycle(cy) > 1 ? ' · level ' + levelOfCycle(cy) : '') : DUE_NOW.includes(i.bucket) ? 'not reminded yet' : '—'}</small></td>
           <td data-col="last">${last ? fmtDay(last.day) + `<small>${sentTo(last)}</small>` : '—'}</td>
           <td data-col="next">${nx ? fmtDay(nx.date, true) + `<small>${esc(nextText(i, nx))}${nx.held ? ' · on hold without a fresh export' : ''}</small>` : '—'}</td></tr>`; }).join('')}
       </tbody></table>` : `<div class="empty">No account matches. <button class="btn link" data-action="resetFilters" data-tab="home">Show all accounts</button></div>`}</div>`;
@@ -105,19 +115,19 @@ function vReport() {
   ui.rows = rows.map(r => ({ key: r.key, cycle: r.cycle }));
   const early = rows.filter(r => r.daysEarly != null && r.daysEarly >= 0).length, sent = rows.reduce((n, r) => n + r.reminders, 0);
   const judged = rows.filter(r => r.onSchedule !== null), ok = judged.filter(r => r.onSchedule).length, held = rows.filter(r => r.held).length;
-  const num = (v, l) => `<div><b>${v}</b>${l}</div>`;
+  const num = (v, l) => `<div><b>${v}</b>${l}</div>`, lvCol = escalationSettings(cfg).on || rows.some(r => r.level > 1), escal = rows.filter(r => r.level > 1).length;
   return `<h1 class="page-title">Audit report · ${fmtDay(from)} to ${fmtDate(to)}</h1>
     <p class="subtitle">Every password that came due in this period, also the ones rotated long ago, and what was done about each. One row per due date.</p>
-    <div class="nums">${num(rows.length, rows.length === 1 ? 'password came due' : 'passwords came due')}${num(early, 'rotated before the due date')}${num(sent, sent === 1 ? 'reminder sent' : 'reminders sent')}${num(`${ok} of ${judged.length}`, `reminded with the first weekly run inside ${lead} days`)}</div>
+    <div class="nums">${num(rows.length, rows.length === 1 ? 'password came due' : 'passwords came due')}${num(early, 'rotated before the due date')}${num(sent, (sent === 1 ? 'reminder sent' : 'reminders sent') + (escal ? `, ${escal} due ${escal === 1 ? 'date' : 'dates'} escalated` : ''))}${num(`${ok} of ${judged.length}`, `reminded with the first weekly run inside ${lead} days`)}</div>
     ${rows.length - judged.length ? `<p class="subtitle">${plural(rows.length - judged.length, 'due date')} ${rows.length - judged.length === 1 ? 'is' : 'are'} not judged: the tool did not hold the account yet when its first reminder was due.</p>` : ''}
     ${held ? `<p class="subtitle">For ${plural(held, 'due date')} the reminders were held for at least one week because the export was too old.</p>` : ''}
-    <div class="card wide">${rows.length ? `<table class="rot"><thead><tr><th>Account</th><th>Due</th><th>First reminder</th><th>Reminders</th><th>Rotated</th><th>Result</th></tr></thead><tbody>
+    <div class="card wide">${rows.length ? `<table class="rot"><thead><tr><th>Account</th><th>Due</th><th>First reminder</th><th>Reminders</th>${lvCol ? '<th>Highest level</th>' : ''}<th>Rotated</th><th>Result</th></tr></thead><tbody>
       ${rows.map(r => { const cy = cyclesOf(r.it)[r.cycle];
         return `<tr class="click" data-action="openCycle" data-key="${esc(r.key)}" data-cycle="${r.cycle}">
           <td data-col="account"><b>${esc(r.it.accountName)}</b><small>${esc([r.it.platform, r.it.safe].filter(Boolean).join(' · ') || '—')}</small></td>
           <td data-col="due">${fmtDay(r.due)}</td>
           <td data-col="first">${r.firstReminder ? fmtDay(r.firstReminder) + `<small>${r.daysBefore >= 0 ? r.daysBefore + ' days before' : -r.daysBefore + ' days after the due date'}${r.held ? ' · held ' + plural(r.held, 'week') : ''}</small>` : '—'}</td>
-          <td data-col="reminders">${r.reminders ? dotsOf(cy) : ''}<small>${r.reminders}</small></td>
+          <td data-col="reminders">${r.reminders ? dotsOf(cy) : ''}<small>${r.reminders}</small></td>${lvCol ? `<td data-col="level">${r.level > 1 ? r.level : '—'}</td>` : ''}
           <td data-col="rotated">${r.rotatedOn ? fmtDay(r.rotatedOn) : '—'}</td><td data-col="result">${resultPill(r)}</td></tr>`; }).join('')}
       </tbody></table>` : `<div class="empty">${view.rotations.length ? 'No password came due in this period.' : 'No rotation data imported yet.'}</div>`}</div>`;
 }
@@ -127,7 +137,13 @@ function vReport() {
 function recordEvents(it, ci) {
   const cycles = cyclesOf(it), cy = cycles[ci], ev = [], today = isoDate(new Date());
   if (!cy) return ev;
-  cy.reminders.forEach((r, n) => ev.push({ at: r.at, day: r.day, kind: 'reminder', n: n + 1, what: r.byHand ? 'Reminder sent by hand' : 'Reminder ' + (n + 1), to: r.to, cc: r.cc, html: `<b>${r.byHand ? 'Reminder sent by hand' : 'Reminder ' + (n + 1)}</b> ${sentTo(r)}${n === 0 && cy.due ? `<small>${daysBetween(r.day, cy.due) >= 0 ? daysBetween(r.day, cy.due) + ' days before the due date' : 'after the due date'}</small>` : ''}` }));
+  let n = 0;
+  cy.reminders.forEach(r => {
+    if (r.byHand) { ev.push({ at: r.at, day: r.day, kind: 'hand', cls: 'hand', what: 'Reminder sent by hand' + (r.by ? ' (' + r.by + ')' : '') + (r.note ? ': ' + r.note : ''), to: r.to, cc: r.cc, html: `<b>Reminder sent by hand</b>${r.by ? ' by ' + esc(r.by) : ''} ${sentTo(r)}${r.note ? `<small>“${esc(r.note)}”</small>` : ''}` }); return; }
+    n++; ev.push({ at: r.at, day: r.day, kind: 'reminder', n, what: 'Reminder ' + n, to: r.to, cc: r.cc, html: `<b>Reminder ${n}</b> ${sentTo(r)}${n === 1 && cy.due ? `<small>${daysBetween(r.day, cy.due) >= 0 ? daysBetween(r.day, cy.due) + ' days before the due date' : 'after the due date'}</small>` : ''}` });
+  });
+  cy.escalations.forEach(e => ev.push({ at: e.at, day: e.day, kind: 'esc', cls: 'esc l' + e.level, what: 'Escalation level ' + e.level, to: e.to, cc: e.cc, html: `<b>Escalation · level ${e.level}</b> ${sentTo(e)}<small>${e.level === 3 ? 'head of team' : 'line manager of the responsible person'}</small>` }));
+  cy.requests.forEach(q => ev.push({ at: q.at, day: q.day, kind: 'request', cls: 'hand', what: 'Reminder asked for by hand (' + q.by + '), not reported as sent yet', to: q.to, cc: q.cc, html: `<b>Reminder asked for</b> by ${esc(q.by)} ${sentTo(q)}<small>${q.test ? 'test · ' : ''}handed to Power Automate; it shows here as sent once the flow has run${q.note ? ' · “' + esc(q.note) + '”' : ''}</small>` }));
   cy.held.forEach(d => ev.push({ at: d + 'T00:00:01', day: d, kind: 'held', cls: 'late', what: 'Reminders held: the export was too old', html: '<b>Reminders held</b> this week<small>the export was too old</small>' }));
   if (cy.due && cy.due <= today && (!cy.rotatedOn || cy.rotatedOn > cy.due)) ev.push({ at: cy.due + 'T23:59:59', day: cy.due, kind: 'due', cls: 'late', what: 'Due date passed', html: '<b>Due date passed</b>' });
   (it.notes || []).filter(n => { const at = isoTime(n.at), i = cycles.findIndex(x => !x.seenAt || at < x.seenAt); return (i < 0 ? cycles.length - 1 : i) === ci; })
@@ -156,11 +172,12 @@ function rotationPanel(it, factsHTML, people, hist) {
   const pos = (ui.rows || []).findIndex(r => r.key === it.key && (r.cycle == null || r.cycle === ci));
   const top = !cy ? '' : isCur ? `<div class="p-next"><span>${bucketPill(it.bucket, it.daysLeft)} <span class="muted small">${it.due ? 'due ' + fmtDate(it.due) : 'no due date in the export'}</span></span>
       <span class="big">${nx ? `Next: ${fmtDay(nx.date, true)} · ${esc(nextText(it, nx))}` : 'No reminders: the export has no due date for this account'}</span>
-      ${nx && nx.held ? '<span class="muted small">On hold unless a fresh export is imported before then.</span>' : ''}</div>`
+      ${nx && nx.held ? '<span class="muted small">On hold unless a fresh export is imported before then.</span>' : ''}
+      ${maySendNow() && it.due ? '<div><button class="btn primary" data-action="sendNow">Send reminder now</button></div>' : ''}</div>`
     : `<div class="p-next"><span><span class="pill p-grey">closed</span> <span class="muted small">due ${fmtDate(cy.due)} · rotated ${fmtDate(cy.rotatedOn)}</span></span>
       <span class="big">This password was rotated ${daysBetween(cy.rotatedOn, cy.due) >= 0 ? daysBetween(cy.rotatedOn, cy.due) + ' days before' : -daysBetween(cy.rotatedOn, cy.due) + ' days after'} its due date</span></div>`;
   return `<div class="p-head"><h3>${esc(it.accountName)}${it.platform ? ' · ' + esc(it.platform) : ''}</h3><p class="muted small">${esc([it.safe, owner ? 'owner ' + owner : ''].filter(Boolean).join(' · ') || KINDS.rotation.single)}</p></div>
-    ${top}
+    ${ui.send && ui.send.key === it.key ? sendSheet(it) : top}
     <div class="sec who">${rcptSection(it, true)}</div>
     <div class="sec"><h4>What was done <small>${cy ? `${plural(cy.reminders.length, 'reminder')} for the password due ${fmtDay(cy.due)}` : ''}</small></h4>
       ${cy ? timelineHTML(it, ci) : '<p class="muted small">Nothing on record yet.</p>'}
@@ -204,8 +221,8 @@ function rotationCSV(tab) {
   if (tab === 'home') return [['Account', 'Platform', 'Safe', 'Due', 'Days left', 'Responsible', 'Reminders', 'Last reminder', 'Last reminder to', 'Next step', 'Next step on'], ...overviewRows().map(i => {
     const c = cyclesOf(i), r = c.length ? c[c.length - 1].reminders : [], l = r[r.length - 1], nx = nextOf(i);
     return [i.accountName, i.platform, i.safe, i.due, i.daysLeft, respOf(i), r.length, l ? l.day : '', l ? l.to.join(', ') : '', nx ? nextText(i, nx) : '', nx ? nx.date : '']; })];
-  return [['Account', 'Platform', 'Safe', 'Due', 'First reminder', 'Days before due', 'Reminders', 'Weeks held', 'Reminded with the first weekly run', 'Rotated', 'Days early (negative: late)', 'Days overdue'], ...reportRows().map(r =>
-    [r.it.accountName, r.it.platform, r.it.safe, r.due, r.firstReminder, r.daysBefore, r.reminders, r.held, r.onSchedule == null ? 'not judged' : r.onSchedule ? 'yes' : 'no', r.rotatedOn, r.daysEarly, r.daysOverdue])];
+  return [['Account', 'Platform', 'Safe', 'Due', 'First reminder', 'Days before due', 'Reminders', 'Highest level', 'Weeks held', 'Reminded with the first weekly run', 'Rotated', 'Days early (negative: late)', 'Days overdue'], ...reportRows().map(r =>
+    [r.it.accountName, r.it.platform, r.it.safe, r.due, r.firstReminder, r.daysBefore, r.reminders, r.level, r.held, r.onSchedule == null ? 'not judged' : r.onSchedule ? 'yes' : 'no', r.rotatedOn, r.daysEarly, r.daysOverdue])];
 }
 
 /* ---------- set-up: the three things that keep the reminders running ---------- */
@@ -225,3 +242,72 @@ function vSetup() {
 }
 // remember whether the account details were open (toggle does not bubble: capture)
 document.addEventListener('toggle', e => { if (e.target.classList && e.target.classList.contains('acct-more')) ui.acctMore = e.target.open; }, true);
+
+/* ---------- a reminder by hand: admins and Importers, once the team switched it on ---------- */
+const maySendNow = () => cfg.settings.reminderSendNow === 'on' && (demoMode() ? coordinator() : canConfigure() || canImport());
+const mailEntry = e => ({ name: mailName(e), email: normEmail(e) });
+const entryKey = x => (x.group ? 'g:' + x.group : x.email);
+// groups become their members; one address once
+const entryMails = es => [...new Set(es.flatMap(x => (x.group ? ((cfg.groups[x.group] || {}).members || []).map(m => m.email) : [x.email])).map(normEmail).filter(Boolean))];
+// who a reminder sent now would go to: the responsible people (else the team mailbox), with the copies of today's level
+function sendDefaults(it) {
+  const r = resolveRecipients(cfg, view, it), e = escalationSettings(cfg), team = list(cfg.settings.reminderTeamMailbox).map(normEmail).filter(x => EMAIL_RE.test(x)).map(mailEntry);
+  const to = r.to.length ? r.to.map(p => ({ name: p.name || p.email, email: normEmail(p.email) })) : team;
+  const lv = escalationLevel(cfg, -it.daysLeft, hasManager(it)), cc = [...(r.to.length ? team : []), ...r.cc.map(p => ({ name: p.name || p.email, email: normEmail(p.email) }))];
+  if (lv >= 2) r.to.forEach(p => { const m = lineManagerOf(view, p.email); if (m) cc.push(m); });
+  if (lv >= 3) e.headOfTeam.forEach(x => cc.push(mailEntry(x)));
+  const seen = new Set(to.map(x => x.email));
+  return { to, cc: cc.filter(x => x.email && !seen.has(x.email) && seen.add(x.email)) };
+}
+const sendPicker = w => ({ st: () => ui.send['pk' + w], box: `#send-${w}-suggest`, groups: true, act: 'sendPick' + w, chosen: () => rcptChosen(ui.send[w]),
+  add: async e => sendAdd(w, e), last: async () => { if (ui.send && ui.send[w].length) { ui.send[w].pop(); keepNote(); renderDrawer(ui.drawer); focusSend(w); } } });
+PICKERS['send-to'] = sendPicker('to'); PICKERS['send-cc'] = sendPicker('cc');
+const focusSend = w => { const el = document.getElementById('send-' + w); if (el) el.focus(); };
+function openSend() {
+  const it = view.byKey.get(ui.drawer); if (!it) return;
+  ui.send = { key: it.key, ...sendDefaults(it), note: '', pkto: { q: '', hl: 0, hits: [] }, pkcc: { q: '', hl: 0, hits: [] } };
+  ui.cycle = null; renderDrawer(it.key); focusSend('to');
+}
+function sendAdd(w, e) {
+  const x = e.group ? { group: e.group } : { name: e.name || e.email, email: normEmail(e.email) };
+  if (!ui.send[w].some(y => entryKey(y) === entryKey(x))) ui.send[w].push(x);
+  ui.send['pk' + w] = { q: '', hl: 0, hits: [] }; keepNote(); renderDrawer(ui.drawer); focusSend(w);
+}
+function sendRemove(w, k) { ui.send[w] = ui.send[w].filter(x => entryKey(x) !== k); keepNote(); renderDrawer(ui.drawer); }
+const keepNote = () => { const n = document.getElementById('sendNote'); if (n && ui.send) ui.send.note = n.value; };
+function sendSheet(it) {
+  const x = (w, e) => `<span class="x" title="Remove" data-action="sendRemove" data-w="${w}" data-k="${esc(entryKey(e))}">×</span>`;
+  const chipOf = (w, e) => { const g = e.group ? cfg.groups[e.group] : null; return `<span class="chip ${e.group ? 'grp' : ''}">${e.group ? '👥 ' + esc(g ? g.name + ' · ' + g.members.length : e.group) : avatar(e) + esc(e.name || e.email)}${x(w, e)}</span>`; };
+  const row = (w, label, hint) => `<div class="row2"><span>${label}</span><div class="field">${ui.send[w].map(e => chipOf(w, e)).join('')}
+      <input id="send-${w}" type="text" value="${esc(ui.send['pk' + w].q)}" placeholder="${hint}" autocomplete="off"><div id="send-${w}-suggest">${rcptSuggestHTML(PICKERS['send-' + w])}</div></div></div>`;
+  const test = String(cfg.settings.reminderTestRecipient || '').trim();
+  return `<div class="p-next send"><span class="big">Send a reminder now</span>
+      ${row('to', 'To', 'Add a name, group or e-mail')}${row('cc', 'Copy', 'Add someone in copy')}
+      <input class="note-in" id="sendNote" type="text" maxlength="500" placeholder="Add a line of your own (optional)" value="${esc(ui.send.note)}">
+      <span class="muted small">They get the account, its due date and ${it.daysLeft < 0 ? -it.daysLeft + ' days overdue' : it.daysLeft + ' days left'}. The weekly reminders carry on as before.${test ? ` Test is on: the mail goes to ${esc(test)} only.` : ''}</span>
+      <div class="toolbar" style="margin:0"><button class="btn primary" data-action="sendGo" ${ui.send.to.length ? '' : 'disabled'}>Send now</button><button class="btn" data-action="sendCancel">Cancel</button></div></div>`;
+}
+// In the demo nothing leaves the browser: the flow's send report is added at once, so the record shows the whole loop.
+function demoSent(ev) {
+  if (!demoMode()) return;
+  const p = ev.payload;
+  data.events.push({ id: uid(), type: 'reminder_sent', at: new Date(Date.now() + 1000).toISOString(), by: 'Power Automate', payload: { kind: p.test ? 'test' : 'manual', group: null, to: p.to, cc: p.cc, itemKeys: p.itemKeys, requestEventId: ev.id } });
+}
+async function sendGo() {
+  keepNote();
+  const r = await run({ type: 'remind_now', itemKey: ui.send.key, to: entryMails(ui.send.to), cc: entryMails(ui.send.cc), note: ui.send.note }, { silent: true });
+  if (r.error) return;
+  r.events.forEach(demoSent); ui.send = null; refresh(); scheduleDigest();
+  toast(demoMode() ? 'Demo: the reminder is on the record, no mail was sent.' : 'Handed to Power Automate. The mail leaves within a few minutes and shows on the record once it is sent.');
+}
+async function bulkSend() {
+  const items = overviewRows().filter(i => (ui.sel || new Set()).has(i.key) && i.due), plan = items.map(i => ({ i, d: sendDefaults(i) })), none = plan.filter(x => !x.d.to.length);
+  if (!items.length) return;
+  if (none.length) return toast(`${plural(none.length, 'account')} ${none.length === 1 ? 'has' : 'have'} nobody to write to: set a team mailbox or a recipient first`);
+  const lines = plan.slice(0, 8).map(x => `<li><b>${esc(x.i.accountName)}${x.i.platform ? ' · ' + esc(x.i.platform) : ''}</b><span>${esc(x.d.to.map(y => y.name).join(', '))}</span></li>`).join('');
+  if (!(await confirmModal(`Send a reminder for ${plural(items.length, 'account')}?`, `Each account goes to its own people, with the copies of its current level.<ul class="sendlist">${lines}</ul>${plan.length > 8 ? `<p class="muted small">and ${plan.length - 8} more</p>` : ''}`, 'Send now'))) return;
+  let sent = 0;
+  for (const x of plan) { const r = await run({ type: 'remind_now', itemKey: x.i.key, to: entryMails(x.d.to), cc: entryMails(x.d.cc), note: '' }, { silent: true }); if (r.error) break; r.events.forEach(demoSent); sent++; }
+  ui.sel = new Set(); refresh(); scheduleDigest();
+  if (sent) toast(demoMode() ? `Demo: ${plural(sent, 'reminder')} on the record, no mail was sent.` : `${plural(sent, 'reminder')} handed to Power Automate. They leave within a few minutes.`);
+}

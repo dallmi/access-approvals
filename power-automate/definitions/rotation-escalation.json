@@ -1,0 +1,290 @@
+{
+  "displayName": "Approval Desk - rotation escalation",
+  "connectionReferences": [
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+      "source": "Embedded"
+    },
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_office365",
+      "source": "Embedded"
+    }
+  ],
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+      "$connections": {
+        "defaultValue": {},
+        "type": "Object"
+      },
+      "$authentication": {
+        "defaultValue": {},
+        "type": "SecureObject"
+      }
+    },
+    "triggers": {
+      "Mondays_at_8_30": {
+        "type": "Recurrence",
+        "recurrence": {
+          "frequency": "Week",
+          "interval": 1,
+          "timeZone": "W. Europe Standard Time",
+          "schedule": {
+            "weekDays": [
+              "Monday"
+            ],
+            "hours": [
+              "8"
+            ],
+            "minutes": [
+              30
+            ]
+          }
+        }
+      }
+    },
+    "actions": {
+      "Get_digest": {
+        "type": "OpenApiConnection",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_sharepointonline",
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetFileContentByPath",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": {
+            "dataset": "__SITE_URL__",
+            "path": "__FOLDER__/state/digest.json",
+            "inferContentType": false
+          }
+        },
+        "runAfter": {}
+      },
+      "Digest": {
+        "type": "Compose",
+        "inputs": "@json(base64ToString(body('Get_digest')?['$content']))",
+        "runAfter": {
+          "Get_digest": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Today": {
+        "type": "Compose",
+        "inputs": "@utcNow('yyyy-MM-dd')",
+        "runAfter": {
+          "Digest": [
+            "Succeeded"
+          ]
+        }
+      },
+      "E": {
+        "type": "Compose",
+        "inputs": "@outputs('Digest')?['rotationEscalation']",
+        "runAfter": {
+          "Today": [
+            "Succeeded"
+          ]
+        }
+      },
+      "On_and_fresh": {
+        "type": "If",
+        "expression": "@and(equals(outputs('E')?['on'], true), not(empty(outputs('Digest')?['rotationReminders']?['freshUntil'])), lessOrEquals(outputs('Today'), outputs('Digest')?['rotationReminders']?['freshUntil']))",
+        "actions": {
+          "Escalations": {
+            "type": "Foreach",
+            "foreach": "@coalesce(outputs('E')?['groups'], json('[]'))",
+            "actions": {
+              "Esc_all": {
+                "type": "Select",
+                "runAfter": {},
+                "inputs": {
+                  "from": "@items('Escalations')?['accounts']",
+                  "select": {
+                    "Key": "@item()?['key']",
+                    "Safe": "@coalesce(item()?['safe'], 'No safe')",
+                    "Account": "@item()?['account']",
+                    "Platform": "@item()?['platform']",
+                    "Due": "@item()?['nextDue']",
+                    "Days left": "@if(empty(item()?['nextDue']), 9999, div(sub(ticks(item()?['nextDue']), ticks(outputs('Today'))), 864000000000))",
+                    "Responsible": "@coalesce(item()?['responsible'], '')",
+                    "Status": "@item()?['status']"
+                  }
+                }
+              },
+              "Esc_due": {
+                "type": "Query",
+                "runAfter": {
+                  "Esc_all": [
+                    "Succeeded"
+                  ]
+                },
+                "inputs": {
+                  "from": "@body('Esc_all')",
+                  "where": "@lessOrEquals(item()?['Days left'], items('Escalations')?['maxDaysLeft'])"
+                }
+              },
+              "Esc_anything_due": {
+                "type": "If",
+                "expression": {
+                  "and": [
+                    {
+                      "greater": [
+                        "@length(body('Esc_due'))",
+                        0
+                      ]
+                    }
+                  ]
+                },
+                "actions": {
+                  "Table_esc": {
+                    "type": "Table",
+                    "runAfter": {},
+                    "inputs": {
+                      "from": "@body('Esc_due')",
+                      "format": "HTML",
+                      "columns": [
+                        {
+                          "header": "Safe",
+                          "value": "@item()?['Safe']"
+                        },
+                        {
+                          "header": "Account",
+                          "value": "@item()?['Account']"
+                        },
+                        {
+                          "header": "Platform",
+                          "value": "@item()?['Platform']"
+                        },
+                        {
+                          "header": "Due",
+                          "value": "@item()?['Due']"
+                        },
+                        {
+                          "header": "Days left (negative = overdue)",
+                          "value": "@item()?['Days left']"
+                        },
+                        {
+                          "header": "Responsible",
+                          "value": "@item()?['Responsible']"
+                        },
+                        {
+                          "header": "Status",
+                          "value": "@item()?['Status']"
+                        }
+                      ]
+                    }
+                  },
+                  "Esc_keys": {
+                    "type": "Select",
+                    "runAfter": {
+                      "Table_esc": [
+                        "Succeeded"
+                      ]
+                    },
+                    "inputs": {
+                      "from": "@body('Esc_due')",
+                      "select": "@item()?['Key']"
+                    }
+                  },
+                  "Send_escalation_mail": {
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "connectionReferenceName": "shared_office365",
+                        "connectionName": "shared_office365",
+                        "operationId": "SendEmailV2",
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                      },
+                      "parameters": {
+                        "emailMessage/To": "@{join(items('Escalations')?['to'], ';')}",
+                        "emailMessage/Subject": "@{items('Escalations')?['subjectPrefix']}Overdue password rotations: @{length(body('Esc_due'))} account(s)@{if(empty(items('Escalations')?['about']), '', concat(', looked after by ', items('Escalations')?['about']))}",
+                        "emailMessage/Body": "@{if(empty(items('Escalations')?['toName']), '', concat('<p>Hello ', items('Escalations')?['toName'], ',</p>'))}@{if(empty(items('Escalations')?['wouldGoTo']), '', concat('<p><b>Test.</b> Would go to: ', items('Escalations')?['wouldGoTo'], '</p>'))}<p>@{items('Escalations')?['intro']}</p>@{replace(replace(replace(body('Table_esc'), '<table>', '<table style=\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\">'), '<th>', '<th style=\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\">'), '<td>', '<td style=\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top\">')}<p style=\"color:#7A7870\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
+                        "emailMessage/Importance": "Normal",
+                        "emailMessage/Sensitivity": "__LABEL_ID__",
+                        "emailMessage/Cc": "@if(empty(items('Escalations')?['cc']), null, join(items('Escalations')?['cc'], ';'))"
+                      }
+                    },
+                    "runAfter": {
+                      "Esc_keys": [
+                        "Succeeded"
+                      ]
+                    }
+                  },
+                  "Escalation_result": {
+                    "type": "Compose",
+                    "inputs": {
+                      "id": "@{substring(replace(guid(), '-', ''), 0, 8)}",
+                      "type": "reminder_sent",
+                      "at": "@{utcNow()}",
+                      "by": "Power Automate",
+                      "payload": {
+                        "kind": "@items('Escalations')?['kind']",
+                        "level": "@items('Escalations')?['level']",
+                        "group": "@items('Escalations')?['key']",
+                        "to": "@items('Escalations')?['to']",
+                        "cc": "@items('Escalations')?['cc']",
+                        "itemKeys": "@body('Esc_keys')"
+                      }
+                    },
+                    "runAfter": {
+                      "Send_escalation_mail": [
+                        "Succeeded"
+                      ]
+                    }
+                  },
+                  "Create_escalation_file": {
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "connectionReferenceName": "shared_sharepointonline",
+                        "connectionName": "shared_sharepointonline",
+                        "operationId": "CreateFile",
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                      },
+                      "parameters": {
+                        "dataset": "__SITE_URL__",
+                        "folderPath": "__FOLDER__/events",
+                        "name": "@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', substring(replace(guid(), '-', ''), 0, 8), '.json')}",
+                        "body": "@string(outputs('Escalation_result'))"
+                      }
+                    },
+                    "runAfter": {
+                      "Escalation_result": [
+                        "Succeeded"
+                      ]
+                    }
+                  }
+                },
+                "else": {
+                  "actions": {}
+                },
+                "runAfter": {
+                  "Esc_due": [
+                    "Succeeded"
+                  ]
+                }
+              }
+            },
+            "runAfter": {},
+            "runtimeConfiguration": {
+              "concurrency": {
+                "repetitions": 1
+              }
+            }
+          }
+        },
+        "else": {
+          "actions": {}
+        },
+        "runAfter": {
+          "E": [
+            "Succeeded"
+          ]
+        }
+      }
+    }
+  }
+}

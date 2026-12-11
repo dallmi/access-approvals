@@ -5,7 +5,7 @@ let store = null;
 const data = { events: [], imports: [], stamps: {} };  // stamps: eventId -> identity stamp (folder mode)
 let cfg = null, view = null;
 const BUNDLED_WORKFLOWS = [];  // filled by scripts/build_app.py from workflows/*.json
-const ui = { tab: 'home', f: {}, sort: {}, drawer: null, showAll: false, sheet: 0, rejecting: null, pending: null, more: false, navMore: false, cycle: null, rows: [], tlOpen: null, acctMore: false };
+const ui = { tab: 'home', f: {}, sort: {}, drawer: null, showAll: false, sheet: 0, rejecting: null, pending: null, more: false, navMore: false, cycle: null, rows: [], tlOpen: null, acctMore: false, send: null, sel: new Set() };
 
 const me = () => cfg && cfg.people[localStorage.getItem('aa_me') || ''] || null;
 

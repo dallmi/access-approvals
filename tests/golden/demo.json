@@ -4175,6 +4175,12 @@
      "via": "none"
     }
    ]
+  },
+  "rotationEscalation": {
+   "on": false,
+   "level3Days": 14,
+   "headOfTeam": [],
+   "groups": []
   }
  }
 }
