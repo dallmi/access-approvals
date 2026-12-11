@@ -25,6 +25,7 @@ The tool **never stores passwords or secrets**. It tracks metadata only: who has
 | `status` | text | no | Raw status from the source |
 | `sourceRef` | text | no | ID in the source tool |
 | `safe` | text | no | Vault safe of the account (reminders are grouped by it) |
+| `lastModifiedBy` | text | no | Who last changed the vault object; a personnel number (GPN) for a person, a service name for a system (used by the reminder rule, see the directory below) |
 
 ### Request — "which access requests wait for approval?"
 
@@ -53,6 +54,20 @@ The tool **never stores passwords or secrets**. It tracks metadata only: who has
 | `expiresAt` | date | no | Drives "access expiring" |
 | `grantedBy` | text | no | |
 
+### Directory — "who is this personnel number?" (source kind `directory`)
+
+The monthly HR export, imported as a source of kind *People directory (HR)*. Not an item: rows never enter `byKey`, rotations, requests or access; `deriveAccess(...).people` holds the rows of the latest import of each directory source and `directoryOf(view)` (`core/directory.js`) maps `gpnKey` to the person (several sources: the later import wins per GPN). Exactly seven fields are imported; nothing else from the HR file reaches the tool.
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `gpn` | text | yes | Personnel number. Matching uses `gpnKey`: trimmed, digits only, leading zeros removed (`00123456`, `123456`, `123456.0` are one number); anything else (`PACLI…`, `svc-onboard`) is not a GPN and matches nobody |
+| `name` | text | no | |
+| `email` | text | yes | Rows without a valid e-mail are dropped, like rows without a GPN |
+| `lineManagerGpn`, `lineManagerName` | text | no | |
+| `rank`, `division` | text | no | |
+
+`scripts/make_directory_csv.py <hr.parquet> <out.csv> [--month YYYY-MM]` writes this CSV from the consolidated HR parquet (latest month by default) and refuses an output path inside the repository. A new directory source goes stale after 45 days; it does not feed the reminder freshness guard.
+
 ### Status normalization (default keywords, whole words, checked top to bottom, editable per source)
 
 | Normalized | Raw values recognised (case-insensitive, whole words) |
@@ -73,7 +88,7 @@ The tool **never stores passwords or secrets**. It tracks metadata only: who has
 | **Workflow** | definition `{ id, name, origin, kinds[], stages: [{ id, name, required }], approvalMode: "tool" \| "flow" (optional; any other value is a definition error), sod: { noSelfDecision, onePersonOneStage, distinctApprovers } }`. Version 1 is bundled from `workflows/*.json`; every applied `workflow_upsert` (and the older settings `requiredApprovals`/`approvalMode`, which change the Access Approvals definition) adds a version with author and time. An item pins the version current at its import's rule time ("items in flight keep their version"). Role grants live on the roles, not in the definition: a grant change applies immediately, also to items in flight, and is audited in Activity, not in the version history |
 | **Recipient override** | replay state `recipientOverrides[accountKey]` = `{ to: [{ name, email } \| { group }], label, by, at, eventId }`, set by `recipients_set`, removed by `recipients_reset`. Resolution per account (`core/recipients.js`, first level with a To recipient wins, never merged): set by hand, then the recipient list (source kind `recipient`: rows matching `sourceRef`, else `account` (+ `platform` if the row has one), else `safe`), then the rule (not yet wired), then nobody (the digest uses the team mailbox). CC rows of the list apply at every level except nobody; a CC-only match counts as nobody |
 | **Alias** | `alias` → `canonical` account name (joins the same account across tools) |
-| **Source** | `id`, `name`, `kind` (rotation/request/access), `headers[]`, `mapping` (field → column), `rowFilter` (optional list of conditions `{ column, op, value }`, op one of `equals`, `not`, `prefix`, `contains`, `is-true`, `is-false`; all must hold; a column missing from the export blocks the import), `dateFormat`, `statusMap` (raw → normalized), `staleAfterDays` |
+| **Source** | `id`, `name`, `kind` (rotation/request/access/recipient/directory), `headers[]`, `mapping` (field → column), `rowFilter` (optional list of conditions `{ column, op, value }`, op one of `equals`, `not`, `prefix`, `contains`, `is-true`, `is-false`; all must hold; a column missing from the export blocks the import), `dateFormat`, `statusMap` (raw → normalized), `staleAfterDays` |
 
 Built-in role **Admin** (`admin`): always present, cannot be removed or redefined, grants no decisions, only the right to write configuration events.
 

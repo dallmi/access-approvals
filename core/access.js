@@ -1,4 +1,5 @@
 import { norm, normEmail, roleOf, hash, addDays, daysUntil, daysSince, isoTime, codeOrder } from './util.js';
+import { gpnKey } from './directory.js';
 import { grantMatches, stageOf, defVersionAt, stageTally } from './workflows.js';
 
 export const canonical = (c, account) => { const a = String(account || '').trim(); const al = c.aliases[norm(a)]; return al ? al.canonical : a; };
@@ -7,6 +8,7 @@ export function itemKey(c, src, r) {
   if (src.kind === 'rotation') return `rot:${src.id}:${accountKey(c, r.account, r.platform)}`;
   if (src.kind === 'request') return `req:${src.id}:${r.requestId || hash([r.account, r.platform, r.requestType, r.requestedFor, r.requestedAt].join('|'))}`;
   if (src.kind === 'recipient') return `rcp:${src.id}:${norm(r.sourceRef || r.account || r.safe)}|${norm(r.platform)}|${normEmail(r.email)}|${roleOf(r.role)}`;
+  if (src.kind === 'directory') return `dir:${src.id}:${gpnKey(r.gpn)}`;
   return `acc:${src.id}:${norm(r.person)}|${accountKey(c, r.account, r.platform)}|${norm(r.accessRole)}`;
 }
 export const rotationDays = (c, platform) => Number(c.settings.platformRotationDays?.[norm(platform)] || c.settings.defaultRotationDays || 90);
@@ -32,7 +34,7 @@ export const sourceWorkflow = src => (src && src.workflow) || 'access-approvals'
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 export function deriveAccess(c, imports, now) {
-  const out = { rotations: [], requests: [], access: [], recipients: [], sources: [], diffs: {}, byKey: new Map() };
+  const out = { rotations: [], requests: [], access: [], recipients: [], people: [], sources: [], diffs: {}, byKey: new Map() };
   const bySource = {};
   imports.forEach(i => (bySource[i.sourceId] = bySource[i.sourceId] || []).push(i));
   Object.values(bySource).forEach(a => a.sort(importOrder));
@@ -54,6 +56,15 @@ export function deriveAccess(c, imports, now) {
         const email = normEmail(r.email);
         if (!EMAIL_RE.test(email)) return;
         out.recipients.push({ key: itemKey(c, src, r), sourceId: src.id, importedAt: latest.importedAt, sourceRef: String(r.sourceRef || '').trim(), account: String(r.account || '').trim(), accountKey: r.account ? accountKey(c, r.account, r.platform) : '', platform: String(r.platform || '').trim(), safe: String(r.safe || '').trim(), person: String(r.person || '').trim(), email, role: roleOf(r.role) });
+      });
+      continue;
+    }
+    if (src.kind === 'directory') {
+      recordList(latest).forEach(r => {
+        const email = normEmail(r.email), key = gpnKey(r.gpn);
+        if (!key || !EMAIL_RE.test(email)) return;
+        const t = v => String(v == null ? '' : v).trim();
+        out.people.push({ gpn: t(r.gpn), gpnKey: key, name: t(r.name), email, lineManagerGpn: t(r.lineManagerGpn), lineManagerName: t(r.lineManagerName), rank: t(r.rank), division: t(r.division), sourceId: src.id, importedAt: latest.importedAt });
       });
       continue;
     }

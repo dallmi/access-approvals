@@ -219,6 +219,51 @@ const log = (...a) => console.log(...a);
     must(JSON.stringify(imp) === '[{"kind":"recipient","n":6}]', 'recipients: one import of six rows: ' + JSON.stringify(imp));
     await e.close();
   }
+  // ---- people directory (HR export): sample import, then 100,000 rows stay usable ----
+  {
+    const e = await browser.newPage({ viewport: { width: 1360, height: 900 } }); watch(e, 'demo-directory');
+    await e.goto('file://' + APP + '#golden'); await e.click('[data-action=demo]'); await e.waitForTimeout(300);
+    await e.click('nav [data-tab=import]');
+    await e.setInputFiles('#fileIn', S + 'sample-directory.csv'); await e.waitForTimeout(500);
+    await e.fill('[data-wiz=newName]', 'HR directory');
+    await e.selectOption('[data-wiz=kind]', 'directory'); await e.waitForTimeout(200);
+    const maps = await e.$$eval('#modal [data-map]', xs => Object.fromEntries(xs.map(s => [s.dataset.map, s.value])));
+    must(JSON.stringify(maps) === JSON.stringify({ gpn: 'GPN', name: 'Name', email: 'E-mail', lineManagerGpn: 'Line manager GPN', lineManagerName: 'Line manager', rank: 'Rank', division: 'Division' }), 'directory: auto-mapping of the generator header: ' + JSON.stringify(maps));
+    must(/6 records will be imported/.test(await e.$eval('#modal', m => m.innerText)), 'directory: preview reports six records');
+    await e.click('[data-action=wizCommit]'); await e.waitForTimeout(500);
+    const src = await e.evaluate(() => window.__aa.data.events.filter(x => x.type === 'source_upsert' && x.payload.kind === 'directory').map(x => ({ kind: x.payload.kind, stale: x.payload.staleAfterDays })));
+    must(JSON.stringify(src) === '[{"kind":"directory","stale":45}]', 'directory: a new directory source goes stale after 45 days: ' + JSON.stringify(src));
+    const people = await e.evaluate(() => window.__aa.view().people.map(p => p.gpnKey + ':' + p.lineManagerGpn));
+    must(people.length === 6 && people.includes('41000001:41000100'), 'directory: six people in the view: ' + JSON.stringify(people));
+    await e.close();
+  }
+  {
+    const n = 100000, f = path.join(process.cwd(), 'directory-100k.csv');
+    const lines = ['GPN,Name,E-mail,Line manager GPN,Line manager,Rank,Division'];
+    for (let i = 0; i < n; i++) lines.push(`${String(10000000 + i).padStart(8, '0')},Person ${i},person${i}@example.com,${String(10000000 + (i % 500)).padStart(8, '0')},Manager ${i % 500},Associate,Group Functions`);
+    fs.writeFileSync(f, lines.join('\n') + '\n');
+    const e = await browser.newPage({ viewport: { width: 1360, height: 900 } }); watch(e, 'demo-directory-100k');
+    await e.goto('file://' + APP + '#golden'); await e.click('[data-action=demo]'); await e.waitForTimeout(300);
+    await e.click('nav [data-tab=import]');
+    const t0 = Date.now();
+    await e.setInputFiles('#fileIn', f); await e.waitForSelector('[data-wiz=newName]', { timeout: 30000 });
+    await e.fill('[data-wiz=newName]', 'HR directory 100k');
+    await e.selectOption('[data-wiz=kind]', 'directory');
+    await e.waitForFunction(() => /100000 records will be imported/.test(document.querySelector('#modal').innerText), null, { timeout: 30000 });
+    await e.click('[data-action=wizCommit]');
+    await e.waitForFunction(() => window.__aa.view().people.length === 100000, null, { timeout: 30000 });
+    const importMs = Date.now() - t0;
+    await e.waitForFunction(() => !document.querySelector('#overlay').classList.contains('open'), null, { timeout: 30000 });
+    const t1 = Date.now();
+    await e.click('nav [data-tab=rotations]'); await e.waitForSelector('main tbody tr');
+    const renderMs = Date.now() - t1;
+    log('directory 100k: import ' + importMs + ' ms, Rotations tab ' + renderMs + ' ms');
+    must(importMs <= 30000, 'directory 100k: import within 30 s: ' + importMs + ' ms');
+    must(renderMs <= 3000, 'directory 100k: Rotations tab within 3 s after the import: ' + renderMs + ' ms');
+    must((await e.$$eval('main tbody tr', r => r.length)) > 0, 'directory 100k: Rotations tab shows rows');
+    await e.close();
+    fs.unlinkSync(f);
+  }
   // ---------- FOLDER MODE (OPFS stands in for the synced folder) ----------
   const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
   await ctx.addInitScript(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('shared', { create: true }); });

@@ -391,6 +391,7 @@ function itemKey(c, src, r) {
   if (src.kind === 'rotation') return `rot:${src.id}:${accountKey(c, r.account, r.platform)}`;
   if (src.kind === 'request') return `req:${src.id}:${r.requestId || hash([r.account, r.platform, r.requestType, r.requestedFor, r.requestedAt].join('|'))}`;
   if (src.kind === 'recipient') return `rcp:${src.id}:${norm(r.sourceRef || r.account || r.safe)}|${norm(r.platform)}|${normEmail(r.email)}|${roleOf(r.role)}`;
+  if (src.kind === 'directory') return `dir:${src.id}:${gpnKey(r.gpn)}`;
   return `acc:${src.id}:${norm(r.person)}|${accountKey(c, r.account, r.platform)}|${norm(r.accessRole)}`;
 }
 const rotationDays = (c, platform) => Number(c.settings.platformRotationDays?.[norm(platform)] || c.settings.defaultRotationDays || 90);
@@ -416,7 +417,7 @@ const sourceWorkflow = src => (src && src.workflow) || 'access-approvals';
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 function deriveAccess(c, imports, now) {
-  const out = { rotations: [], requests: [], access: [], recipients: [], sources: [], diffs: {}, byKey: new Map() };
+  const out = { rotations: [], requests: [], access: [], recipients: [], people: [], sources: [], diffs: {}, byKey: new Map() };
   const bySource = {};
   imports.forEach(i => (bySource[i.sourceId] = bySource[i.sourceId] || []).push(i));
   Object.values(bySource).forEach(a => a.sort(importOrder));
@@ -438,6 +439,15 @@ function deriveAccess(c, imports, now) {
         const email = normEmail(r.email);
         if (!EMAIL_RE.test(email)) return;
         out.recipients.push({ key: itemKey(c, src, r), sourceId: src.id, importedAt: latest.importedAt, sourceRef: String(r.sourceRef || '').trim(), account: String(r.account || '').trim(), accountKey: r.account ? accountKey(c, r.account, r.platform) : '', platform: String(r.platform || '').trim(), safe: String(r.safe || '').trim(), person: String(r.person || '').trim(), email, role: roleOf(r.role) });
+      });
+      continue;
+    }
+    if (src.kind === 'directory') {
+      recordList(latest).forEach(r => {
+        const email = normEmail(r.email), key = gpnKey(r.gpn);
+        if (!key || !EMAIL_RE.test(email)) return;
+        const t = v => String(v == null ? '' : v).trim();
+        out.people.push({ gpn: t(r.gpn), gpnKey: key, name: t(r.name), email, lineManagerGpn: t(r.lineManagerGpn), lineManagerName: t(r.lineManagerName), rank: t(r.rank), division: t(r.division), sourceId: src.id, importedAt: latest.importedAt });
       });
       continue;
     }
@@ -1042,6 +1052,30 @@ function metrics(c, view, now, { days = 90, months = 6 } = {}) {
     months: monthList
   };
 }
+// People directory (source kind `directory`, the monthly HR export). Pure: no DOM, no I/O, no clock.
+// A GPN (personnel number) is digits only; the leading zeros are not significant.
+
+// Trimmed, a trailing `.0` (spreadsheet number) removed, digits only, leading zeros stripped; anything else is ''.
+function gpnKey(v) {
+  const s = String(v == null ? '' : v).trim().replace(/\.0$/, '');
+  return /^\d+$/.test(s) ? s.replace(/^0+/, '') : '';
+}
+
+const directoryCache = new WeakMap();
+// gpnKey -> person, from view.people. Of several sources the later import wins per GPN.
+function directoryOf(view) {
+  if (!view || typeof view !== 'object') return new Map();
+  let m = directoryCache.get(view);
+  if (!m) {
+    m = new Map();
+    for (const p of view.people || []) {
+      const cur = m.get(p.gpnKey);
+      if (!cur || isoTime(p.importedAt) >= isoTime(cur.importedAt)) m.set(p.gpnKey, p);
+    }
+    directoryCache.set(view, m);
+  }
+  return m;
+}
 // Reminder recipients per account. Pure: no DOM, no I/O, no clock.
 // Precedence, first level that yields a To recipient wins (the levels never merge):
 // set by hand -> recipient list -> rule (Task 6) -> nobody (the digest routes to the team mailbox).
@@ -1390,7 +1424,8 @@ const KINDS = {
     ['nextDue', 'Next due', 'date', ['nextdue', 'nextrotation', 'rotationdue', 'duedate', 'due', 'nachsterotation', 'naechsterotation', 'faellig', 'falligkeit', 'expires', 'expiry']],
     ['status', 'Status', 'text', ['status', 'state', 'zustand']],
     ['sourceRef', 'Source ID', 'text', ['objectid', 'id', 'ref', 'reference', 'key']],
-    ['safe', 'Safe', 'text', ['safe', 'vault', 'folder', 'container']]
+    ['safe', 'Safe', 'text', ['safe', 'vault', 'folder', 'container']],
+    ['lastModifiedBy', 'Last modified by', 'text', ['lastmodifiedby', 'modifiedby']]
   ]},
   request: { label: 'Requests', single: 'Request', fields: [
     ['requestId', 'Request ID', 'text', ['requestid', 'request', 'requestno', 'ticket', 'ticketid', 'number', 'id', 'antrag']],
@@ -1421,9 +1456,18 @@ const KINDS = {
     ['person', 'Person', 'text', ['person', 'name', 'fullname']],
     ['email', 'E-mail', 'text', ['email', 'mail', 'emailaddress']],
     ['role', 'To or CC', 'text', ['role', 'type', 'tocc']]
+  ]},
+  directory: { label: 'People directory (HR)', single: 'Person', fields: [
+    ['gpn', 'Personnel number', 'text', ['gpn', 'personnelnumber', 'employeeid']],
+    ['name', 'Name', 'text', ['name', 'businessname', 'fullname']],
+    ['email', 'E-mail', 'text', ['email', 'emailaddress', 'mail']],
+    ['lineManagerGpn', 'Line manager number', 'text', ['linemanagergpn', 'supervisorgpn']],
+    ['lineManagerName', 'Line manager', 'text', ['linemanagername', 'linemanager', 'supervisorname']],
+    ['rank', 'Rank', 'text', ['rank', 'corporatetitle']],
+    ['division', 'Division', 'text', ['division', 'divisiondesc']]
   ]}
 };
-const REQUIRED = { rotation: [['account'], ['lastRotated', 'nextDue']], request: [['account'], ['status']], access: [['person'], ['account']], recipient: [['sourceRef', 'account', 'safe'], ['email']] };
+const REQUIRED = { rotation: [['account'], ['lastRotated', 'nextDue']], request: [['account'], ['status']], access: [['person'], ['account']], recipient: [['sourceRef', 'account', 'safe'], ['email']], directory: [['gpn'], ['email']] };
 const STATUS_LABEL = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', done: 'Done', other: 'Other' };
 
 const $ = s => document.querySelector(s);
@@ -2679,7 +2723,7 @@ function renderWizard() {
     <div class="step"><div class="t">2 · Which source tool is this?</div><div class="form">
       <label>Source</label><select data-wiz="sourceId"><option value="">New source…</option>${Object.values(cfg.sources).map(s => `<option value="${esc(s.id)}" ${s.id === wiz.sourceId ? 'selected' : ''}>${esc(s.name)} (${esc(KINDS[s.kind].label)})</option>`).join('')}</select>
       ${src ? '' : `<label>Name</label><input type="text" data-wiz="newName" value="${esc(wiz.newName)}" placeholder="e.g. Credential vault export">
-      <label>It contains</label><select data-wiz="kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${k === wiz.kind ? 'selected' : ''}>${v.label} — ${{ rotation: 'when credentials must be rotated', request: 'access requests waiting for approval', access: 'who has access to which account', recipient: 'who gets the rotation reminder for which account' }[k]}</option>`).join('')}</select>`}
+      <label>It contains</label><select data-wiz="kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${k === wiz.kind ? 'selected' : ''}>${v.label} — ${{ rotation: 'when credentials must be rotated', request: 'access requests waiting for approval', access: 'who has access to which account', recipient: 'who gets the rotation reminder for which account', directory: 'personnel numbers with name and e-mail, once a month from the HR export' }[k]}</option>`).join('')}</select>`}
     </div>${src ? '<p class="hint" style="margin-top:.3rem">Columns matched a saved source. Its mapping is pre-filled.</p>' : ''}</div>
     <div class="step"><div class="t">3 · Map the columns <span style="text-transform:none;letter-spacing:0;font-weight:400">— required: ${esc(req)}</span></div><div class="form">
       ${fields.map(([key, label, type]) => `<label>${esc(label)}${type === 'date' ? ' <span class="hint">date</span>' : ''}</label><select data-map="${key}"><option value="">— not in this export —</option>${headers.map(h => `<option ${wiz.mapping[key] === h ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select>`).join('')}
@@ -2705,7 +2749,7 @@ async function commitImport() {
   const statusMap = {};
   document.querySelectorAll('[data-status]').forEach(s => { statusMap[s.dataset.status] = s.value; });
   const rowFilter = wiz.rowFilter.map(c => (c.op === 'is-true' || c.op === 'is-false') ? { column: c.column, op: c.op } : { column: c.column, op: c.op, value: c.value || '' });
-  const next = { id: src ? src.id : slug(wiz.newName) + '-' + uid().slice(0, 4), name: src ? src.name : wiz.newName.trim(), kind: wiz.kind, headers, mapping, rowFilter, dateFormat: wiz.dateFormat, statusMap: { ...(src && src.statusMap || {}), ...statusMap }, staleAfterDays: src ? src.staleAfterDays : (wiz.kind === 'recipient' ? 365 : undefined) };
+  const next = { id: src ? src.id : slug(wiz.newName) + '-' + uid().slice(0, 4), name: src ? src.name : wiz.newName.trim(), kind: wiz.kind, headers, mapping, rowFilter, dateFormat: wiz.dateFormat, statusMap: { ...(src && src.statusMap || {}), ...statusMap }, staleAfterDays: src ? src.staleAfterDays : ({ recipient: 365, directory: 45 }[wiz.kind]) };
   const changed = !src || JSON.stringify([src.mapping, src.rowFilter || [], src.dateFormat, src.statusMap, src.headers]) !== JSON.stringify([next.mapping, next.rowFilter, next.dateFormat, next.statusMap, next.headers]);
   const r = await run({ type: 'import', source: changed ? next : undefined, snapshot: { sourceId: next.id, sourceName: next.name, kind: next.kind, fileName: wiz.file.name, rowCount: records.length, records } });
   if (r.error) return;
@@ -3124,7 +3168,7 @@ function buildDemo() {
 }
 
 /* ---------- start ---------- */
-if (location.hash === '#golden') window.__aa = { replay: (events, imports) => replay(events, BUNDLED_WORKFLOWS, {}, 'demo', imports || data.imports), derive, stores: { FolderStore, DemoStore, ListStore }, poll, metricsCard: v => vMetricsCard(metrics(cfg, v || view, new Date())), buildDigest: () => buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown'), data };  // test hook: golden reference
+if (location.hash === '#golden') window.__aa = { replay: (events, imports) => replay(events, BUNDLED_WORKFLOWS, {}, 'demo', imports || data.imports), derive, view: () => view, stores: { FolderStore, DemoStore, ListStore }, poll, metricsCard: v => vMetricsCard(metrics(cfg, v || view, new Date())), buildDigest: () => buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown'), data };  // test hook: golden reference
 derive(); renderView(); checkRemembered();
 })();
 </script>

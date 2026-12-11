@@ -75,6 +75,21 @@ Die Einträge stehen zuerst als **Awaiting confirmation**. Nach 5–8 Minuten (U
 
 Das erste Konto ist um den **20.12.2026** fällig. Der Flow läuft montags um 8 Uhr; die erste echte Mail kommt **Montag, 21.12.2026**. Einen ersten sinnvollen Testlauf kannst du an jedem Tag davor machen (siehe unten), ohne dass jemand echte Post bekommt.
 
+## Personenverzeichnis aus HR importieren (einmal im Monat)
+
+Das Verzeichnis übersetzt Personalnummern (GPN) in Name und E-Mail-Adresse. Es kommt aus der konsolidierten HR-Parquet-Datei. **Vor dem ersten echten Import** muss der Besitzer der HR-Daten sein OK geben.
+
+1. Warten, bis der neue HR-Monat verfügbar ist.
+2. Im Anaconda Prompt im Ordner des Tools ausführen (die CSV **nicht** im Repository-Ordner ablegen, das Skript lehnt das ab):
+   ```
+   python scripts\make_directory_csv.py <Pfad zur HR-Parquet> <Ausgabe.csv>
+   ```
+   Es nimmt den neuesten Monat; ein bestimmter geht mit `--month 2026-11`. Am Ende steht z. B. `12345 people, month 2026-11, 80 without e-mail skipped`.
+3. Im Tool: **Import** › Datei wählen › **It contains** = **People directory (HR)**. Die sieben Spalten werden von selbst zugeordnet › importieren.
+4. Die CSV danach löschen. Sie enthält Personendaten und gehört nicht ins Repository und nicht in den SharePoint-Ordner des Tools.
+
+Nach 45 Tagen ohne neuen Import zeigt das Tool die Quelle als veraltet an.
+
 ## Test der Erinnerungen (etwa 10 Minuten, 6 Schritte)
 
 Mit der Testadresse gehen **alle** Mails nur an dich, mit `[TEST]` im Betreff und der Zeile „Would go to: …“, die zeigt, wer sie sonst bekäme. Ein Test setzt nichts als „erinnert“; die echte Erinnerung am 21.12.2026 kommt trotzdem.

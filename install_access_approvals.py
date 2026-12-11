@@ -571,6 +571,7 @@ function itemKey(c, src, r) {
   if (src.kind === 'rotation') return `rot:${src.id}:${accountKey(c, r.account, r.platform)}`;
   if (src.kind === 'request') return `req:${src.id}:${r.requestId || hash([r.account, r.platform, r.requestType, r.requestedFor, r.requestedAt].join('|'))}`;
   if (src.kind === 'recipient') return `rcp:${src.id}:${norm(r.sourceRef || r.account || r.safe)}|${norm(r.platform)}|${normEmail(r.email)}|${roleOf(r.role)}`;
+  if (src.kind === 'directory') return `dir:${src.id}:${gpnKey(r.gpn)}`;
   return `acc:${src.id}:${norm(r.person)}|${accountKey(c, r.account, r.platform)}|${norm(r.accessRole)}`;
 }
 const rotationDays = (c, platform) => Number(c.settings.platformRotationDays?.[norm(platform)] || c.settings.defaultRotationDays || 90);
@@ -596,7 +597,7 @@ const sourceWorkflow = src => (src && src.workflow) || 'access-approvals';
 
 const EMAIL_RE = /^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/;
 function deriveAccess(c, imports, now) {
-  const out = { rotations: [], requests: [], access: [], recipients: [], sources: [], diffs: {}, byKey: new Map() };
+  const out = { rotations: [], requests: [], access: [], recipients: [], people: [], sources: [], diffs: {}, byKey: new Map() };
   const bySource = {};
   imports.forEach(i => (bySource[i.sourceId] = bySource[i.sourceId] || []).push(i));
   Object.values(bySource).forEach(a => a.sort(importOrder));
@@ -618,6 +619,15 @@ function deriveAccess(c, imports, now) {
         const email = normEmail(r.email);
         if (!EMAIL_RE.test(email)) return;
         out.recipients.push({ key: itemKey(c, src, r), sourceId: src.id, importedAt: latest.importedAt, sourceRef: String(r.sourceRef || \'').trim(), account: String(r.account || \'').trim(), accountKey: r.account ? accountKey(c, r.account, r.platform) : \'', platform: String(r.platform || \'').trim(), safe: String(r.safe || \'').trim(), person: String(r.person || \'').trim(), email, role: roleOf(r.role) });
+      });
+      continue;
+    }
+    if (src.kind === 'directory') {
+      recordList(latest).forEach(r => {
+        const email = normEmail(r.email), key = gpnKey(r.gpn);
+        if (!key || !EMAIL_RE.test(email)) return;
+        const t = v => String(v == null ? \'' : v).trim();
+        out.people.push({ gpn: t(r.gpn), gpnKey: key, name: t(r.name), email, lineManagerGpn: t(r.lineManagerGpn), lineManagerName: t(r.lineManagerName), rank: t(r.rank), division: t(r.division), sourceId: src.id, importedAt: latest.importedAt });
       });
       continue;
     }
@@ -1222,6 +1232,30 @@ function metrics(c, view, now, { days = 90, months = 6 } = {}) {
     months: monthList
   };
 }
+// People directory (source kind `directory`, the monthly HR export). Pure: no DOM, no I/O, no clock.
+// A GPN (personnel number) is digits only; the leading zeros are not significant.
+
+// Trimmed, a trailing `.0` (spreadsheet number) removed, digits only, leading zeros stripped; anything else is \''.
+function gpnKey(v) {
+  const s = String(v == null ? \'' : v).trim().replace(/\\.0$/, \'');
+  return /^\\d+$/.test(s) ? s.replace(/^0+/, \'') : \'';
+}
+
+const directoryCache = new WeakMap();
+// gpnKey -> person, from view.people. Of several sources the later import wins per GPN.
+function directoryOf(view) {
+  if (!view || typeof view !== 'object') return new Map();
+  let m = directoryCache.get(view);
+  if (!m) {
+    m = new Map();
+    for (const p of view.people || []) {
+      const cur = m.get(p.gpnKey);
+      if (!cur || isoTime(p.importedAt) >= isoTime(cur.importedAt)) m.set(p.gpnKey, p);
+    }
+    directoryCache.set(view, m);
+  }
+  return m;
+}
 // Reminder recipients per account. Pure: no DOM, no I/O, no clock.
 // Precedence, first level that yields a To recipient wins (the levels never merge):
 // set by hand -> recipient list -> rule (Task 6) -> nobody (the digest routes to the team mailbox).
@@ -1570,7 +1604,8 @@ const KINDS = {
     ['nextDue', 'Next due', 'date', ['nextdue', 'nextrotation', 'rotationdue', 'duedate', 'due', 'nachsterotation', 'naechsterotation', 'faellig', 'falligkeit', 'expires', 'expiry']],
     ['status', 'Status', 'text', ['status', 'state', 'zustand']],
     ['sourceRef', 'Source ID', 'text', ['objectid', 'id', 'ref', 'reference', 'key']],
-    ['safe', 'Safe', 'text', ['safe', 'vault', 'folder', 'container']]
+    ['safe', 'Safe', 'text', ['safe', 'vault', 'folder', 'container']],
+    ['lastModifiedBy', 'Last modified by', 'text', ['lastmodifiedby', 'modifiedby']]
   ]},
   request: { label: 'Requests', single: 'Request', fields: [
     ['requestId', 'Request ID', 'text', ['requestid', 'request', 'requestno', 'ticket', 'ticketid', 'number', 'id', 'antrag']],
@@ -1601,9 +1636,18 @@ const KINDS = {
     ['person', 'Person', 'text', ['person', 'name', 'fullname']],
     ['email', 'E-mail', 'text', ['email', 'mail', 'emailaddress']],
     ['role', 'To or CC', 'text', ['role', 'type', 'tocc']]
+  ]},
+  directory: { label: 'People directory (HR)', single: 'Person', fields: [
+    ['gpn', 'Personnel number', 'text', ['gpn', 'personnelnumber', 'employeeid']],
+    ['name', 'Name', 'text', ['name', 'businessname', 'fullname']],
+    ['email', 'E-mail', 'text', ['email', 'emailaddress', 'mail']],
+    ['lineManagerGpn', 'Line manager number', 'text', ['linemanagergpn', 'supervisorgpn']],
+    ['lineManagerName', 'Line manager', 'text', ['linemanagername', 'linemanager', 'supervisorname']],
+    ['rank', 'Rank', 'text', ['rank', 'corporatetitle']],
+    ['division', 'Division', 'text', ['division', 'divisiondesc']]
   ]}
 };
-const REQUIRED = { rotation: [['account'], ['lastRotated', 'nextDue']], request: [['account'], ['status']], access: [['person'], ['account']], recipient: [['sourceRef', 'account', 'safe'], ['email']] };
+const REQUIRED = { rotation: [['account'], ['lastRotated', 'nextDue']], request: [['account'], ['status']], access: [['person'], ['account']], recipient: [['sourceRef', 'account', 'safe'], ['email']], directory: [['gpn'], ['email']] };
 const STATUS_LABEL = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', done: 'Done', other: 'Other' };
 
 const $ = s => document.querySelector(s);
@@ -2859,7 +2903,7 @@ function renderWizard() {
     <div class="step"><div class="t">2 \u00b7 Which source tool is this?</div><div class="form">
       <label>Source</label><select data-wiz="sourceId"><option value="">New source\u2026</option>${Object.values(cfg.sources).map(s => `<option value="${esc(s.id)}" ${s.id === wiz.sourceId ? 'selected' : \''}>${esc(s.name)} (${esc(KINDS[s.kind].label)})</option>`).join(\'')}</select>
       ${src ? \'' : `<label>Name</label><input type="text" data-wiz="newName" value="${esc(wiz.newName)}" placeholder="e.g. Credential vault export">
-      <label>It contains</label><select data-wiz="kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${k === wiz.kind ? 'selected' : \''}>${v.label} \u2014 ${{ rotation: 'when credentials must be rotated', request: 'access requests waiting for approval', access: 'who has access to which account', recipient: 'who gets the rotation reminder for which account' }[k]}</option>`).join(\'')}</select>`}
+      <label>It contains</label><select data-wiz="kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${k === wiz.kind ? 'selected' : \''}>${v.label} \u2014 ${{ rotation: 'when credentials must be rotated', request: 'access requests waiting for approval', access: 'who has access to which account', recipient: 'who gets the rotation reminder for which account', directory: 'personnel numbers with name and e-mail, once a month from the HR export' }[k]}</option>`).join(\'')}</select>`}
     </div>${src ? '<p class="hint" style="margin-top:.3rem">Columns matched a saved source. Its mapping is pre-filled.</p>' : \''}</div>
     <div class="step"><div class="t">3 \u00b7 Map the columns <span style="text-transform:none;letter-spacing:0;font-weight:400">\u2014 required: ${esc(req)}</span></div><div class="form">
       ${fields.map(([key, label, type]) => `<label>${esc(label)}${type === 'date' ? ' <span class="hint">date</span>' : \''}</label><select data-map="${key}"><option value="">\u2014 not in this export \u2014</option>${headers.map(h => `<option ${wiz.mapping[key] === h ? 'selected' : \''}>${esc(h)}</option>`).join(\'')}</select>`).join(\'')}
@@ -2885,7 +2929,7 @@ async function commitImport() {
   const statusMap = {};
   document.querySelectorAll('[data-status]').forEach(s => { statusMap[s.dataset.status] = s.value; });
   const rowFilter = wiz.rowFilter.map(c => (c.op === 'is-true' || c.op === 'is-false') ? { column: c.column, op: c.op } : { column: c.column, op: c.op, value: c.value || \'' });
-  const next = { id: src ? src.id : slug(wiz.newName) + '-' + uid().slice(0, 4), name: src ? src.name : wiz.newName.trim(), kind: wiz.kind, headers, mapping, rowFilter, dateFormat: wiz.dateFormat, statusMap: { ...(src && src.statusMap || {}), ...statusMap }, staleAfterDays: src ? src.staleAfterDays : (wiz.kind === 'recipient' ? 365 : undefined) };
+  const next = { id: src ? src.id : slug(wiz.newName) + '-' + uid().slice(0, 4), name: src ? src.name : wiz.newName.trim(), kind: wiz.kind, headers, mapping, rowFilter, dateFormat: wiz.dateFormat, statusMap: { ...(src && src.statusMap || {}), ...statusMap }, staleAfterDays: src ? src.staleAfterDays : ({ recipient: 365, directory: 45 }[wiz.kind]) };
   const changed = !src || JSON.stringify([src.mapping, src.rowFilter || [], src.dateFormat, src.statusMap, src.headers]) !== JSON.stringify([next.mapping, next.rowFilter, next.dateFormat, next.statusMap, next.headers]);
   const r = await run({ type: 'import', source: changed ? next : undefined, snapshot: { sourceId: next.id, sourceName: next.name, kind: next.kind, fileName: wiz.file.name, rowCount: records.length, records } });
   if (r.error) return;
@@ -3304,7 +3348,7 @@ function buildDemo() {
 }
 
 /* ---------- start ---------- */
-if (location.hash === '#golden') window.__aa = { replay: (events, imports) => replay(events, BUNDLED_WORKFLOWS, {}, 'demo', imports || data.imports), derive, stores: { FolderStore, DemoStore, ListStore }, poll, metricsCard: v => vMetricsCard(metrics(cfg, v || view, new Date())), buildDigest: () => buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown'), data };  // test hook: golden reference
+if (location.hash === '#golden') window.__aa = { replay: (events, imports) => replay(events, BUNDLED_WORKFLOWS, {}, 'demo', imports || data.imports), derive, view: () => view, stores: { FolderStore, DemoStore, ListStore }, poll, metricsCard: v => vMetricsCard(metrics(cfg, v || view, new Date())), buildDigest: () => buildDigest(cfg, view, new Date(), me() ? me().name : 'unknown'), data };  // test hook: golden reference
 derive(); renderView(); checkRemembered();
 })();
 </script>
@@ -5745,6 +5789,7 @@ The tool **never stores passwords or secrets**. It tracks metadata only: who has
 | `status` | text | no | Raw status from the source |
 | `sourceRef` | text | no | ID in the source tool |
 | `safe` | text | no | Vault safe of the account (reminders are grouped by it) |
+| `lastModifiedBy` | text | no | Who last changed the vault object; a personnel number (GPN) for a person, a service name for a system (used by the reminder rule, see the directory below) |
 
 ### Request \u2014 "which access requests wait for approval?"
 
@@ -5773,6 +5818,20 @@ The tool **never stores passwords or secrets**. It tracks metadata only: who has
 | `expiresAt` | date | no | Drives "access expiring" |
 | `grantedBy` | text | no | |
 
+### Directory \u2014 "who is this personnel number?" (source kind `directory`)
+
+The monthly HR export, imported as a source of kind *People directory (HR)*. Not an item: rows never enter `byKey`, rotations, requests or access; `deriveAccess(...).people` holds the rows of the latest import of each directory source and `directoryOf(view)` (`core/directory.js`) maps `gpnKey` to the person (several sources: the later import wins per GPN). Exactly seven fields are imported; nothing else from the HR file reaches the tool.
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `gpn` | text | yes | Personnel number. Matching uses `gpnKey`: trimmed, digits only, leading zeros removed (`00123456`, `123456`, `123456.0` are one number); anything else (`PACLI\u2026`, `svc-onboard`) is not a GPN and matches nobody |
+| `name` | text | no | |
+| `email` | text | yes | Rows without a valid e-mail are dropped, like rows without a GPN |
+| `lineManagerGpn`, `lineManagerName` | text | no | |
+| `rank`, `division` | text | no | |
+
+`scripts/make_directory_csv.py <hr.parquet> <out.csv> [--month YYYY-MM]` writes this CSV from the consolidated HR parquet (latest month by default) and refuses an output path inside the repository. A new directory source goes stale after 45 days; it does not feed the reminder freshness guard.
+
 ### Status normalization (default keywords, whole words, checked top to bottom, editable per source)
 
 | Normalized | Raw values recognised (case-insensitive, whole words) |
@@ -5793,7 +5852,7 @@ The tool **never stores passwords or secrets**. It tracks metadata only: who has
 | **Workflow** | definition `{ id, name, origin, kinds[], stages: [{ id, name, required }], approvalMode: "tool" \\| "flow" (optional; any other value is a definition error), sod: { noSelfDecision, onePersonOneStage, distinctApprovers } }`. Version 1 is bundled from `workflows/*.json`; every applied `workflow_upsert` (and the older settings `requiredApprovals`/`approvalMode`, which change the Access Approvals definition) adds a version with author and time. An item pins the version current at its import's rule time ("items in flight keep their version"). Role grants live on the roles, not in the definition: a grant change applies immediately, also to items in flight, and is audited in Activity, not in the version history |
 | **Recipient override** | replay state `recipientOverrides[accountKey]` = `{ to: [{ name, email } \\| { group }], label, by, at, eventId }`, set by `recipients_set`, removed by `recipients_reset`. Resolution per account (`core/recipients.js`, first level with a To recipient wins, never merged): set by hand, then the recipient list (source kind `recipient`: rows matching `sourceRef`, else `account` (+ `platform` if the row has one), else `safe`), then the rule (not yet wired), then nobody (the digest uses the team mailbox). CC rows of the list apply at every level except nobody; a CC-only match counts as nobody |
 | **Alias** | `alias` \u2192 `canonical` account name (joins the same account across tools) |
-| **Source** | `id`, `name`, `kind` (rotation/request/access), `headers[]`, `mapping` (field \u2192 column), `rowFilter` (optional list of conditions `{ column, op, value }`, op one of `equals`, `not`, `prefix`, `contains`, `is-true`, `is-false`; all must hold; a column missing from the export blocks the import), `dateFormat`, `statusMap` (raw \u2192 normalized), `staleAfterDays` |
+| **Source** | `id`, `name`, `kind` (rotation/request/access/recipient/directory), `headers[]`, `mapping` (field \u2192 column), `rowFilter` (optional list of conditions `{ column, op, value }`, op one of `equals`, `not`, `prefix`, `contains`, `is-true`, `is-false`; all must hold; a column missing from the export blocks the import), `dateFormat`, `statusMap` (raw \u2192 normalized), `staleAfterDays` |
 
 Built-in role **Admin** (`admin`): always present, cannot be removed or redefined, grants no decisions, only the right to write configuration events.
 
@@ -8033,6 +8092,21 @@ Die Eintr\u00e4ge stehen zuerst als **Awaiting confirmation**. Nach 5\u20138 Min
    Einschalten erst, wenn der erste Import im Tool *Confirmed* ist.
 
 Das erste Konto ist um den **20.12.2026** f\u00e4llig. Der Flow l\u00e4uft montags um 8 Uhr; die erste echte Mail kommt **Montag, 21.12.2026**. Einen ersten sinnvollen Testlauf kannst du an jedem Tag davor machen (siehe unten), ohne dass jemand echte Post bekommt.
+
+## Personenverzeichnis aus HR importieren (einmal im Monat)
+
+Das Verzeichnis \u00fcbersetzt Personalnummern (GPN) in Name und E-Mail-Adresse. Es kommt aus der konsolidierten HR-Parquet-Datei. **Vor dem ersten echten Import** muss der Besitzer der HR-Daten sein OK geben.
+
+1. Warten, bis der neue HR-Monat verf\u00fcgbar ist.
+2. Im Anaconda Prompt im Ordner des Tools ausf\u00fchren (die CSV **nicht** im Repository-Ordner ablegen, das Skript lehnt das ab):
+   ```
+   python scripts\\make_directory_csv.py <Pfad zur HR-Parquet> <Ausgabe.csv>
+   ```
+   Es nimmt den neuesten Monat; ein bestimmter geht mit `--month 2026-11`. Am Ende steht z. B. `12345 people, month 2026-11, 80 without e-mail skipped`.
+3. Im Tool: **Import** \u203a Datei w\u00e4hlen \u203a **It contains** = **People directory (HR)**. Die sieben Spalten werden von selbst zugeordnet \u203a importieren.
+4. Die CSV danach l\u00f6schen. Sie enth\u00e4lt Personendaten und geh\u00f6rt nicht ins Repository und nicht in den SharePoint-Ordner des Tools.
+
+Nach 45 Tagen ohne neuen Import zeigt das Tool die Quelle als veraltet an.
 
 ## Test der Erinnerungen (etwa 10 Minuten, 6 Schritte)
 
@@ -10618,13 +10692,22 @@ if __name__ == "__main__":
     sys.exit(code)
 '''
 
+FILES['samples/sample-directory.csv'] = '''GPN,Name,E-mail,Line manager GPN,Line manager,Rank,Division
+41000001,Lena Brandt,lena.brandt@example.com,41000100,Max Imhof,Associate,Group Functions
+41000002,Tom Weber,tom.weber@example.com,41000100,Max Imhof,Analyst,Group Functions
+41000003,Mia Hofer,mia.hofer@example.com,41000100,Max Imhof,Associate,Group Functions
+41000004,Jonas Frei,jonas.frei@example.com,41000100,Max Imhof,Analyst,Group Functions
+41000005,Nora Vogel,nora.vogel@example.com,41000100,Max Imhof,Vice President,Group Functions
+41000100,Max Imhof,max.imhof@example.com,,,Director,Group Functions
+'''
+
 FILES['samples/sample-reminder-recipients.csv'] = '''Account,Safe,Name,Person,E-mail,Role
-demo.brand.global,SM-101-a,PasswordWallet-linkedin.com-1001,Lena Brandt,lena.brandt@example.com,To
+demo.brand.global,SM-101-a,PasswordWallet-linkedin.com-41000003,Lena Brandt,lena.brandt@example.com,To
 demo.brand.visuals,SM-101-a,,Tom Weber,tom.weber@example.com,To
 demo.brand.news,SM-101-a,,Mia Hofer,mia.hofer@example.com,To
 demo.brand.news,SM-101-a,,Jonas Frei,jonas.frei@example.com,To
 ,SM-102-a,,Nora Vogel,nora.vogel@example.com,To
-demo.brand.global,SM-101-a,PasswordWallet-linkedin.com-1001,Paul Lang,paul.lang@example.com,CC
+demo.brand.global,SM-101-a,PasswordWallet-linkedin.com-41000003,Paul Lang,paul.lang@example.com,CC
 demo.brand.clips,SM-101-b,,Ben Kunz,,To
 '''
 
@@ -10755,18 +10838,18 @@ FILES['samples/sample-requests.json'] = '''{
 }'''
 
 FILES['samples/sample-vault-rotations.csv'] = '''VAULTID,SAFE,FOLDER,NAME (Click to open in CyberArk),DEVICETYPE,POLICYID,ADDRESS,USERNAME,USER,APPROVER,Team,Subteam,RotationComplianceStatus,CPMApplicable,CPMHealthStatus,CPMSTATUS,Deleted,DaysBeforeDeletion,INKA,NEWTON_ID,COMMENT,LASTMODIFIEDBY,LASTMODIFIEDDATE,RotationTargetDays,RotationTargetDate,DaysUntilRotationDue
-V1001,SM-101-a,Root,PasswordWallet-linkedin.com-1001,WinDomain,POL-180,linkedin.com,demo.brand.global,VAULT_SM-101-a_USERS,VAULT_SM-101-a_APPROVERS,Social Media,Brand Channels,Rotation Expired,FALSE,,,FALSE,,,,,svc-onboard,2026-06-07,180,2026-12-04,-10
-V1002,SM-101-a,Root,PasswordWallet-instagram.com-1002,WinDomain,POL-180,instagram.com,demo.brand.visuals,VAULT_SM-101-a_USERS,VAULT_SM-101-a_APPROVERS,Social Media,Brand Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,jdoe,2026-06-20,180,2026-12-17,3
-V1003,SM-101-a,Root,PasswordWallet-x.com-1003,WinDomain,POL-180,x.com,demo.brand.news,VAULT_SM-101-a_USERS,VAULT_SM-101-a_APPROVERS,Social Media,Brand Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,jdoe,2026-07-12,180,2027-01-08,25
+V1001,SM-101-a,Root,PasswordWallet-linkedin.com-41000003,WinDomain,POL-180,linkedin.com,demo.brand.global,VAULT_SM-101-a_USERS,VAULT_SM-101-a_APPROVERS,Social Media,Brand Channels,Rotation Expired,FALSE,,,FALSE,,,,,svc-onboard,2026-06-07,180,2026-12-04,-10
+V1002,SM-101-a,Root,PasswordWallet-instagram.com-41000004,WinDomain,POL-180,instagram.com,demo.brand.visuals,VAULT_SM-101-a_USERS,VAULT_SM-101-a_APPROVERS,Social Media,Brand Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,41000001,2026-06-20,180,2026-12-17,3
+V1003,SM-101-a,Root,PasswordWallet-x.com-newsdesk,WinDomain,POL-180,x.com,demo.brand.news,VAULT_SM-101-a_USERS,VAULT_SM-101-a_APPROVERS,Social Media,Brand Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,41000001,2026-07-12,180,2027-01-08,25
 V1004,SM-101-b,Root,PasswordWallet-tiktok.com-1004,WinDomain,POL-180,tiktok.com,demo.brand.clips,VAULT_SM-101-b_USERS,VAULT_SM-101-b_APPROVERS,Social Media,Brand Channels,Non-Compliant - Not rotated by a Human nor CyberArk,FALSE,,,FALSE,,,,,svc-onboard,2026-06-15,180,2026-12-12,-2
-V1005,SM-101-b,Root,PasswordWallet-linkedin.com-1005,WinDomain,POL-180,linkedin.com,demo.brand.careers,VAULT_SM-101-b_USERS,VAULT_SM-101-b_APPROVERS,Social Media,Brand Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,asample,2026-08-16,180,2027-02-12,60
-V1006,SM-102-a,Root,PasswordWallet-wechat.com-1006,WinDomain,POL-180,wechat.com,demo.region.east,VAULT_SM-102-a_USERS,VAULT_SM-102-a_APPROVERS,Social Media,Regional Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,asample,2026-07-01,180,2026-12-28,14
-V1007,SM-102-a,Root,PasswordWallet-instagram.com-1007,WinDomain,POL-180,instagram.com,demo.region.west,VAULT_SM-102-a_USERS,VAULT_SM-102-a_APPROVERS,Social Media,Regional Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,jdoe,2026-07-25,180,2027-01-21,38
+V1005,SM-101-b,Root,PasswordWallet-linkedin.com-41000005,WinDomain,POL-180,linkedin.com,demo.brand.careers,VAULT_SM-101-b_USERS,VAULT_SM-101-b_APPROVERS,Social Media,Brand Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,41000002,2026-08-16,180,2027-02-12,60
+V1006,SM-102-a,Root,PasswordWallet-wechat.com-1006,WinDomain,POL-180,wechat.com,demo.region.east,VAULT_SM-102-a_USERS,VAULT_SM-102-a_APPROVERS,Social Media,Regional Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,41000002,2026-07-01,180,2026-12-28,14
+V1007,SM-102-a,Root,PasswordWallet-instagram.com-1007,WinDomain,POL-180,instagram.com,demo.region.west,VAULT_SM-102-a_USERS,VAULT_SM-102-a_APPROVERS,Social Media,Regional Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,41000001,2026-07-25,180,2027-01-21,38
 V1008,SM-102-a,Root,PasswordWallet-x.com-1008,WinDomain,POL-180,x.com,demo.region.old,VAULT_SM-102-a_USERS,VAULT_SM-102-a_APPROVERS,Social Media,Regional Channels,Rotation Expired,FALSE,,,TRUE,30,,,,svc-onboard,2026-06-11,180,2026-12-08,-6
-V1009,SM-103-a,Root,PasswordWallet-linkedin.com-1009,WinDomain,POL-180,linkedin.com,demo.exec.one,VAULT_SM-103-a_USERS,VAULT_SM-103-a_APPROVERS,Social Media,Executive Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,asample,2026-06-24,180,2026-12-21,7
+V1009,SM-103-a,Root,PasswordWallet-linkedin.com-1009,WinDomain,POL-180,linkedin.com,demo.exec.one,VAULT_SM-103-a_USERS,VAULT_SM-103-a_APPROVERS,Social Media,Executive Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,41000002,2026-06-24,180,2026-12-21,7
 V1010,SM-103-a,Root,PasswordWallet-x.com-1010,WinDomain,POL-90,x.com,demo.exec.two,VAULT_SM-103-a_USERS,VAULT_SM-103-a_APPROVERS,Social Media,Executive Channels,Not Expiring Yet,FALSE,,,FALSE,,,,,svc-onboard,2026-10-30,90,2027-01-28,45
-V1011,WIN-300-a,Root,PasswordWallet-intranet.example.com-1011,WinDomain,POL-180,intranet.example.com,demo.tools.admin,VAULT_WIN-300-a_USERS,VAULT_WIN-300-a_APPROVERS,Social Media,Shared Tools,Not Expiring Yet,FALSE,,,FALSE,,,,,jdoe,2026-06-22,180,2026-12-19,5
-V1012,SM-101-a,Root,PasswordWallet-linkedin.com-1012,WinDomain,POL-180,linkedin.com,demo.web.shared,VAULT_SM-101-a_USERS,VAULT_SM-101-a_APPROVERS,Brand Digital,Web,Not Expiring Yet,FALSE,,,FALSE,,,,,asample,2026-06-26,180,2026-12-23,9
+V1011,WIN-300-a,Root,PasswordWallet-intranet.example.com-1011,WinDomain,POL-180,intranet.example.com,demo.tools.admin,VAULT_WIN-300-a_USERS,VAULT_WIN-300-a_APPROVERS,Social Media,Shared Tools,Not Expiring Yet,FALSE,,,FALSE,,,,,41000001,2026-06-22,180,2026-12-19,5
+V1012,SM-101-a,Root,PasswordWallet-linkedin.com-1012,WinDomain,POL-180,linkedin.com,demo.web.shared,VAULT_SM-101-a_USERS,VAULT_SM-101-a_APPROVERS,Brand Digital,Web,Not Expiring Yet,FALSE,,,FALSE,,,,,41000002,2026-06-26,180,2026-12-23,9
 V1013,UX-200-a,Root,PasswordWallet-host-01.example.com-1013,UnixSSH,POL-90,host-01.example.com,demo.srv.root,VAULT_UX-200-a_USERS,VAULT_UX-200-a_APPROVERS,Infrastructure,Servers,Rotation Expired,FALSE,,,FALSE,,,,,svc-cpm,2026-09-07,90,2026-12-06,-8
 V1014,UX-200-a,Root,PasswordWallet-host-02.example.com-1014,UnixSSH,POL-90,host-02.example.com,demo.srv.backup,VAULT_UX-200-a_USERS,VAULT_UX-200-a_APPROVERS,Infrastructure,Servers,Not Expiring Yet,FALSE,,,FALSE,,,,,svc-cpm,2026-10-15,90,2027-01-13,30
 '''
