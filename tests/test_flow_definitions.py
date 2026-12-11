@@ -30,7 +30,7 @@ def ok(cond, msg):
 def walk_actions(actions, out):
     for name, a in actions.items():
         out[name] = a
-        if a.get("type") == "If":
+        if a.get("type") in ("If", "Foreach"):
             walk_actions(a.get("actions", {}), out)
             walk_actions(a.get("else", {}).get("actions", {}), out)
     return out
@@ -40,7 +40,7 @@ def scopes(actions):
     """(scope dict) for every nesting level, to check runAfter within a scope."""
     yield actions
     for a in actions.values():
-        if a.get("type") == "If":
+        if a.get("type") in ("If", "Foreach"):
             yield from scopes(a.get("actions", {}))
             yield from scopes(a.get("else", {}).get("actions", {}))
 
@@ -55,7 +55,8 @@ for path in sorted(DEFS.glob("*.json")):
     ok(text.isascii(), f"{n}: ASCII only")
     ok(isinstance(d["connectionReferences"], list) and all(set(r) == {"id", "source"} for r in d["connectionReferences"]),
        f"{n}: connection references as a list of id/source")
-    ok(set(re.findall(r"__[A-Z_]+__", text)) <= {"__SITE_URL__", "__LIBRARY__", "__FOLDER__"}, f"{n}: only known placeholders")
+    known = ({"__TEST_TO__", "__STOP_AT__"} if n == "test-mail" else {"__SITE_URL__", "__LIBRARY__", "__FOLDER__"}) | {"__LABEL_ID__"}
+    ok(set(re.findall(r"__[A-Z_]+__", text)) <= known, f"{n}: only known placeholders")
     defn = d["definition"]
     acts = walk_actions(defn["actions"], {})
     ops = [a for a in list(acts.values()) + list(defn["triggers"].values()) if a.get("type") in ("OpenApiConnection", "OpenApiConnectionWebhook")]
@@ -113,16 +114,21 @@ team_files = sent_files(rr_acts["Team_mode"]["actions"])
 ok(len(held_files) == 1 and len(team_files) >= 1, "rotation reminder: held and team branch each write an event file")
 held_ev = result_of(held_files[0], rr_acts) if held_files else None
 team_ev = result_of(team_files[0], rr_acts) if team_files else None
-ok(held_ev and held_ev["type"] == "reminder_sent" and held_ev["payload"]["kind"] == "held" and held_ev["payload"]["reason"] == "stale-import"
+ok(held_ev and held_ev["type"] == "reminder_sent" and "'held'" in held_ev["payload"]["kind"] and held_ev["payload"]["reason"] == "stale-import"
    and held_ev["payload"]["group"] is None and held_ev["by"] == "Power Automate", "held branch writes reminder_sent kind held, reason stale-import")
-ok(team_ev and team_ev["type"] == "reminder_sent" and team_ev["payload"]["kind"] == "team" and team_ev["by"] == "Power Automate",
+ok(team_ev and team_ev["type"] == "reminder_sent" and "'team'" in team_ev["payload"]["kind"] and team_ev["by"] == "Power Automate",
    "team branch writes reminder_sent kind team")
 ok(all(a["inputs"]["parameters"]["name"] == ap_acts["Create_result_file"]["inputs"]["parameters"]["name"] for a in held_files + team_files),
    "event files are named like the approval result file")
-rec_expr = "@if(empty(outputs('R')?['teamMailbox']), outputs('Digest')?['teamEmails'], outputs('R')?['teamMailbox'])"
-ok(rr_acts["Recipients"]["inputs"] == rec_expr, "recipients fall back to teamEmails when teamMailbox is empty")
+rec_expr = "if(empty(outputs('R')?['teamMailbox']), outputs('Digest')?['teamEmails'], outputs('R')?['teamMailbox'])"
+rec_in = rr_acts["Recipients"]["inputs"]
+ok(rec_expr in rec_in, "recipients fall back to teamEmails when teamMailbox is empty (stage-1 expression kept)")
+ok("empty(outputs('R')?['team']?['to'])" in rec_in and rec_in.endswith(", outputs('R')?['team']?['to']))"),
+   "recipients use team.to, falling back to the stage-1 expression for an older digest")
+ok("equals(outputs('R')?['test'], true)" in rec_in, "in test mode team.to is used even when empty (fail closed, no fallback to real people)")
 mails = [a for a in rr_acts.values() if a.get("type") == "OpenApiConnection" and a["inputs"]["host"]["operationId"] == "SendEmailV2"]
-ok(len(mails) == 2 and all("join(outputs('Recipients'), ';')" in m["inputs"]["parameters"]["emailMessage/To"] for m in mails),
+ok(len(mails) == 3, "rotation reminder: held, team and person mail")
+ok(all("join(outputs('Recipients'), ';')" in rr_acts[n]["inputs"]["parameters"]["emailMessage/To"] for n in ("Send_held_mail", "Send_team_mail")),
    "held and team mail both go to the recipients (with the fallback)")
 ok(rr_acts["Fresh"]["expression"] == "@and(not(empty(outputs('R')?['freshUntil'])), lessOrEquals(outputs('Today'), outputs('R')?['freshUntil']))",
    "freshness is checked against today")
@@ -133,6 +139,84 @@ ok(rr_acts["All"]["inputs"]["select"]["Safe"] == "@coalesce(item()?['safe'], 'No
 ok([c["header"] for c in rr_acts["Table_due"]["inputs"]["columns"]]
    == ["Safe", "Account", "Platform", "Due", "Days left (negative = overdue)", "Status"],
    "mail table headers; days left says that negative means overdue")
+
+# person branch and test switch
+tmode = rr_acts["Team_mode"]
+groups = tmode["else"]["actions"].get("Groups")
+ok(groups and groups["type"] == "Foreach" and groups["foreach"] == "@coalesce(outputs('R')?['groups'], json('[]'))",
+   "Team_mode No branch: Foreach over R.groups (empty for an older digest)")
+ok(groups and groups["runtimeConfiguration"]["concurrency"]["repetitions"] == 1, "Groups runs one group at a time")
+gm = rr_acts["Send_group_mail"]["inputs"]["parameters"]
+ok(gm["emailMessage/To"] == "@{join(items('Groups')?['to'], ';')}", "person mail: To from the group")
+# an empty CC list must not become '' (Send an email (V2) may reject an empty CC): a non-interpolated expression gives null
+ok(gm["emailMessage/Cc"] == "@if(empty(items('Groups')?['cc']), null, join(items('Groups')?['cc'], ';'))",
+   "person mail: CC from the group, null when the group has none: " + gm["emailMessage/Cc"])
+ok(not gm["emailMessage/Cc"].startswith("@{"), "person mail: CC is not string interpolation (that would turn null into '')")
+ok(gm["emailMessage/Subject"].startswith("@{items('Groups')?['subjectPrefix']}") and "items('Groups')?['noRecipient']" in gm["emailMessage/Subject"]
+   and "Password rotations due, no person found: " in gm["emailMessage/Subject"] and "length(body('Group_due'))" in gm["emailMessage/Subject"],
+   "person mail subject: test prefix, no-recipient wording, count")
+ok("items('Groups')?['toName']" in gm["emailMessage/Body"] and "items('Groups')?['wouldGoTo']" in gm["emailMessage/Body"]
+   and "body('Group_table')" in gm["emailMessage/Body"] and "outputs('R')?['leadDays']" in gm["emailMessage/Body"],
+   "person mail body: greeting, test paragraph, lead days, table")
+ok(rr_acts["Group_all"]["inputs"]["from"] == "@items('Groups')?['accounts']"
+   and rr_acts["Group_all"]["inputs"]["select"]["Also reminded"] == "@join(coalesce(item()?['alsoTo'], json('[]')), ', ')",
+   "Group_all takes the group's accounts and adds 'Also reminded'")
+ok("coalesce(" in rr_acts["Group_all"]["inputs"]["select"]["Also reminded"], "'Also reminded' is null-safe (no-recipient accounts)")
+ok("lessOrEquals(item()?['Days left'], outputs('R')?['leadDays'])" in rr_acts["Group_due"]["inputs"]["where"], "Group_due filters by lead days")
+ok(set(rr_acts["Group_anything_due"]["actions"]) >= {"Group_table", "Group_keys", "Send_group_mail", "Group_result", "Create_Group_file"},
+   "Group_anything_due holds table, keys, mail and the send-log event")
+gev = result_of(sent_files(tmode["else"]["actions"])[0], rr_acts)
+ok(gev["payload"]["kind"] == "@items('Groups')?['kind']" and gev["payload"]["group"] == "@items('Groups')?['key']"
+   and gev["payload"]["to"] == "@items('Groups')?['to']" and gev["payload"]["cc"] == "@items('Groups')?['cc']"
+   and gev["payload"]["itemKeys"] == "@body('Group_keys')", "person event: kind, group, to, cc, itemKeys from the group")
+all_events = [a["inputs"] for a in rr_acts.values() if a["type"] == "Compose" and isinstance(a["inputs"], dict) and a["inputs"].get("type") == "reminder_sent"]
+ok(len(all_events) == 3 and all(("outputs('R')?['test']" in e["payload"]["kind"]) or e["payload"]["kind"] == "@items('Groups')?['kind']" for e in all_events)
+   and not any(e["payload"]["kind"] in ("team", "held") for e in all_events),
+   "every reminder_sent kind comes from the test switch or the group, none is a fixed string")
+ok("equals(outputs('R')?['test'], true)" in held_ev["payload"]["kind"] and "equals(outputs('R')?['test'], true)" in team_ev["payload"]["kind"],
+   "test check is null-safe (equals ... true) for an older digest")
+for n in ("Send_held_mail", "Send_team_mail"):
+    pm = rr_acts[n]["inputs"]["parameters"]
+    ok(pm["emailMessage/Subject"].startswith("@{outputs('R')?['team']?['subjectPrefix']}")
+       and "outputs('R')?['team']?['wouldGoTo']" in pm["emailMessage/Body"], n + ": test prefix and 'would go to' paragraph")
+ok(gm.get("emailMessage/Sensitivity") == "__LABEL_ID__", "person mail carries the sensitivity label")
+
+# every mail carries the sensitivity label: unlabelled mails from Power Platform are rejected (2026-12-11)
+all_mails = [(path.stem, a) for path in sorted(DEFS.glob("*.json"))
+             for a in walk_actions(json.loads(path.read_text())["definition"]["actions"], {}).values()
+             if a.get("type") == "OpenApiConnection" and a["inputs"]["host"]["operationId"] == "SendEmailV2"]
+ok(len(all_mails) == 5 and all(a["inputs"]["parameters"].get("emailMessage/Sensitivity") == "__LABEL_ID__" for _, a in all_mails),
+   "every mail (reminder, held, team, per person, test) carries the sensitivity label")
+ok(all(a["inputs"]["parameters"].get("emailMessage/Importance") == "Normal" for _, a in all_mails),
+   "every mail is sent with Normal importance (the connector's default was Low)")
+ok(all("@{body('Table_" not in a["inputs"]["parameters"]["emailMessage/Body"]
+       and "<td style=" in a["inputs"]["parameters"]["emailMessage/Body"] for _, a in all_mails),
+   "every table in a mail is styled (rules, padding)")
+
+# throwaway test flow (power-automate/TEST-ERINNERUNG.md): schedule + Outlook + the same due branch
+tm = json.loads((DEFS / "test-mail.json").read_text())
+tm_text = json.dumps(tm)
+tm_acts = walk_actions(tm["definition"]["actions"], {})
+tm_rec = list(tm["definition"]["triggers"].values())[0]
+ok(tm_rec["type"] == "Recurrence" and tm_rec["recurrence"] == {"frequency": "Minute", "interval": 5}, "test mail runs every 5 minutes")
+ok([r["id"].split("/")[-1] for r in tm["connectionReferences"]] == ["shared_office365"] and "sharepoint" not in tm_text.lower(),
+   "test mail needs only the Outlook connection, no SharePoint")
+ok(tm_acts["Before_stop_time"]["expression"] == "@less(ticks(utcNow()), ticks('__STOP_AT__'))"
+   and list(tm["definition"]["actions"]) == ["Before_stop_time"] and tm_acts["Before_stop_time"]["else"]["actions"] == {},
+   "test mail sends nothing after the stop time")
+ok(all(tm_acts[k]["inputs"] == rr_acts[k]["inputs"] for k in ("All", "Due", "Table_due", "DueKeys"))
+   and tm_acts["Anything_due"]["expression"] == rr_acts["Anything_due"]["expression"],
+   "test mail uses the rotation reminder's due branch unchanged")
+tm_mail = tm_acts["Send_test_mail"]["inputs"]["parameters"]
+ok(tm_mail["emailMessage/To"] == "__TEST_TO__" and tm_mail["emailMessage/Subject"].startswith("[TEST] ")
+   and set(tm_mail) == set(mails[0]["inputs"]["parameters"]), "test mail goes to the tester, same Outlook fields as the real mail")
+demo = tm_acts["R"]["inputs"]
+offsets = [None if a["nextDue"] is None else int(re.search(r"addDays\(utcNow\(\), (-?\d+),", a["nextDue"]).group(1))
+           for a in demo["accounts"]]
+ok(len([o for o in offsets if o is not None and o <= demo["leadDays"]]) == 3 and "Expected: 3 rows" in tm_text,
+   "demo data: exactly 3 of 5 accounts are due (boundary 30 in, 31 out, no date out), as the mail says")
+ok(any(a["safe"] is None for a in demo["accounts"]) and all(a["account"].startswith("demo_") for a in demo["accounts"]),
+   "demo data only, one account without a safe")
 
 # the factory's filter (copy file) must compare connector ids with their closing quote:
 # shared_office365 is the start of shared_office365users (real failure, 2026-12-09)
@@ -155,12 +239,21 @@ cases = [
 for raw, want in cases:
     ok(pf.parse_folder_address(raw) == want, "folder address " + raw.split(".com", 1)[-1][:45])
 
+LABEL = "0a1b2c3d-0000-4000-8000-00000000abcd"
 vals = pf.values_for({"site": host + "/teams/X", "folder": '/Shared Documents/A "q"/B', "library": "Dokumente"})
+vals["__LABEL_ID__"] = LABEL
 for path in sorted(DEFS.glob("*.json")):
+    if path.stem == "test-mail":
+        continue
     d = pf.fill(path.read_text(), vals)
     t = json.dumps(d)
     ok("__" not in t.replace("__ORG__", ""), f"{path.stem}: filled completely")
     ok('/Shared Documents/A \\"q\\"/B' in t, f"{path.stem}: quotes in a folder name stay valid JSON")
+import datetime as dt  # noqa: E402
+tv = pf.test_values("tester@example.org", dt.datetime(2026, 12, 11, 14, 7, 33, tzinfo=dt.timezone.utc))
+ok(tv == {"__TEST_TO__": "tester@example.org", "__STOP_AT__": "2026-12-11T17:07:00Z"}, "test flow stops 3 hours after preparing")
+t = json.dumps(pf.fill((DEFS / "test-mail.json").read_text(), dict(tv, __LABEL_ID__=LABEL)))
+ok("__" not in t and "tester@example.org" in t and "ticks('2026-12-11T17:07:00Z')" in t, "test-mail: filled completely")
 
 for raw, want in [("https://c.sharepoint.com/teams/X/_layouts/15/listedit.aspx?List=%7B1A2B3C4D-0000-4000-8000-1234567890AB%7D", "1a2b3c4d-0000-4000-8000-1234567890ab"),
                   ("{1a2b3c4d-0000-4000-8000-1234567890ab}", "1a2b3c4d-0000-4000-8000-1234567890ab"), ("1a2b3c4d-0000-4000-8000-1234567890ab", "1a2b3c4d-0000-4000-8000-1234567890ab"), ("Dokumente", None),
@@ -183,7 +276,9 @@ with tempfile.TemporaryDirectory() as d:
 with tempfile.TemporaryDirectory() as d:
     answers = iter([host + "/:f:/r/teams/X/Shared%20Documents/Desk?e=1",
                     "Dokumente",  # a name is refused: the id is needed
-                    host + "/teams/X/_layouts/15/listedit.aspx?List=%7B1A2B3C4D-0000-4000-8000-1234567890AB%7D", "", "w", "", "", "", ""])
+                    host + "/teams/X/_layouts/15/listedit.aspx?List=%7B1A2B3C4D-0000-4000-8000-1234567890AB%7D",
+                    "no id here", '"emailMessage/Sensitivity": "0A1B2C3D-0000-4000-8000-00000000ABCD",',
+                    "", "w", "", "", "", ""])
     clips = []
     pf.ask = lambda prompt: next(answers)
     pf.clipboard_set = lambda text: clips.append(text) or True
@@ -193,14 +288,36 @@ with tempfile.TemporaryDirectory() as d:
     ok(code == 0 and len(clips) == 6, "five flows on the clipboard, one of them twice ('w')")
     ok(saved["flows"] == {"site": host + "/teams/X", "folder": "/Shared Documents/Desk", "library": "1a2b3c4d-0000-4000-8000-1234567890ab"},
        "settings kept on the machine")
+    ok(saved["sensitivity_label"] == LABEL and LABEL in clips[-1] and sum(LABEL in c for c in clips) == 2,
+       "label id read from a pasted code line, kept on the machine, filled into the mail flows")
     ok(all("__" not in c for c in clips) and json.loads(clips[0])["displayName"].endswith("events"), "clipboard holds filled JSON")
     ok(len(list(Path(d, "_diagnostics", "flows").glob("*.json"))) == 5, "filled copies written to _diagnostics/flows")
-    answers2 = iter(["", ""])  # second run: keep saved settings, one flow
+    answers2 = iter(["", ""])  # second run: keep saved settings, one flow (approval sends no mail: no label question)
     pf.ask = lambda prompt: next(answers2)
     clips.clear()
     with redirect_stdout(io.StringIO()):
         pf.main(["approval"], root=d)
     ok(len(clips) == 1 and "Approval Desk - approval" in clips[0], "single flow by name, saved settings reused")
+
+# the test flow by name: asks for an address, not for SharePoint; never part of "all flows"
+with tempfile.TemporaryDirectory() as d:
+    asked, clips = [], []
+    seq = iter(["not an address", "tester@example.org", LABEL, ""])
+    pf.ask = lambda prompt: asked.append(prompt) or next(seq)
+    pf.clipboard_set = lambda text: clips.append(text) or True
+    with redirect_stdout(io.StringIO()):
+        code = pf.main(["test-mail"], root=d, now=dt.datetime(2026, 12, 11, 9, 0, tzinfo=dt.timezone.utc))
+    saved = json.loads(Path(d, "_diagnostics", "automation.local.json").read_text())
+    ok(code == 0 and len(clips) == 1 and json.loads(clips[0])["displayName"].startswith("ZZ Test")
+       and "tester@example.org" in clips[0] and "2026-12-11T12:00:00Z" in clips[0], "test flow by name, filled with address and stop time")
+    ok(not any("Adresse hier" in a for a in asked) and saved == {"test_email": "tester@example.org", "sensitivity_label": LABEL},
+       "test flow asks no SharePoint address; the address stays on the machine")
+    seq = iter(["", "", ""])
+    clips.clear()
+    with redirect_stdout(io.StringIO()):
+        pf.main(["test-mail"], root=d)
+    ok(len(clips) == 1, "saved test address reused")
+ok("test-mail" not in dict(pf.FLOWS), "the test flow is not among all flows")
 
 fails = 0
 for good, msg in checks:

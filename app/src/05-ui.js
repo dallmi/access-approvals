@@ -176,7 +176,7 @@ function sortItems(tab, items, cols) {
 function tableHTML(tab, cols, items, empty) {
   if (!items.length) return `<div class="empty">${empty || 'Nothing to show.'}</div>`;
   const s = ui.sort[tab];
-  return `<div class="scroll"><table><thead><tr>${cols.map(c => `<th ${c.nosort ? '' : `data-sort="${tab}:${c.k}"`} class="${c.num ? 'num' : ''}">${esc(c.l)}${s && s.k === c.k ? `<span class="arr">${s.d > 0 ? '▲' : '▼'}</span>` : ''}</th>`).join('')}</tr></thead>
+  return `<div class="scroll"><table><thead><tr>${cols.map(c => `<th ${c.nosort ? '' : `data-sort="${tab}:${c.k}"`} ${c.title && c.title() ? `title="${esc(c.title())}"` : ''} class="${c.num ? 'num' : ''}">${esc(c.l)}${s && s.k === c.k ? `<span class="arr">${s.d > 0 ? '▲' : '▼'}</span>` : ''}</th>`).join('')}</tr></thead>
     <tbody>${items.map(i => `<tr class="click" data-action="open" data-key="${esc(i.key)}">${cols.map(c => `<td class="${c.num ? 'num' : ''}" data-col="${c.k}">${c.r ? c.r(i) : esc(i[c.k] == null || i[c.k] === '' ? '—' : i[c.k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 const assignedCell = i => i.assigned ? esc(i.assigned.name) : '<span class="muted">—</span>';
@@ -185,11 +185,12 @@ const notesCell = i => i.notes.length ? `<span class="tag">${i.notes.length} not
 /* ---------- rotation reminders on hold: shown on the home screen (team) ---------- */
 // Reminders hold when the rotation exports are too old (core/reminders.js freshUntil); say so and name the sources
 function holdBanner() {
-  if (!view.rotations.length) return '';
   const rr = rotationReminders(cfg, view, new Date()), today = isoDate(new Date());
-  if (rr.freshUntil && rr.freshUntil >= today) return '';
+  const testBanner = rr.test ? `<div class="banner warn">Reminders go to ${esc(rr.testRecipient)} only (test)</div>` : '';
+  if (!view.rotations.length) return testBanner;
+  if (rr.freshUntil && rr.freshUntil >= today) return testBanner;
   const names = rr.feedingSources.filter(x => !x.freshUntil || x.freshUntil < today).map(x => x.name).filter(Boolean);
-  return `<div class="banner warn">Rotation reminders are on hold: import a fresh export${names.length ? ` (${esc(names.join(', '))})` : ''}</div>`;
+  return testBanner + `<div class="banner warn">Rotation reminders are on hold: import a fresh export${names.length ? ` (${esc(names.join(', '))})` : ''}</div>`;
 }
 /* ---------- performance: how approvals perform (spec 5.11) ---------- */
 function vPerformance() {
@@ -215,12 +216,170 @@ function vMetricsCard(m) {
     <p><b>Rotations on time</b> <span class="muted">${pctOf(m.rotations.onTimeShare)}</span></p></div>`;
 }
 
+/* ---------- reminder recipients: initials, column, account-panel picker ---------- */
+const initialsOf = n => { const w = String(n || '').trim().split(/[\s.@_-]+/).filter(Boolean); return ((w[0] || '?')[0] + (w.length > 1 ? w[1][0] : '')).toUpperCase(); };
+const personLabel = p => (p.name && p.name !== p.email ? p.name + ' <' + p.email + '>' : p.email);
+const avatar = p => `<span class="av" title="${esc(personLabel(p))}">${esc(initialsOf(p.name || p.email))}</span>`;
+// "Reminder to" cell of the Rotations list: up to three initials circles, +N, ✎ when set by hand, dashed TM when nobody is found.
+const recipientsCell = i => {
+  const r = resolveRecipients(cfg, view, i), hand = r.via === 'hand' ? ' <span class="src hand" title="Set by hand">✎</span>' : '';
+  if (!r.to.length) return `<span class="av box" title="Team mailbox (no person found)">TM</span>${hand}`;
+  return `<span class="av-stack">${r.to.slice(0, 3).map(avatar).join('')}</span>${r.to.length > 3 ? ` <span class="muted small" title="${esc(r.to.slice(3).map(personLabel).join(', '))}">+${r.to.length - 3}</span>` : ''}${hand}`;
+};
+const rcptMeta = e => e.group ? `${e.count} member${e.count === 1 ? '' : 's'}` : e.from === 'directory' && (e.rank || e.division) ? [e.rank, e.division].filter(Boolean).join(' · ') : e.from === 'person' ? 'Tool person' : e.count ? `List: ${e.count} account${e.count > 1 ? 's' : ''}` : '';
+// one picker, two homes: the account panel (people and groups, state ui.rcpt) and the group editor (people only, state ui.grp)
+const PICKERS = {
+  'rcpt-input': { st: () => ui.rcpt, box: '#rcpt-suggest', groups: true, chosen: () => rcptChosen(rcptCurrent()), add: e => rcptAdd(e), last: async () => { const to = rcptCurrent(); if (to.length) await rcptSave(to.slice(0, -1)); } },
+  'grp-input': { st: () => ui.grp, box: '#grp-suggest', groups: false, chosen: () => rcptChosen(ui.grp.members), add: async e => grpAdd(e), last: async () => { if (ui.grp.members.length) { ui.grp.members.pop(); grpDraw(); } } }
+};
+const rcptChosen = es => new Set(es.map(x => (x.group ? 'g:' + x.group : x.email)));
+// suggestions for the typed text (people not yet chosen), plus "Use ‹address›" for a full unknown e-mail
+function rcptHits(pk) {
+  const q = pk.st().q.trim(), all = pickerPeople(cfg, view), chosen = pk.chosen();
+  const hits = searchPeople(all.filter(e => (pk.groups || !e.group) && !chosen.has(e.group ? 'g:' + e.group : e.email)), q);
+  const mail = normEmail(q);
+  if (EMAIL_RE.test(q) && !chosen.has(mail) && !all.some(e => e.email === mail)) hits.push({ email: mail, name: mail, from: 'typed' });
+  return hits;
+}
+function rcptSuggestHTML(pk) {
+  const st = pk.st(), q = st.q.trim();
+  st.hits = q.length >= 2 ? rcptHits(pk) : [];
+  if (q.length < 2) return '';
+  st.hl = Math.min(st.hl, Math.max(st.hits.length - 1, 0));
+  if (!st.hits.length) return '<div class="suggest"><div class="sg muted">No match in the people lists. Type a full e-mail address.</div></div>';
+  const anyGroup = st.hits.some(e => e.group);
+  return `<div class="suggest">${st.hits.map((e, n) => (anyGroup && n === 0 ? '<div class="sgh">Groups</div>' : anyGroup && !e.group && st.hits[n - 1].group ? '<div class="sgh">People</div>' : '') + `<div class="sg ${n === st.hl ? 'hl' : ''}" data-action="${pk.groups ? 'rcptPick' : 'grpPick'}" data-i="${n}">`
+    + (e.from === 'typed' ? `<span class="av box">@</span><span><div class="n">Use “${esc(e.email)}”</div><div class="e">not in any list yet</div></span>`
+      : e.group ? `<span class="av">👥</span><span><div class="n">${esc(e.name)}</div></span><span class="why">${esc(rcptMeta(e))}</span>`
+      : `${avatar(e)}<span><div class="n">${esc(e.name)}</div><div class="e">${esc(e.email)}</div></span><span class="why">${esc(rcptMeta(e))}</span>`) + '</div>').join('')}</div>`;
+}
+// The entries of the account panel: a hand-set list as stored (people and groups, so an edit keeps the groups);
+// anything else starts from the resolved people.
+// In list or rule mode the groups stay groups ({ group } entries) and the people they do not cover follow,
+// so a first edit keeps the link to the group.
+const rcptEntries = (c, it, r) => {
+  if (r.via === 'hand' && c.recipientOverrides[it.accountKey]) return c.recipientOverrides[it.accountKey].to;
+  const covered = new Set(r.groups.flatMap(g => (c.groups[g.id] || { members: [] }).members.map(m => normEmail(m.email))));
+  return [...r.groups.map(g => ({ group: g.id })), ...r.to.filter(p => !covered.has(normEmail(p.email)))];
+};
+// Folder mode: a configuration event counts only once its stamp arrives (minutes), so replay still shows the old
+// state. The next edit must start from this person's own newest pending event, or it would overwrite the first.
+// Returns that event when it is newer than every applied event of the same kind (`types`, `match` on the payload).
+function pendingEdit(types, match) {
+  const by = configActor().name, st = e => (cfg.validity[e.id] || {}).status;
+  const xs = data.events.filter(e => types.includes(e.type) && match(e.payload || {}) && (st(e) === 'valid' || (st(e) === 'pending' && e.by === by)));
+  const last = xs.sort((a, b) => codeOrder(isoTime(a.at), isoTime(b.at))).pop();
+  return last && st(last) === 'pending' ? last : null;
+}
+const AWAITING = '<span class="pill p-amber">Awaiting confirmation</span>';
+// The account panel's state: the resolved recipients, the entries an edit starts from, and the own pending edit.
+// A pending reset shows (and edits) what the list or the rule would give; a pending set shows its entries.
+function rcptState(it) {
+  const pending = pendingEdit(['recipients_set', 'recipients_reset'], p => p.accountKey === it.accountKey);
+  const c = pending && pending.type === 'recipients_reset' ? { ...cfg, recipientOverrides: Object.fromEntries(Object.entries(cfg.recipientOverrides).filter(([k]) => k !== it.accountKey)) } : cfg;
+  const r = resolveRecipients(c, view, it);
+  return { r, pending, entries: pending && pending.type === 'recipients_set' ? cleanRecipientEntries(pending.payload.to) : rcptEntries(c, it, r) };
+}
+const groupChip = (id, x) => { const g = cfg.groups[id];
+  return `<span class="chip grp" title="${esc(g ? (g.members.map(m => m.name || m.email).join('\n') || 'no members') : 'This group no longer exists')}">👥 ${esc(g ? g.name : id)}${g ? ` · ${g.members.length}` : ' (missing)'}${x ? `<span class="x" title="Remove" data-action="rcptRemove" data-group="${esc(id)}">×</span>` : ''}</span>`; };
+// "Reminder to" section of a rotation's account panel
+function rcptSection(it) {
+  if (!ui.rcpt || ui.rcpt.key !== it.key) ui.rcpt = { key: it.key, q: '', hl: 0, hits: [] };
+  const { r, entries, pending } = rcptState(it), admin = canConfigure(), chosen = new Set(r.to.map(x => x.email));
+  const chip = (p, x) => p.group ? groupChip(p.group, x) : `<span class="chip">${avatar(p)}${esc(p.name || p.email)}${x ? `<span class="x" title="Remove" data-action="rcptRemove" data-email="${esc(p.email)}">×</span>` : ''}</span>`;
+  const row = r.to.find(x => x.email) && view.recipients.find(x => x.role === 'To' && chosen.has(normEmail(x.email)));
+  const src = row && (view.sources.find(x => x.src.id === row.sourceId) || {}).src;
+  const hand = pending ? pending.type === 'recipients_set' : r.via === 'hand';
+  const line = (hand ? `<span class="src hand">✎ set by hand by ${esc((pending ? pending.by : r.setBy) || 'unknown')}, ${fmtTs(pending ? pending.at : r.setAt)}</span>${admin ? ' <button class="btn link" data-action="rcptReset">Back to list</button>' : ''}`
+    : r.via === 'list' ? `<span class="src">from list ${esc(src ? src.name : 'Recipient list')}, imported ${fmtDate(row ? row.importedAt : (view.recipients[0] || {}).importedAt)}</span>`
+    : r.via === 'rule' ? `<span class="src">via rule: ${r.rule === 'owner' ? 'owner' : 'last modifier'}</span>`
+    : '<span class="src">no person found: goes to the team mailbox</span>') + (pending ? ' ' + AWAITING : '');
+  const ccs = [cfg.settings.reminderTeamMailbox, ...r.cc.map(x => x.email)].filter(Boolean);
+  const last = [...cfg.reminders].reverse().find(x => x.kind !== 'test' && (x.itemKeys || []).includes(it.key));
+  return `<h4>Reminder to ${line}</h4>
+    <div class="field">${entries.map(p => chip(p, admin)).join('')}${entries.length || !admin ? '' : '<span class="muted small">nobody yet</span>'}
+      ${admin ? `<input id="rcpt-input" type="text" value="${esc(ui.rcpt.q)}" placeholder="Add a name, group or e-mail" autocomplete="off"><div id="rcpt-suggest">${rcptSuggestHTML(PICKERS['rcpt-input'])}</div>` : ''}</div>
+    <h4>Copy (CC)</h4><div class="field ro">${ccs.length ? ccs.map(m => `<span class="chip cc">${esc(m)}</span>`).join('') : '<span class="muted small">none</span>'}</div>
+    <h4>Last reminded</h4><div class="muted small">${last ? `${fmtTs(last.at)} · to ${esc(list(last.to).join(', ') || '—')}${list(last.cc).length ? ' · cc ' + esc(list(last.cc).join(', ')) : ''}` : 'not yet'}</div>`;
+}
+async function rcptSave(to) {
+  const it = view.byKey.get(ui.drawer); if (!it) return;
+  ui.rcpt.q = ''; ui.rcpt.hl = 0;
+  const r = await run({ type: 'recipients_set', accountKey: it.accountKey, to, label: it.accountName });
+  if (!r.error) { toast('Recipients saved'); const el = $('#rcpt-input'); if (el) el.focus(); }
+}
+const rcptCurrent = () => { const it = view.byKey.get(ui.drawer); return it ? rcptState(it).entries : []; };
+const rcptAdd = e => rcptSave([...rcptCurrent(), e.group ? { group: e.group } : { name: e.name, email: e.email }]);
+
+/* ---------- recipient groups (Settings › People): named sets of people, built from the HR directory ---------- */
+const groupUse = id => Object.values(cfg.recipientOverrides).filter(o => (o.to || []).some(x => x.group === id)).length;
+// A group as this person last saved it: the own pending group_upsert (folder mode, see pendingEdit), else the applied one.
+function groupOf(id) {
+  const p = pendingEdit(['group_upsert', 'group_remove'], x => x.id === id);
+  if (p && p.type === 'group_upsert') return { g: { id, name: String(p.payload.name || '').trim(), description: String(p.payload.description || '').trim(), members: cleanGroupMembers(p.payload.members) }, pending: true };
+  return { g: cfg.groups[id] || null, pending: !!p };
+}
+// applied groups and the own pending new ones
+const groupIds = () => [...new Set([...Object.keys(cfg.groups), ...data.events.filter(e => e.type === 'group_upsert' && (cfg.validity[e.id] || {}).status === 'pending' && e.by === configActor().name).map(e => String((e.payload || {}).id || ''))])].filter(Boolean);
+// members that left: a directory exists and neither the GPN nor the e-mail is in it
+function leftMembers(members) {
+  const dir = directoryOf(view); if (!dir.size) return [];
+  const mails = new Set([...dir.values()].map(p => normEmail(p.email)));
+  return members.filter(m => !(gpnKey(m.gpn) && dir.has(gpnKey(m.gpn))) && !mails.has(normEmail(m.email)));
+}
+function vGroups() {
+  const gv = groupIds().map(groupOf).filter(x => x.g), gs = gv.map(x => x.g).sort(byName), pend = new Set(gv.filter(x => x.pending).map(x => x.g.id));
+  const rows = gs.map(g => {
+    const used = groupUse(g.id), left = leftMembers(g.members).length, fresh = !cfg.groups[g.id];
+    return `<tr><td><b>${esc(g.name)}</b>${pend.has(g.id) ? ' ' + AWAITING : ''}${g.description ? `<br><span class="muted small">${esc(g.description)}</span>` : ''}${left ? `<br><span class="src hand">${left} member${left === 1 ? '' : 's'} not in the HR directory any more</span>` : ''}</td>
+      <td><span class="av-stack">${g.members.slice(0, 5).map(avatar).join('')}</span>${g.members.length > 5 ? ` <span class="muted small">+${g.members.length - 5}</span>` : ''}</td>
+      <td>${g.members.length} member${g.members.length === 1 ? '' : 's'}</td><td>used by ${used} account${used === 1 ? '' : 's'}</td>
+      <td style="white-space:nowrap"><button class="btn sm" data-action="editGroup" data-id="${esc(g.id)}">Edit</button> <span ${used ? `title="Used by ${used} account${used === 1 ? '' : 's'}"` : ''}><button class="btn sm" data-action="removeGroup" data-id="${esc(g.id)}" ${used || fresh ? 'disabled' : ''}>Remove</button></span></td></tr>`;
+  }).join('');
+  return `<div class="card"><h2>Recipient groups <button class="btn sm primary" data-action="editGroup">New group</button></h2>
+    ${gs.length ? `<table><thead><tr><th>Group</th><th></th><th>Members</th><th>Use</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted small">No groups yet. A group is a named set of people from the HR directory that can be picked as a reminder recipient.</p>'}
+    <p class="hint" style="margin-top:.5rem">Changing a group changes the reminders of every account that uses it, from the next digest on. Groups are edited here; on an account you only pick them.</p></div>`;
+}
+function editGroup(id) {
+  const g = id ? groupOf(id).g : null;
+  ui.grp = { id: id || '', name: g ? g.name : '', description: g ? g.description : '', members: g ? g.members.map(m => ({ ...m })) : [], q: '', hl: 0, hits: [] };
+  openModal(`<h3>${id ? 'Edit group' : 'New group'}</h3><div class="form">
+    <label for="gr-n">Name</label><input id="gr-n" type="text" value="${esc(ui.grp.name)}">
+    <label for="gr-d">Description</label><input id="gr-d" type="text" value="${esc(ui.grp.description)}">
+    <label>Members</label><div class="field" id="grp-field"></div>
+  </div><div class="actions"><button class="btn" data-action="modalNo">Cancel</button><button class="btn primary" data-action="saveGroup">Save</button></div>`);
+  grpDraw();
+}
+// the member chips and the input; the input keeps its focus because only the chips are redrawn
+function grpDraw() {
+  const f = $('#grp-field'); if (!f) return;
+  const q = ui.grp.q, had = !!$('#grp-input');
+  const chips = ui.grp.members.map(m => `<span class="chip">${avatar(m)}${esc(m.name || m.email)}<span class="x" title="Remove" data-action="grpRemove" data-email="${esc(m.email)}">×</span></span>`).join('') || '<span class="muted small">nobody yet</span>';
+  if (!had) f.innerHTML = `<span id="grp-chips"></span><input id="grp-input" type="text" value="${esc(q)}" placeholder="Add a name or e-mail" autocomplete="off"><div id="grp-suggest"></div>`;
+  $('#grp-chips').innerHTML = chips;
+  $('#grp-suggest').innerHTML = rcptSuggestHTML(PICKERS['grp-input']);
+  const el = $('#grp-input'); if (el) { if (el.value !== q) el.value = q; el.focus(); }
+}
+function grpAdd(e) {
+  const dir = directoryOf(view), hit = e.gpn ? e : [...dir.values()].find(p => normEmail(p.email) === e.email);
+  ui.grp.members.push({ name: e.from === 'typed' ? '' : e.name, email: e.email, ...(hit && hit.gpn ? { gpn: String(hit.gpn) } : {}) });
+  ui.grp.q = ''; ui.grp.hl = 0; grpDraw();
+}
+async function saveGroup() {
+  const g = ui.grp, name = $('#gr-n').value.trim();
+  if (!name) { toast('Name is required'); return; }
+  const id = g.id || (() => { const base = slug(name); return groupIds().includes(base) ? base + '-' + uid().slice(0, 4) : base; })();
+  const r = await run({ type: 'group_upsert', id, name, description: $('#gr-d').value.trim(), members: g.members });
+  if (!r.error) { closeModal(); ui.grp = null; toast('Group saved'); }
+}
+
 /* ---------- rotations ---------- */
 const ROT_COLS = [
   { k: 'accountName', l: 'Account', r: i => `<b>${esc(i.accountName)}</b>` },
   { k: 'platform', l: 'Platform' }, { k: 'safe', l: 'Safe', r: i => i.safe ? esc(i.safe) : '<span class="pill">No safe</span>' }, { k: 'spokesperson', l: 'Spokesperson' }, { k: 'owner', l: 'Owner' },
   { k: 'lastRotated', l: 'Last rotated', r: i => fmtDate(i.lastRotated) },
   { k: 'due', l: 'Next due', r: i => fmtDate(i.due) + (i.computedDue ? ' <span class="muted small" title="Computed from last rotation + interval">calc.</span>' : '') },
+  { k: 'recipients', l: 'Reminder to', r: recipientsCell, nosort: true, title: () => cfg.settings.reminderRecipients === 'team' ? 'What per-person mode would send' : '' },
   { k: 'daysLeft', l: 'Status', r: i => bucketPill(i.bucket, i.daysLeft) },
   { k: 'lastReminded', l: 'Last reminded', r: i => fmtDate(lastRemindedOf(i)), sv: i => lastRemindedOf(i) },
   { k: 'assigned', l: 'Assigned', r: assignedCell, sv: i => i.assigned && i.assigned.name },
@@ -232,8 +391,10 @@ function vRotations() {
   const t = 'rotations', q = fval(t, 'q'), b = fval(t, 'b'), pl = fval(t, 'platform'), sf = fval(t, 'safe');
   if (!ui.sort[t]) ui.sort[t] = { k: 'daysLeft', d: 1 };
   const items = sortItems(t, view.rotations.filter(i => textMatch(q, i.accountName, i.spokesperson, i.owner, i.platform, i.safe) && (!b || i.bucket === b) && (!pl || i.platform === pl) && (!sf || i.safe === sf)), ROT_COLS);
+  const cov = rotationReminders(cfg, view, new Date()).coverage;
+  const covLine = cov.accounts ? `<p class="hint" id="coverage">Person found for ${cov.byHand + cov.byList + cov.byRule} of ${cov.accounts} accounts (${cov.byHand} by hand, ${cov.byList} list, ${cov.byRule} rule) · ${cov.none} go to the team mailbox</p>` : '';
   return `<div class="card"><h2>Credential rotations <small>${items.length} of ${view.rotations.length}</small></h2>
-    <div class="toolbar">${searchBox(t, 'Account, spokesperson, owner…')}
+    ${covLine}<div class="toolbar">${searchBox(t, 'Account, spokesperson, owner…')}
       ${selectFilter(t, 'b', 'Status', [['overdue', 'Overdue'], ['week', '≤ ' + cfg.settings.warnDays + ' days'], ['month', '≤ ' + cfg.settings.dueSoonDays + ' days'], ['ok', 'OK'], ['unknown', 'No date']])}
       ${selectFilter(t, 'platform', 'Platform', platforms(view.rotations))}
       ${selectFilter(t, 'safe', 'Safe', safesOf(view.rotations))}
@@ -346,11 +507,19 @@ function describeEvent(e) {
     case 'sign_in_check': return `opened the tool in a new browser (sign-in check)`;
     case 'approval_requested': return `sent ${what} to approvers (${(p.approverEmails || []).join(', ')})`;
     case 'approval_completed': return `${p.outcome === 'approved' ? 'approved' : 'rejected'} ${what} via Power Automate — ${(p.responses || []).map(r => (r.name || r.email) + ': ' + r.response).join('; ')}`;
-    case 'reminder_sent': return p.kind === 'team' ? `Reminder sent to the team mailbox (${list(p.itemKeys).length} account${list(p.itemKeys).length === 1 ? '' : 's'})` : p.kind === 'held' ? 'Reminders held: exports too old' : `Reminder event (${p.kind == null ? 'unknown' : p.kind})`;
+    case 'reminder_sent': {
+      const n = list(p.itemKeys).length, ac = `${n} account${n === 1 ? '' : 's'}`, to = list(p.to).join(', ');
+      return p.kind === 'test' ? `Test mail to ${to}` : p.kind === 'person' ? `Reminder sent to ${to} (${ac})` : p.kind === 'no-recipient' ? `Reminder sent to the team mailbox, no person found (${ac})`
+        : p.kind === 'team' ? `Reminder sent to the team mailbox (${ac})` : p.kind === 'held' ? 'Reminders held: exports too old' : `Reminder event (${p.kind == null ? 'unknown' : p.kind})`;
+    }
     case 'settings_set': return `changed setting ${p.key} to ${typeof p.value === 'object' ? JSON.stringify(p.value) : p.value}`;
     case 'source_upsert': return `saved source ${p.name} (${p.kind})`;
     case 'source_remove': return `removed a source`;
     case 'alias_set': return `set alias ${p.alias} → ${p.canonical}`;
+    case 'recipients_set': return `set the reminder recipients of ${p.label || p.accountKey}: ${(p.to || []).map(x => x.group ? 'group ' + x.group : x.name || x.email).join(', ') || 'nobody'}`;
+    case 'recipients_reset': return `reset the reminder recipients of ${p.label || p.accountKey} to the list`;
+    case 'group_upsert': return `saved recipient group ${p.name} (${list(p.members).length} members)`;
+    case 'group_remove': return `removed a recipient group`;
     case 'alias_remove': return `removed alias ${p.alias}`;
     default: return e.type;
   }
@@ -428,6 +597,7 @@ function vGeneral() {
       ${roles.length ? `<table><thead><tr><th>Role</th><th>Request types</th><th>Platforms</th><th class="num">People</th><th></th></tr></thead><tbody>${roles.map(r => { const g = grantOf(r, AA, 'decide'); return `<tr><td><b>${esc(r.name)}</b>${r.builtIn ? ' <span class="tag">Built-in</span>' : ''}<br><span class="muted small">${esc(r.description || '')}</span></td>${g ? `<td>${matchTags(g.match && g.match.requestType)}</td><td>${matchTags(g.match && g.match.platform)}</td>` : '<td colspan="2"><span class="muted small">no Access Approvals grant</span></td>'}<td class="num">${people.filter(p => (p.roles || []).includes(r.id)).length}</td><td>${r.builtIn ? '' : `<button class="btn sm" data-action="editRole" data-id="${esc(r.id)}">Edit</button>`}</td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">No roles.</div>'}
       <p class="hint" style="margin-top:.5rem">A request can be approved by anyone holding a role whose request types and platforms both match it. Nobody can approve a request for themselves. All grants per workflow stage: Settings › Workflows.</p></div>
   </div>
+  ${vGroups()}
   <div class="grid2">
     <div class="card"><h2>Rules and thresholds</h2>
       <div class="form">
@@ -454,7 +624,10 @@ function vGeneral() {
       <div class="form">
         <label for="s-rlead">Remind from (days before due)</label><input id="s-rlead" type="number" min="1" value="${esc(s.reminderLeadDays)}" data-setting="reminderLeadDays">
         <label for="s-rmax">Hold reminders when an import is older than (days)</label><div><input id="s-rmax" type="number" min="1" value="${esc(s.reminderMaxImportAgeDays)}" data-setting="reminderMaxImportAgeDays"><div class="hint">The team gets a warning instead.</div></div>
-        <label for="s-rmail">Team mailbox</label><div><input id="s-rmail" type="text" style="width:100%" value="${esc(s.reminderTeamMailbox || '')}" data-setting="reminderTeamMailbox" placeholder="e.g. team@example.com"><div class="hint">The weekly reminder goes here, grouped by safe. Several addresses: separate with commas.</div></div>
+        <label for="s-rrec">Recipients</label><select id="s-rrec" data-setting="reminderRecipients"><option value="team" ${s.reminderRecipients !== 'person' ? 'selected' : ''}>Team mailbox only</option><option value="person" ${s.reminderRecipients === 'person' ? 'selected' : ''}>Per person (team mailbox in CC)</option></select>
+        <label for="s-rrule">Recipient rule</label><div><select id="s-rrule" data-setting="reminderRule">${[['off', 'Off'], ['modifier', 'Last modifier'], ['owner', 'Owner (from the object name)'], ['both', 'Both, last modifier first']].map(([k, l]) => `<option value="${k}" ${(s.reminderRule || 'off') === k ? 'selected' : ''}>${l}</option>`).join('')}</select><div class="hint">Looks the person up in the HR directory when the account has no hand-set or listed recipient.</div></div>
+        <label for="s-rmail">Team mailbox</label><div><input id="s-rmail" type="text" style="width:100%" value="${esc(s.reminderTeamMailbox || '')}" data-setting="reminderTeamMailbox" placeholder="e.g. team@example.com"><div class="hint">Team mailbox only: one weekly mail goes here, grouped by safe. Per person: in CC on every person's mail, and it gets the mail for accounts without a person. Several addresses: separate with commas.</div></div>
+        <label for="s-rtest">Send all reminders to (test)</label><div><input id="s-rtest" type="text" style="width:100%" value="${esc(s.reminderTestRecipient || '')}" data-setting="reminderTestRecipient" placeholder="e.g. you@example.com"><div class="hint">While set, every reminder goes only to this address, marked [TEST].</div></div>
       </div>
     </div>
   <div class="actions" style="display:flex;justify-content:flex-end;margin-top:.75rem"><button class="btn primary" data-action="saveSettings">Save settings</button></div>`;
@@ -593,6 +766,7 @@ function renderDrawer(key) {
       : `<h3>${esc(k === 'access' ? it.person : it.accountName)}</h3>`;
     body = `<p class="muted small">${esc(KINDS[k].single)}</p>${head}
       ${kv2(facts)}${decision}
+      ${k === 'rotation' ? rcptSection(it) : ''}
       <h4>Assigned to</h4><select data-change="assign" style="width:100%"><option value="">— nobody —</option>${people.map(p => `<option value="${esc(p.id)}" ${it.assigned && it.assigned.id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
       <h4>Notes (${it.notes.length})</h4>${it.notes.map(n => `<div class="note">${esc(n.text)}<div class="meta">${esc(n.by)} · ${fmtTs(n.at)}</div></div>`).join('') || '<p class="muted small">No notes yet.</p>'}
       <textarea id="noteText" placeholder="Add a note — e.g. 'Rotated on 12 Dec, waiting for the export to update'"></textarea>
@@ -611,7 +785,7 @@ function importNote(it) {
   if (!latest || !bs.length || (cfg.importTrust[latest.id] || {}).status === 'verified') return '';
   return `<div class="note">The import this request comes from: ${pills(bs)}<div class="meta">Decisions are judged only against confirmed imports.</div></div>`;
 }
-function closeDrawer() { ui.drawer = null; $('#drawer').classList.remove('open'); }
+function closeDrawer() { ui.drawer = null; ui.rcpt = null; $('#drawer').classList.remove('open'); }
 
 /* ---------- modal ---------- */
 let modalResolve = null;
@@ -652,7 +826,7 @@ function wizNormalize() {
   const headers = wizHeaders(), idx = {};
   headers.forEach((h, i) => idx[h] = i);
   const fields = KINDS[wiz.kind].fields;
-  const out = [], warn = { badDate: 0, missing: 0, filtered: 0, filterMissing: [], filterNoValue: 0 };
+  const out = [], warn = { badDate: 0, noEmail: 0, missing: 0, filtered: 0, filterMissing: [], filterNoValue: 0 };
   const flt = applyRowFilter(wiz.rowFilter, headers, wizRows().slice(wiz.headerRow + 1));
   warn.filtered = flt.dropped; warn.filterMissing = flt.missing; warn.filterNoValue = flt.noValue || 0;
   for (const row of flt.kept) {
@@ -667,6 +841,7 @@ function wizNormalize() {
     }
     const ok = REQUIRED[wiz.kind].every(group => group.some(f => r[f]));
     if (!ok) { warn.missing++; continue; }
+    if (wiz.kind === 'recipient' && !EMAIL_RE.test(r.email || '')) warn.noEmail++;
     out.push(r);
   }
   return { records: out, warn };
@@ -695,7 +870,7 @@ function renderWizard() {
     <div class="step"><div class="t">2 · Which source tool is this?</div><div class="form">
       <label>Source</label><select data-wiz="sourceId"><option value="">New source…</option>${Object.values(cfg.sources).map(s => `<option value="${esc(s.id)}" ${s.id === wiz.sourceId ? 'selected' : ''}>${esc(s.name)} (${esc(KINDS[s.kind].label)})</option>`).join('')}</select>
       ${src ? '' : `<label>Name</label><input type="text" data-wiz="newName" value="${esc(wiz.newName)}" placeholder="e.g. Credential vault export">
-      <label>It contains</label><select data-wiz="kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${k === wiz.kind ? 'selected' : ''}>${v.label} — ${{ rotation: 'when credentials must be rotated', request: 'access requests waiting for approval', access: 'who has access to which account' }[k]}</option>`).join('')}</select>`}
+      <label>It contains</label><select data-wiz="kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${k === wiz.kind ? 'selected' : ''}>${v.label} — ${{ rotation: 'when credentials must be rotated', request: 'access requests waiting for approval', access: 'who has access to which account', recipient: 'who gets the rotation reminder for which account', directory: 'personnel numbers with name and e-mail, once a month from the HR export' }[k]}</option>`).join('')}</select>`}
     </div>${src ? '<p class="hint" style="margin-top:.3rem">Columns matched a saved source. Its mapping is pre-filled.</p>' : ''}</div>
     <div class="step"><div class="t">3 · Map the columns <span style="text-transform:none;letter-spacing:0;font-weight:400">— required: ${esc(req)}</span></div><div class="form">
       ${fields.map(([key, label, type]) => `<label>${esc(label)}${type === 'date' ? ' <span class="hint">date</span>' : ''}</label><select data-map="${key}"><option value="">— not in this export —</option>${headers.map(h => `<option ${wiz.mapping[key] === h ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select>`).join('')}
@@ -708,7 +883,7 @@ function renderWizard() {
     ${rawStatuses.length ? `<div class="step"><div class="t">5 · What do the status values mean?</div><div class="form">${rawStatuses.map(rs => `<label>“${esc(rs)}”</label><select data-status="${esc(rs)}">${Object.entries(STATUS_LABEL).map(([k, l]) => `<option value="${k}" ${(wiz.statusMap[rs] || defaultStatus(rs)) === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`).join('')}</div></div>` : ''}
     <div class="step"><div class="t">Preview — saved exactly like this</div>
       ${missingReq.length ? `<div class="banner warn">Map the required fields: ${esc(missingReq.map(g => g.map(f => fields.find(x => x[0] === f)[1]).join(' or ')).join(', '))}.</div>` : `
-      <p class="small">${records.length} records will be imported.${wiz.rowFilter.length && !warn.filterMissing.length && !warn.filterNoValue ? ` ${records.length + warn.missing} rows kept, ${warn.filtered} filtered out.` : ''}${warn.missing ? ` ${warn.missing} rows skipped (required fields empty).` : ''}${warn.badDate ? ` <b>${warn.badDate} dates could not be read</b> — check the date format.` : ''}</p>
+      <p class="small">${records.length} records will be imported.${wiz.rowFilter.length && !warn.filterMissing.length && !warn.filterNoValue ? ` ${records.length + warn.missing} rows kept, ${warn.filtered} filtered out.` : ''}${warn.missing ? ` ${warn.missing} rows skipped (required fields empty).` : ''}${warn.noEmail ? ` ${warn.noEmail} rows without an e-mail address: used only if the person names a recipient group.` : ''}${warn.badDate ? ` <b>${warn.badDate} dates could not be read</b> — check the date format.` : ''}</p>
       <div class="scroll"><table><thead><tr>${prevCols.map(f => `<th>${esc(f[1])}</th>`).join('')}</tr></thead><tbody>${records.slice(0, 6).map(r => `<tr>${prevCols.map(f => `<td>${f[2] === 'date' ? fmtDate(r[f[0]]) : f[2] === 'status' ? statusPill(r.status) : esc(r[f[0]] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`}
     </div>
     <div class="actions"><button class="btn" data-action="wizCancel">Cancel</button><button class="btn primary" data-action="wizCommit" ${wizBlocked() ? 'disabled' : ''}>Import ${records.length} records</button></div>`);
@@ -721,7 +896,7 @@ async function commitImport() {
   const statusMap = {};
   document.querySelectorAll('[data-status]').forEach(s => { statusMap[s.dataset.status] = s.value; });
   const rowFilter = wiz.rowFilter.map(c => (c.op === 'is-true' || c.op === 'is-false') ? { column: c.column, op: c.op } : { column: c.column, op: c.op, value: c.value || '' });
-  const next = { id: src ? src.id : slug(wiz.newName) + '-' + uid().slice(0, 4), name: src ? src.name : wiz.newName.trim(), kind: wiz.kind, headers, mapping, rowFilter, dateFormat: wiz.dateFormat, statusMap: { ...(src && src.statusMap || {}), ...statusMap }, staleAfterDays: src ? src.staleAfterDays : undefined };
+  const next = { id: src ? src.id : slug(wiz.newName) + '-' + uid().slice(0, 4), name: src ? src.name : wiz.newName.trim(), kind: wiz.kind, headers, mapping, rowFilter, dateFormat: wiz.dateFormat, statusMap: { ...(src && src.statusMap || {}), ...statusMap }, staleAfterDays: src ? src.staleAfterDays : ({ recipient: 365, directory: 45 }[wiz.kind]) };
   const changed = !src || JSON.stringify([src.mapping, src.rowFilter || [], src.dateFormat, src.statusMap, src.headers]) !== JSON.stringify([next.mapping, next.rowFilter, next.dateFormat, next.statusMap, next.headers]);
   const r = await run({ type: 'import', source: changed ? next : undefined, snapshot: { sourceId: next.id, sourceName: next.name, kind: next.kind, fileName: wiz.file.name, rowCount: records.length, records } });
   if (r.error) return;
@@ -755,17 +930,22 @@ function editRole(id) {
 }
 async function saveSettings() {
   const s = cfg.settings, changes = [];
+  let badTest = false;
   document.querySelectorAll('[data-setting]').forEach(el => {
     const k = el.dataset.setting;
     let v = el.value;
     if (k === 'approvalMode') v = el.value;
     else if (k === 'platformRotationDays') { v = {}; el.value.split(',').forEach(pair => { const [a, b] = pair.split('='); if (a && b && +b > 0) v[norm(a)] = +b; }); }
     else if (k === 'reminderTeamMailbox') v = String(v).trim();
+    else if (k === 'reminderRecipients') v = v === 'person' ? 'person' : 'team';
+    else if (k === 'reminderRule') v = ['modifier', 'owner', 'both'].includes(v) ? v : 'off';
+    else if (k === 'reminderTestRecipient') { v = String(v).trim(); if (v && !EMAIL_RE.test(v)) { badTest = true; return; } }
     else if (k === 'baselineDaysToDecision') { if (String(v).trim() === '') v = null; else { v = Number(v); if (!(v >= 0)) return; } }
     else { v = Number(v); if (!(v > 0)) return; }
     const cur = k === 'approvalMode' ? approvalModeOf(cfg, AA) : k === 'requiredApprovals' ? requiredOf(cfg, AA, 'decide') : s[k];
     if (JSON.stringify(v) !== JSON.stringify(cur)) changes.push([k, v]);
   });
+  if (badTest) return toast('Enter one valid e-mail address, or leave it empty');
   const ok = await runAll(changes.map(([key, value]) => ({ type: 'settings_set', key, value })));
   refresh(); scheduleDigest();
   if (!ok) return;
@@ -914,6 +1094,14 @@ document.addEventListener('click', async e => {
       }
       case 'open': renderDrawer(a.dataset.key); break;
       case 'closeDrawer': closeDrawer(); break;
+      case 'rcptPick': { const h = ui.rcpt.hits[+a.dataset.i]; if (h) await rcptAdd(h); break; }
+      case 'rcptRemove': await rcptSave(rcptCurrent().filter(x => (a.dataset.group ? x.group !== a.dataset.group : x.email !== a.dataset.email))); break;
+      case 'grpPick': { const h = ui.grp.hits[+a.dataset.i]; if (h) grpAdd(h); break; }
+      case 'grpRemove': ui.grp.members = ui.grp.members.filter(m => m.email !== a.dataset.email); grpDraw(); break;
+      case 'editGroup': editGroup(a.dataset.id); break;
+      case 'saveGroup': await saveGroup(); break;
+      case 'removeGroup': if (!(await run({ type: 'group_remove', id: a.dataset.id })).error) toast('Group removed'); break;
+      case 'rcptReset': { const it = view.byKey.get(ui.drawer); if (it && !(await run({ type: 'recipients_reset', accountKey: it.accountKey })).error) toast('Back to the list'); break; }
       case 'demo': await useStore(new DemoStore()); break;
       case 'connect': { const h = await window.showDirectoryPicker({ id: 'access-approvals', mode: 'readwrite' }); await openFolder(h); break; }
       case 'reconnect': { const h = await kv.get('dir'); if (h) await openFolder(h); break; }
@@ -1019,11 +1207,23 @@ document.addEventListener('click', e => {
   renderView();
 });
 document.addEventListener('input', e => {
+  const pk = PICKERS[e.target.id];
+  if (pk) { pk.st().q = e.target.value; pk.st().hl = 0; $(pk.box).innerHTML = rcptSuggestHTML(pk); return; }
+  if (ui.grp && e.target.id === 'gr-n') ui.grp.name = e.target.value;
   const f = e.target.dataset.filter;
   if (e.target.id === 'pal-q') { pal.sel = 0; renderPalette(); return; }
   if (f) { const [tab, k] = f.split(':'); (ui.f[tab] = ui.f[tab] || {})[k] = e.target.value; renderView(); return; }
   if (wiz && e.target.dataset.rf === 'value') { wiz.rowFilter[+e.target.dataset.i].value = e.target.value; const b = document.querySelector('[data-action="wizCommit"]'); if (b) b.disabled = wizBlocked(); return; }
   if (wiz && e.target.dataset.wiz === 'newName') { wiz.newName = e.target.value; const b = document.querySelector('[data-action="wizCommit"]'); if (b) b.disabled = wizBlocked(); }
+});
+document.addEventListener('keydown', async e => {
+  const pk = PICKERS[e.target.id]; if (!pk) return;
+  const st = pk.st(), hits = st.hits, move = d => { e.preventDefault(); if (hits.length) { st.hl = (st.hl + d + hits.length) % hits.length; $(pk.box).innerHTML = rcptSuggestHTML(pk); } };
+  if (e.key === 'ArrowDown') move(1);
+  else if (e.key === 'ArrowUp') move(-1);
+  else if (e.key === 'Enter') { e.preventDefault(); if (hits[st.hl]) await pk.add(hits[st.hl]); }
+  else if (e.key === 'Escape') { st.q = ''; e.target.value = ''; $(pk.box).innerHTML = ''; }
+  else if (e.key === 'Backspace' && !e.target.value && !e.repeat) await pk.last();
 });
 document.addEventListener('change', async e => {
   const t = e.target, ch = t.dataset.change;

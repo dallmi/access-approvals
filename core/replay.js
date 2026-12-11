@@ -1,10 +1,11 @@
 import { DEFAULT_SETTINGS, norm, list, isoTime, codeOrder } from './util.js';
 import { defineWorkflow, migrateRole, defVersionAt, approvalModeOf } from './workflows.js';
+import { cleanRecipientEntries, cleanGroupMembers } from './recipients.js';
 import { resolveIdentity } from './identity.js';
 import { itemKey, importOrder, recordList, sourceWorkflow } from './access.js';
 import { canDecide, isAdmin, isImporter, adminCount, bootstrapAdminsAt, ADMIN_ROLE, builtInAdminRole, IMPORTER_ROLE, builtInImporterRole } from './rules.js';
 
-export const CONFIG_TYPES = ['workspace_initialized', 'settings_set', 'workflow_upsert', 'source_upsert', 'source_remove', 'person_upsert', 'person_remove', 'role_upsert', 'role_remove', 'alias_set', 'alias_remove'];
+export const CONFIG_TYPES = ['workspace_initialized', 'settings_set', 'workflow_upsert', 'source_upsert', 'source_remove', 'person_upsert', 'person_remove', 'role_upsert', 'role_remove', 'alias_set', 'alias_remove', 'recipients_set', 'recipients_reset', 'group_upsert', 'group_remove'];
 
 const lowerFlowMail = s => String(s == null ? '' : s).trim().toLowerCase();
 // Event and import ids: the flow stamps only these, and a stamp file is named after them (I2)
@@ -86,7 +87,7 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
   mode = mode || 'stamp';
   stamps = stamps || {};
   const enforced = mode !== 'demo';
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, reminders: [], lastReminded: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, touch: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, recipientOverrides: {}, groups: {}, notes: {}, assign: {}, decisions: {}, flow: {}, reminders: [], lastReminded: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, touch: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
   const addVersion = (def, e, at) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
   (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { by: 'bundled', id: null }, ''); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
   function badDefinition(e, errors) { mark(e, { status: 'invalid', reason: 'bad-definition' }, errors); }
@@ -333,6 +334,14 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
       case 'role_remove': delete c.roles[p.id]; break;
       // replaced, not mutated: recordsOf notices the change by identity
       case 'alias_set': c.aliases = { ...c.aliases, [norm(p.alias)]: { alias: p.alias, canonical: p.canonical } }; break;
+      case 'recipients_set': c.recipientOverrides = { ...c.recipientOverrides, [p.accountKey]: { to: cleanRecipientEntries(p.to), label: String(p.label || ''), by: e.by, at: e.at, eventId: e.id } }; break;
+      case 'recipients_reset': { const o = { ...c.recipientOverrides }; delete o[p.accountKey]; c.recipientOverrides = o; break; }
+      case 'group_upsert': c.groups = { ...c.groups, [p.id]: { id: p.id, name: String(p.name || '').trim(), description: String(p.description || '').trim(), members: cleanGroupMembers(p.members), by: e.by, at: e.at } }; break;
+      case 'group_remove': {
+        // a group that an account still uses stays (a racing remove from another admin)
+        if (Object.values(c.recipientOverrides).some(o => (o.to || []).some(x => x.group === p.id))) { mark(e, { status: 'invalid', reason: 'group-in-use' }); break; }
+        const g = { ...c.groups }; delete g[p.id]; c.groups = g; break;
+      }
       case 'alias_remove': { const a = { ...c.aliases }; delete a[norm(p.alias)]; c.aliases = a; break; }
       case 'note_added': (c.notes[p.itemKey] = c.notes[p.itemKey] || []).push({ text: p.text, by: e.by, at: e.at }); if (!signinValidity(id)) touch(p.itemKey, actorOf(e, id, p), t); break;
       case 'item_assigned': c.assign[p.itemKey] = { personId: p.personId, by: e.by, at: e.at }; if (!signinValidity(id)) touch(p.itemKey, actorOf(e, id, p), t); break;
@@ -389,7 +398,7 @@ export function replay(events, workflows, stamps = {}, mode = 'stamp', imports =
         if (v) break;
         const keys = list(p.itemKeys).map(String);
         c.reminders.push({ at: t, kind: p.kind, group: p.group == null ? null : p.group, to: list(p.to), cc: list(p.cc), itemKeys: keys, eventId: e.id });
-        keys.forEach(k => { c.lastReminded[k] = t; });
+        if (p.kind !== 'test') keys.forEach(k => { c.lastReminded[k] = t; });  // a test mail reached nobody real
         break;
       }
     }

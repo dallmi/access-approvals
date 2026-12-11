@@ -28,7 +28,7 @@ Then check every action against the manual steps below. Copilot often gets the e
 | 8 | **Filter array**, rename to `ExpiringAccess` | From: `outputs('Digest')?['expiringAccess']`. Condition: `@lessOrEquals(item()?['daysLeft'], 14)` |
 | 9 | **Condition** | `length(body('UrgentRotations'))` + `length(body('OldRequests'))` + `length(body('ExpiringAccess'))` is greater than 0 — use `@greater(add(add(length(body('UrgentRotations')), length(body('OldRequests'))), length(body('ExpiringAccess'))), 0)` |
 | 10 | (Yes) **Create HTML table** ×3 | From `body('UrgentRotations')`, `body('OldRequests')`, `body('ExpiringAccess')`. For requests use custom columns: Request = `item()?['requestId']`, Account = `item()?['account']`, Type = `item()?['requestType']`, For = `item()?['requestedFor']`, Days open = `item()?['ageDays']`, Approver roles = `join(item()?['approverRoles'], ', ')` |
-| 11 | (Yes) **Office 365 Outlook — Send an email (V2)** | To: `join(outputs('Digest')?['teamEmails'], ';')`. Subject: `Access Approvals — what needs attention today`. Body: see block B |
+| 11 | (Yes) **Office 365 Outlook — Send an email (V2)** | To: `join(outputs('Digest')?['teamEmails'], ';')`. Subject: `Access Approvals — what needs attention today`. Body: see block B. Sensitivity: the team's label for internal mail. Importance: Normal (left empty, the connector sends Low) |
 
 **If the tool stores its data in SharePoint lists**, replace steps 2 and 3. The digest is then the attachment `digest.json` of the item *digest* in the list `AA_State` (untested in the real tenant, 2026-12-08):
 

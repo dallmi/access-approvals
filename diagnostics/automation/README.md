@@ -37,7 +37,7 @@ How the factory "ZZ Flow factory" is built (manual trigger with a text input `de
 | 1 | *Power Automate Management -> Meine Verbindungen auflisten* | Umgebung: the maker environment |
 | 2 | *Datenvorgang -> Array filtern* | Von: `body/value` of step 1; condition in advanced mode: `flows/COPY-7-filter-one-per-connector-v2.txt` (keeps the connectors the definition names, and of several connections of one connector only the first; compares the connector id including its closing quote, because `shared_office365` is the start of `shared_office365users`) |
 | 3 | *Datenvorgang -> Auswaehlen* | Von: **Body of step 2** (not the list of step 1); Zuordnen in text mode, via fx: `flows/COPY-6-select-map.txt` |
-| 4 | *Power Automate Management -> Flow erstellen* | Anzeigename, Flussdefinition: `json(triggerBody()['text'])?['definition']`, Flowstatus: Stopped, Umgebung; Erweiterte Parameter -> `Flow/properties/connectionReferences`: whole-array mode, *Ausgabe* of step 3 |
+| 4 | *Power Automate Management -> Flow erstellen* | Anzeigename: expression `flows/COPY-8-display-name.txt` (the name from the definition; a fixed text there gave every created flow the same name, found 2026-12-11), Flussdefinition: `json(triggerBody()['text'])?['definition']`, Flowstatus: Stopped, Umgebung; Erweiterte Parameter -> `Flow/properties/connectionReferences`: whole-array mode, *Ausgabe* of step 3 |
 
 What a definition file must contain (learned from the errors on the way):
 - `connectionReferences` as a **list** of `{"id": "/providers/Microsoft.PowerApps/apis/<connector>", "source": "Embedded"}`; the factory adds the user's own connection for each connector. The user needs one existing connection per connector used.

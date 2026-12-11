@@ -2,7 +2,7 @@
   "id": "access-approvals",
   "name": "Access Approvals",
   "origin": "mirrored",
-  "kinds": ["rotation", "request", "access"],
+  "kinds": ["rotation", "request", "access", "recipient", "directory"],
   "stages": [
     { "id": "decide", "name": "Decide", "required": 1 }
   ],

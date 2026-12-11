@@ -116,6 +116,14 @@ test('send log: a reminder from the flow account counts', () => {
   assert.equal(c.lastReminded.k2, '2026-12-14T06:00:00.000Z');
 });
 
+test('send log: a test mail does not set lastReminded', () => {
+  const r = sent('rs1', '2026-12-14T06:00:00.000Z', { kind: 'test', to: ['me@example.com'] });
+  const { c } = world([], { events: [flowSetting(), r], signers: { rs1: FLOW } });
+  assert.equal(c.reminders.length, 1);
+  assert.equal(c.reminders[0].kind, 'test');
+  assert.deepEqual(c.lastReminded, {});
+});
+
 test('send log: a reminder signed by a person is invalid', () => {
   const r = sent('rs1', '2026-12-14T06:00:00.000Z');
   const { c } = world([], { events: [flowSetting(), r], signers: { rs1: LEA } });

@@ -24,6 +24,7 @@ npm test
 | `test_patch_flow_package.py` | Automation check: definition swapped into an exported flow package. Run with `python3 tests/test_patch_flow_package.py` |
 | `test_run_automation_check.py` | Automation check: the guided run with scripted answers (resume, addresses kept out of the result, throwaway-flow guard). Run with `python3 tests/test_run_automation_check.py` |
 | `test_flow_definitions.py` | Flow definitions for the factory: generator up to date, rules the real factory enforced, every referenced action exists, folder addresses, `prepare_flows.py` end to end. Run with `python3 tests/test_flow_definitions.py` |
+| `test_make_directory.py` | People-directory CSV from the HR parquet: latest month, `--month`, leading zeros, rows without e-mail, refuses an output path inside the repository. Run with `python3 tests/test_make_directory.py` |
 | `test_write_bootstrap.py` | First admins file: form the tool reads, folder check, never overwrites. Run with `python3 tests/test_write_bootstrap.py` |
 | `test_installer.py` | Copy-paste installer: up to date, pure ASCII, writes every file byte for byte, leaves tool data alone. Run with `python3 tests/test_installer.py` |
 

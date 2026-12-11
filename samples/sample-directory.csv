@@ -1,0 +1,7 @@
+GPN,Name,E-mail,Line manager GPN,Line manager,Rank,Division
+41000001,Lena Brandt,lena.brandt@example.com,41000100,Max Imhof,Associate,Group Functions
+41000002,Tom Weber,tom.weber@example.com,41000100,Max Imhof,Analyst,Group Functions
+41000003,Mia Hofer,mia.hofer@example.com,41000100,Max Imhof,Associate,Group Functions
+41000004,Jonas Frei,jonas.frei@example.com,41000100,Max Imhof,Analyst,Group Functions
+41000005,Nora Vogel,nora.vogel@example.com,41000100,Max Imhof,Vice President,Group Functions
+41000100,Max Imhof,max.imhof@example.com,,,Director,Group Functions

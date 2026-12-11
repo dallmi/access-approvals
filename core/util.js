@@ -1,6 +1,6 @@
 // Pure helpers: no DOM, no clock. Time comes in as `now: Date`.
 export const DAY = 864e5;
-export const DEFAULT_SETTINGS = { defaultRotationDays: 90, platformRotationDays: {}, dueSoonDays: 30, warnDays: 7, staleAfterDays: 7, requiredApprovals: 1, oldRequestDays: 7, approvalMode: 'tool', baselineDaysToDecision: null, reminderLeadDays: 30, reminderMaxImportAgeDays: 14, reminderTeamMailbox: '', reminderRecipients: 'team' };
+export const DEFAULT_SETTINGS = { defaultRotationDays: 90, platformRotationDays: {}, dueSoonDays: 30, warnDays: 7, staleAfterDays: 7, requiredApprovals: 1, oldRequestDays: 7, approvalMode: 'tool', baselineDaysToDecision: null, reminderLeadDays: 30, reminderMaxImportAgeDays: 14, reminderTeamMailbox: '', reminderRecipients: 'team', reminderTestRecipient: '', reminderRule: 'off' };
 // Checked in this order: "awaiting approval" must count as pending, not approved.
 export const STATUS_RULES = [
   ['pending', /\b(pending|awaiting|waiting|wartet|in (progress|review|bearbeitung|prüfung)|open|offen|requested|submitted|new|neu|draft|on hold)\b/],
@@ -23,6 +23,13 @@ export const daysSince = (isoTs, now) => Math.floor((now.getTime() - Date.parse(
 export const isoTime = s => { const t = Date.parse(s); return isNaN(t) ? String(s == null ? '' : s) : new Date(t).toISOString(); };
 // Code-point order for strings (ids, ISO times): the same on every machine, unlike localeCompare.
 export const codeOrder = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+export const normEmail = s => String(s == null ? '' : s).trim().toLowerCase();
+// Exactly one e-mail address: no spaces, no second @, and none of the separators or wrappers of an address list
+// (; , < > quotes), so `me@example.com;anna` or `<me@example.com>` never pass as one address.
+// one address: no separators or wrappers; an apostrophe is allowed before the @ (o'brien@...)
+export const EMAIL_RE = /^[^@\s;,<>"]+@[^@\s;,<>"']+\.[^@\s;,<>"']+$/;
+// Role column of a recipient list: cc / copy / kopie (any case) = CC, everything else = To.
+export const roleOf = raw => (/^(cc|copy|kopie)$/i.test(String(raw == null ? '' : raw).trim()) ? 'CC' : 'To');
 export const list = v => Array.isArray(v) ? v : String(v || '').split(',').map(x => x.trim()).filter(Boolean);
 
 export function parseDate(raw, fmt) {
