@@ -187,6 +187,11 @@ all_mails = [(path.stem, a) for path in sorted(DEFS.glob("*.json"))
              if a.get("type") == "OpenApiConnection" and a["inputs"]["host"]["operationId"] == "SendEmailV2"]
 ok(len(all_mails) == 5 and all(a["inputs"]["parameters"].get("emailMessage/Sensitivity") == "__LABEL_ID__" for _, a in all_mails),
    "every mail (reminder, held, team, per person, test) carries the sensitivity label")
+ok(all(a["inputs"]["parameters"].get("emailMessage/Importance") == "Normal" for _, a in all_mails),
+   "every mail is sent with Normal importance (the connector's default was Low)")
+ok(all("@{body('Table_" not in a["inputs"]["parameters"]["emailMessage/Body"]
+       and "<td style=" in a["inputs"]["parameters"]["emailMessage/Body"] for _, a in all_mails),
+   "every table in a mail is styled (rules, padding)")
 
 # throwaway test flow (power-automate/TEST-ERINNERUNG.md): schedule + Outlook + the same due branch
 tm = json.loads((DEFS / "test-mail.json").read_text())

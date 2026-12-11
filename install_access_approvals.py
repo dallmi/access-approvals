@@ -9876,7 +9876,8 @@ FILES['power-automate/definitions/reminder.json'] = '''{
               "parameters": {
                 "emailMessage/To": "@{join(outputs('Digest')?['teamEmails'], ';')}",
                 "emailMessage/Subject": "Access Approvals - what needs attention today",
-                "emailMessage/Body": "<p>Good morning - this is what needs attention in Access Approvals.</p><h3>Rotations due within 7 days or overdue</h3>@{body('Table_rotations')}<h3>Approvals open for 7 days or more</h3>@{body('Table_requests')}<h3>Access expiring within 14 days</h3>@{body('Table_access')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']} (last change by @{outputs('Digest')?['generatedBy']}). If this date is old, import fresh exports in the tool.</p>",
+                "emailMessage/Body": "<p>Good morning - this is what needs attention in Access Approvals.</p><h3>Rotations due within 7 days or overdue</h3>@{replace(replace(replace(body('Table_rotations'), '<table>', '<table style=\\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\\">'), '<th>', '<th style=\\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\\">'), '<td>', '<td style=\\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top\\">')}<h3>Approvals open for 7 days or more</h3>@{replace(replace(replace(body('Table_requests'), '<table>', '<table style=\\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\\">'), '<th>', '<th style=\\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\\">'), '<td>', '<td style=\\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top\\">')}<h3>Access expiring within 14 days</h3>@{replace(replace(replace(body('Table_access'), '<table>', '<table style=\\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\\">'), '<th>', '<th style=\\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\\">'), '<td>', '<td style=\\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top\\">')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']} (last change by @{outputs('Digest')?['generatedBy']}). If this date is old, import fresh exports in the tool.</p>",
+                "emailMessage/Importance": "Normal",
                 "emailMessage/Sensitivity": "__LABEL_ID__"
               }
             },
@@ -10117,7 +10118,8 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
                       "parameters": {
                         "emailMessage/To": "@{join(outputs('Recipients'), ';')}",
                         "emailMessage/Subject": "@{outputs('R')?['team']?['subjectPrefix']}Password rotations due: @{length(body('Due'))} account(s)",
-                        "emailMessage/Body": "@{if(empty(outputs('R')?['team']?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', outputs('R')?['team']?['wouldGoTo'], '</p>'))}<p>These social-media passwords are due within @{outputs('R')?['leadDays']} days or overdue. Please make sure they are changed in the vault. This reminder repeats every Monday until each password is rotated.</p>@{body('Table_due')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
+                        "emailMessage/Body": "@{if(empty(outputs('R')?['team']?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', outputs('R')?['team']?['wouldGoTo'], '</p>'))}<p>These social-media passwords are due within @{outputs('R')?['leadDays']} days or overdue. Please make sure they are changed in the vault. This reminder repeats every Monday until each password is rotated.</p>@{replace(replace(replace(body('Table_due'), '<table>', '<table style=\\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\\">'), '<th>', '<th style=\\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\\">'), '<td>', '<td style=\\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top\\">')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
+                        "emailMessage/Importance": "Normal",
                         "emailMessage/Sensitivity": "__LABEL_ID__"
                       }
                     },
@@ -10290,10 +10292,11 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
                             },
                             "parameters": {
                               "emailMessage/To": "@{join(items('Groups')?['to'], ';')}",
-                              "emailMessage/Cc": "@if(empty(items('Groups')?['cc']), null, join(items('Groups')?['cc'], ';'))",
                               "emailMessage/Subject": "@{items('Groups')?['subjectPrefix']}@{if(items('Groups')?['noRecipient'], 'Password rotations due, no person found: ', 'Password rotation due: ')}@{length(body('Group_due'))} account(s)",
-                              "emailMessage/Body": "@{if(items('Groups')?['noRecipient'], \'', concat('<p>Hello ', items('Groups')?['toName'], ',</p>'))}@{if(empty(items('Groups')?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', items('Groups')?['wouldGoTo'], '</p>'))}<p>These passwords of social-media accounts you look after are due within @{outputs('R')?['leadDays']} days or overdue. Please change them in the vault. This reminder repeats every Monday until each password is rotated.</p>@{body('Group_table')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
-                              "emailMessage/Sensitivity": "__LABEL_ID__"
+                              "emailMessage/Body": "@{if(items('Groups')?['noRecipient'], \'', concat('<p>Hello ', items('Groups')?['toName'], ',</p>'))}@{if(empty(items('Groups')?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', items('Groups')?['wouldGoTo'], '</p>'))}<p>These passwords of social-media accounts you look after are due within @{outputs('R')?['leadDays']} days or overdue. Please change them in the vault. This reminder repeats every Monday until each password is rotated.</p>@{replace(replace(replace(body('Group_table'), '<table>', '<table style=\\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\\">'), '<th>', '<th style=\\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\\">'), '<td>', '<td style=\\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top\\">')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
+                              "emailMessage/Importance": "Normal",
+                              "emailMessage/Sensitivity": "__LABEL_ID__",
+                              "emailMessage/Cc": "@if(empty(items('Groups')?['cc']), null, join(items('Groups')?['cc'], ';'))"
                             }
                           },
                           "runAfter": {
@@ -10408,7 +10411,8 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
                 "parameters": {
                   "emailMessage/To": "@{join(outputs('Recipients'), ';')}",
                   "emailMessage/Subject": "@{outputs('R')?['team']?['subjectPrefix']}Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days",
-                  "emailMessage/Body": "@{if(empty(outputs('R')?['team']?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', outputs('R')?['team']?['wouldGoTo'], '</p>'))}<p>No rotation reminders were sent this week: the newest export of at least one source feeding them is older than @{outputs('R')?['maxImportAgeDays']} days. Please import fresh exports in the tool; the reminders resume on the next Monday after that.</p>@{body('Table_sources')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
+                  "emailMessage/Body": "@{if(empty(outputs('R')?['team']?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', outputs('R')?['team']?['wouldGoTo'], '</p>'))}<p>No rotation reminders were sent this week: the newest export of at least one source feeding them is older than @{outputs('R')?['maxImportAgeDays']} days. Please import fresh exports in the tool; the reminders resume on the next Monday after that.</p>@{replace(replace(replace(body('Table_sources'), '<table>', '<table style=\\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\\">'), '<th>', '<th style=\\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\\">'), '<td>', '<td style=\\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top\\">')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
+                  "emailMessage/Importance": "Normal",
                   "emailMessage/Sensitivity": "__LABEL_ID__"
                 }
               },
@@ -10671,7 +10675,8 @@ FILES['power-automate/definitions/test-mail.json'] = '''{
                   "parameters": {
                     "emailMessage/To": "__TEST_TO__",
                     "emailMessage/Subject": "[TEST] Password rotations due: @{length(body('Due'))} account(s)",
-                    "emailMessage/Body": "<p><b>Test of the automatic reminder mail.</b> Power Automate sent this on its own, run @{workflow()?['run']?['name']} at @{utcNow()} (UTC). It repeats every 5 minutes until __STOP_AT__ (UTC) and then stops by itself; turn it off sooner under My flows.</p><p>Demo data, no real accounts. Expected: 3 rows (days left -3, 10 and 30; the one without a safe shows 'No safe'), not the 31-day one and not the one without a date.</p>@{body('Table_due')}",
+                    "emailMessage/Body": "<p><b>Test of the automatic reminder mail.</b> Power Automate sent this on its own, run @{workflow()?['run']?['name']} at @{utcNow()} (UTC). It repeats every 5 minutes until __STOP_AT__ (UTC) and then stops by itself; turn it off sooner under My flows.</p><p>Demo data, no real accounts. Expected: 3 rows (days left -3, 10 and 30; the one without a safe shows 'No safe'), not the 31-day one and not the one without a date.</p>@{replace(replace(replace(body('Table_due'), '<table>', '<table style=\\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\\">'), '<th>', '<th style=\\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\\">'), '<td>', '<td style=\\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top\\">')}",
+                    "emailMessage/Importance": "Normal",
                     "emailMessage/Sensitivity": "__LABEL_ID__"
                   }
                 },
@@ -10931,7 +10936,7 @@ Then check every action against the manual steps below. Copilot often gets the e
 | 8 | **Filter array**, rename to `ExpiringAccess` | From: `outputs('Digest')?['expiringAccess']`. Condition: `@lessOrEquals(item()?['daysLeft'], 14)` |
 | 9 | **Condition** | `length(body('UrgentRotations'))` + `length(body('OldRequests'))` + `length(body('ExpiringAccess'))` is greater than 0 \u2014 use `@greater(add(add(length(body('UrgentRotations')), length(body('OldRequests'))), length(body('ExpiringAccess'))), 0)` |
 | 10 | (Yes) **Create HTML table** \u00d73 | From `body('UrgentRotations')`, `body('OldRequests')`, `body('ExpiringAccess')`. For requests use custom columns: Request = `item()?['requestId']`, Account = `item()?['account']`, Type = `item()?['requestType']`, For = `item()?['requestedFor']`, Days open = `item()?['ageDays']`, Approver roles = `join(item()?['approverRoles'], ', ')` |
-| 11 | (Yes) **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Digest')?['teamEmails'], ';')`. Subject: `Access Approvals \u2014 what needs attention today`. Body: see block B. Sensitivity: the team's label for internal mail |
+| 11 | (Yes) **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Digest')?['teamEmails'], ';')`. Subject: `Access Approvals \u2014 what needs attention today`. Body: see block B. Sensitivity: the team's label for internal mail. Importance: Normal (left empty, the connector sends Low) |
 
 **If the tool stores its data in SharePoint lists**, replace steps 2 and 3. The digest is then the attachment `digest.json` of the item *digest* in the list `AA_State` (untested in the real tenant, 2026-12-08):
 
@@ -11007,7 +11012,7 @@ No reminder goes out from an import older than `maxImportAgeDays` (14 by default
 | # | Action | Settings |
 |---|---|---|
 | 8 | **Create HTML table**, rename to `Table_sources` | From `coalesce(outputs('R')?['feedingSources'], json('[]'))`. Columns: Source = `item()?['name']`, Kind = `item()?['kind']`, Last import = `item()?['lastImport']`, Fresh until = `item()?['freshUntil']` |
-| 9 | **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `@{outputs('R')?['team']?['subjectPrefix']}Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days`. Body: the test paragraph (see *Test switch*), a sentence asking for fresh exports, `@{body('Table_sources')}`, "Data as of @{outputs('Digest')?['generatedAt']}.". Sensitivity: the team's label for internal mail |
+| 9 | **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `@{outputs('R')?['team']?['subjectPrefix']}Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days`. Body: the test paragraph (see *Test switch*), a sentence asking for fresh exports, `@{body('Table_sources')}`, "Data as of @{outputs('Digest')?['generatedAt']}.". Sensitivity: the team's label for internal mail. Importance: Normal |
 | 10 | **Compose**, rename to `Held_result` | `{ id: first 8 characters of guid(), type: "reminder_sent", at: utcNow(), by: "Power Automate", payload: { kind: `if(equals(outputs('R')?['test'], true), 'test', 'held')`, reason: "stale-import", group: null, to: outputs('Recipients'), cc: [], itemKeys: [] } }` |
 | 11 | **SharePoint \u2014 Create file** | Folder `/<Library>/<Folder>/events`. File name: `@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', substring(replace(guid(), '-', \''), 0, 8), '.json')}`. Content: `string(outputs('Held_result'))` |
 
@@ -11027,7 +11032,7 @@ If `Anything_due` is yes:
 |---|---|---|
 | 15 | **Create HTML table**, rename to `Table_due` | From `body('Due')`. Columns: Safe, Account, Platform, Due, Days left (negative = overdue), Status |
 | 16 | **Select**, rename to `DueKeys` | From `body('Due')`. Map (text mode): `item()?['Key']` |
-| 17 | **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `@{outputs('R')?['team']?['subjectPrefix']}Password rotations due: @{length(body('Due'))} account(s)`. Body: see block B. Sensitivity: the team's label for internal mail |
+| 17 | **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `@{outputs('R')?['team']?['subjectPrefix']}Password rotations due: @{length(body('Due'))} account(s)`. Body: see block B. Sensitivity: the team's label for internal mail. Importance: Normal |
 | 18 | **Compose**, rename to `Team_result` | as `Held_result`, with `kind: if(equals(outputs('R')?['test'], true), 'test', 'team')` and `itemKeys: body('DueKeys')` |
 | 19 | **SharePoint \u2014 Create file** | as step 11, content `string(outputs('Team_result'))` |
 
@@ -11058,7 +11063,7 @@ Digest `mode` is `person`: `groups` holds one entry per recipient (sorted by e-m
 | 23 | **Condition**, rename to `Group_anything_due` | `@greater(length(body('Group_due')), 0)`. If yes: |
 | 24 | **Create HTML table**, rename to `Group_table` | From `body('Group_due')`. Columns as step 15, plus Also reminded |
 | 25 | **Select**, rename to `Group_keys` | From `body('Group_due')`. Map (text mode): `item()?['Key']` |
-| 26 | **Office 365 Outlook \u2014 Send an email (V2)**, rename to `Send_group_mail` | To: `join(items('Groups')?['to'], ';')`. CC (expression, not text): `if(empty(items('Groups')?['cc']), null, join(items('Groups')?['cc'], ';'))`, so a group without CC sends no empty CC. Subject: `@{items('Groups')?['subjectPrefix']}@{if(items('Groups')?['noRecipient'], 'Password rotations due, no person found: ', 'Password rotation due: ')}@{length(body('Group_due'))} account(s)`. Body: block C. Sensitivity: the team's label for internal mail |
+| 26 | **Office 365 Outlook \u2014 Send an email (V2)**, rename to `Send_group_mail` | To: `join(items('Groups')?['to'], ';')`. CC (expression, not text): `if(empty(items('Groups')?['cc']), null, join(items('Groups')?['cc'], ';'))`, so a group without CC sends no empty CC. Subject: `@{items('Groups')?['subjectPrefix']}@{if(items('Groups')?['noRecipient'], 'Password rotations due, no person found: ', 'Password rotation due: ')}@{length(body('Group_due'))} account(s)`. Body: block C. Sensitivity: the team's label for internal mail. Importance: Normal |
 | 27 | **Compose**, rename to `Group_result` | as `Held_result`, with `kind: items('Groups')?['kind']`, `group: items('Groups')?['key']`, `to: items('Groups')?['to']`, `cc: items('Groups')?['cc']`, `itemKeys: body('Group_keys')` |
 | 28 | **SharePoint \u2014 Create file**, rename to `Create_Group_file` | as step 11, content `string(outputs('Group_result'))` |
 
@@ -11083,6 +11088,7 @@ Setting `reminderTestRecipient` (tool: Settings \u203a People, roles and rules \
 
 ## Things to know
 
+- **Table styling.** *Create HTML table* gives a table without lines. The generated mails wrap `body('Table_\u2026')` in three `replace()` calls that add inline styles to `<table>`, `<th>` and `<td>` (black rules above, under the header and below; light lines between rows; Outlook ignores CSS classes).
 - **Sensitivity label.** Every mail needs one (*Sensitivity* under the advanced parameters). Without it, an Exchange transport rule rejects mails sent from Power Platform with *550 5.7.1*. **The run still shows as succeeded**; the only sign is the non-delivery report in the sender's inbox (seen 2026-12-11).
 
 - **Flow account.** Add the account the flow runs under in the tool under **Settings \u203a Workflows \u203a Flow accounts**. Without that entry, the `reminder_sent` events are ignored (reason `not-flow-account`) and the send log stays empty. The mails still go out.

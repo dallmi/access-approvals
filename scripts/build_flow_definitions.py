@@ -16,6 +16,7 @@ Run: python3 scripts/build_flow_definitions.py           write the files
      python3 scripts/build_flow_definitions.py --check   exit 1 if they are outdated
 """
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -29,6 +30,33 @@ ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
 # rejects them after the run succeeded (550 5.7.1, seen 2026-12-11). The label id is the tenant's,
 # so it stays a placeholder that prepare_flows.py fills on the work machine.
 SENSITIVITY = "__LABEL_ID__"
+
+# Tables from "Create HTML table" come without any styling, so the columns run together in
+# Outlook. Design system for tables: black rule above, below the header and at the bottom,
+# no vertical lines; light Pastel I lines between rows.
+TABLE_STYLE = {"<table>": "border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000",
+               "<th>": "text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000",
+               "<td>": "padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top"}
+
+
+def styled_table(action):
+    """@{body('<action>')} of a Create HTML table action, with inline styles (Outlook ignores classes)."""
+    expr = f"body('{action}')"
+    for tag, css in TABLE_STYLE.items():
+        expr = f"replace({expr}, '{tag}', '{tag[:-1]} style=\"{css}\">')"
+    return "@{" + expr + "}"
+
+
+def send_mail(to, subject, body, run_after, cc=None):
+    """Outlook Send an email (V2). Every table in the body is styled. Importance is set because the
+    connector sends with Low importance when it is left out (seen 2026-12-11); the sensitivity
+    label because unlabelled mails are rejected."""
+    body = re.sub(r"@\{body\('((?:Table_|Group_table)[A-Za-z_]*)'\)\}", lambda m: styled_table(m.group(1)), body)
+    params = {"emailMessage/To": to, "emailMessage/Subject": subject, "emailMessage/Body": body,
+              "emailMessage/Importance": "Normal", "emailMessage/Sensitivity": SENSITIVITY}
+    if cc is not None:
+        params["emailMessage/Cc"] = cc
+    return conn("shared_office365", "SendEmailV2", params, run_after)
 
 
 def conn(api, operation, parameters, run_after=None, kind="OpenApiConnection"):
@@ -242,11 +270,8 @@ def reminder():
                                {"header": "Approver roles", "value": "@join(item()?['approverRoles'], ', ')"}]}},
         "Table_access": {"type": "Table", "runAfter": after("Table_requests"),
                          "inputs": {"from": "@body('ExpiringAccess')", "format": "HTML"}},
-        "Send_an_email": conn("shared_office365", "SendEmailV2", {
-            "emailMessage/To": "@{join(outputs('Digest')?['teamEmails'], ';')}",
-            "emailMessage/Subject": "Access Approvals - what needs attention today",
-            "emailMessage/Body": body,
-            "emailMessage/Sensitivity": SENSITIVITY}, after("Table_access")),
+        "Send_an_email": send_mail("@{join(outputs('Digest')?['teamEmails'], ';')}",
+                                   "Access Approvals - what needs attention today", body, after("Table_access")),
     }
     total = ("@add(add(length(body('UrgentRotations')), length(body('OldRequests'))), "
              "length(body('ExpiringAccess')))")
@@ -347,11 +372,9 @@ def rotation_reminder():
                 {"header": "Kind", "value": "@item()?['kind']"},
                 {"header": "Last import", "value": "@item()?['lastImport']"},
                 {"header": "Fresh until", "value": "@item()?['freshUntil']"}]}},
-        "Send_held_mail": conn("shared_office365", "SendEmailV2", {
-            "emailMessage/To": "@{" + recipients + "}",
-            "emailMessage/Subject": "@{" + T.format("subjectPrefix") + "}Rotation reminders held: exports older than @{" + R("maxImportAgeDays") + "} days",
-            "emailMessage/Body": held_body,
-            "emailMessage/Sensitivity": SENSITIVITY}, after("Table_sources")),
+        "Send_held_mail": send_mail("@{" + recipients + "}",
+                                    "@{" + T.format("subjectPrefix") + "}Rotation reminders held: exports older than @{" + R("maxImportAgeDays") + "} days",
+                                    held_body, after("Table_sources")),
     }
     held.update(sent_event("Held", kind_of("held"), "@outputs('Recipients')", [], after("Send_held_mail"),
                            {"reason": "stale-import"}))
@@ -361,11 +384,9 @@ def rotation_reminder():
                  "until each password is rotated.</p>@{body('Table_due')}"
                  "<p style=\"color:#7A7870\">Data as of @{outputs('Digest')?['generatedAt']}.</p>")
     def team_tail(run_after):
-        tail = {"Send_team_mail": conn("shared_office365", "SendEmailV2", {
-            "emailMessage/To": "@{" + recipients + "}",
-            "emailMessage/Subject": "@{" + T.format("subjectPrefix") + "}Password rotations due: @{length(body('Due'))} account(s)",
-            "emailMessage/Body": team_body,
-            "emailMessage/Sensitivity": SENSITIVITY}, run_after)}
+        tail = {"Send_team_mail": send_mail("@{" + recipients + "}",
+            "@{" + T.format("subjectPrefix") + "}Password rotations due: @{length(body('Due'))} account(s)",
+            team_body, run_after)}
         tail.update(sent_event("Team", kind_of("team"), "@outputs('Recipients')", "@body('DueKeys')", after("Send_team_mail")))
         return tail
 
@@ -390,15 +411,14 @@ def rotation_reminder():
             "from": "@body('Group_due')", "format": "HTML", "columns": group_columns}},
         "Group_keys": {"type": "Select", "runAfter": after("Group_table"),
                        "inputs": {"from": "@body('Group_due')", "select": "@item()?['Key']"}},
-        "Send_group_mail": conn("shared_office365", "SendEmailV2", {
-            "emailMessage/To": "@{join(" + G("to") + ", ';')}",
+        "Send_group_mail": send_mail(
+            "@{join(" + G("to") + ", ';')}",
+            "@{" + G("subjectPrefix") + "}@{if(" + G("noRecipient")
+            + ", 'Password rotations due, no person found: ', 'Password rotation due: ')}"
+            "@{length(body('Group_due'))} account(s)",
+            group_body, after("Group_keys"),
             # an empty CC list gives null, not '' (a non-interpolated expression keeps null; "@{...}" would make it '')
-            "emailMessage/Cc": "@if(empty(" + G("cc") + "), null, join(" + G("cc") + ", ';'))",
-            "emailMessage/Subject": "@{" + G("subjectPrefix") + "}@{if(" + G("noRecipient")
-                                    + ", 'Password rotations due, no person found: ', 'Password rotation due: ')}"
-                                    "@{length(body('Group_due'))} account(s)",
-            "emailMessage/Body": group_body,
-            "emailMessage/Sensitivity": SENSITIVITY}, after("Group_keys")),
+            cc="@if(empty(" + G("cc") + "), null, join(" + G("cc") + ", ';'))"),
     }
     send_group.update(sent_event("Group", "@" + G("kind"), "@" + G("to"), "@body('Group_keys')",
                                  after("Send_group_mail"), {"group": "@" + G("key")}, cc="@" + G("cc")))
@@ -473,11 +493,8 @@ def test_mail():
             "@{body('Table_due')}")
 
     def tail(run_after):
-        return {"Send_test_mail": conn("shared_office365", "SendEmailV2", {
-            "emailMessage/To": "__TEST_TO__",
-            "emailMessage/Subject": "[TEST] Password rotations due: @{length(body('Due'))} account(s)",
-            "emailMessage/Body": body,
-            "emailMessage/Sensitivity": SENSITIVITY}, run_after)}
+        return {"Send_test_mail": send_mail("__TEST_TO__", "[TEST] Password rotations due: @{length(body('Due'))} account(s)",
+            body, run_after)}
 
     on = {"Today": compose("@utcNow('yyyy-MM-dd')", {})}
     on["R"] = compose(sample, after("Today"))
