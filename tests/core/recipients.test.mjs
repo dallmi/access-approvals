@@ -172,6 +172,14 @@ test('recipients: only admins set recipients', () => {
   assert.equal(ok.events[0].type, 'recipients_reset');
 });
 
+test('settings: the test address must be one e-mail address', () => {
+  const { c, view } = world([rot()]);
+  const run = value => execute({ cfg: c, view }, { kind: 'person', name: NAME.anna, email: MAIL.anna }, { type: 'settings_set', key: 'reminderTestRecipient', value }, { now: '2026-12-11T10:00:00.000Z', newId: () => 'n1' });
+  ['a@example.com;b@example.com', 'a@example.com, b@example.com', 'michael@', 'nobody'].forEach(v => assert.equal(run(v).error, 'the test address must be one e-mail address'));
+  assert.ok(run('me@example.com').events);
+  assert.ok(run('').events);
+});
+
 test('recipients: execute validates entries', () => {
   const { c, view } = world([rot()]);
   const run = cmd => execute({ cfg: c, view }, { kind: 'person', name: NAME.anna, email: MAIL.anna }, cmd, { now: '2026-12-11T10:00:00.000Z', newId: () => 'n1' });
@@ -262,8 +270,23 @@ test('reminders: test switch redirects every group', () => {
 test('reminders: a malformed test address still keeps real people out', () => {
   const r = rem([vault(two), list('l1', L, rcp)], [PERSON, TEAM, setting('sx', 'reminderTestRecipient', 'michael@')]);
   assert.equal(r.test, true);
-  r.groups.forEach(g => { assert.deepEqual(g.to, ['michael@']); assert.deepEqual(g.cc, []); });
+  assert.equal(r.testRecipient, 'michael@');
+  r.groups.forEach(g => { assert.deepEqual(g.to, []); assert.deepEqual(g.cc, []); });
+  assert.deepEqual(r.team.to, []);
   assert.ok(!JSON.stringify(r.groups.map(g => [g.to, g.cc])).includes('example.com'));
+});
+
+test('reminders: a test value with several addresses mails nobody', () => {
+  ['a@example.com;b@example.com', 'a@example.com, b@example.com'].forEach(v => {
+    const r = rem([vault(two), list('l1', L, rcp)], [PERSON, TEAM, setting('sx', 'reminderTestRecipient', v)]);
+    assert.equal(r.test, true);
+    assert.equal(r.testRecipient, v);
+    assert.deepEqual(r.team.to, []);
+    assert.ok(r.groups.length > 0);
+    r.groups.forEach(g => { assert.deepEqual(g.to, []); assert.deepEqual(g.cc, []); });
+    const t = rem([vault(two)], [TEAM, setting('sx', 'reminderTestRecipient', v)]);
+    assert.deepEqual(t.team.to, []);
+  });
 });
 
 test('reminders: team mode unchanged', () => {

@@ -36,7 +36,8 @@ const builtIn = id => ([ADMIN_ROLE, IMPORTER_ROLE].includes(id) ? `the ${id} rol
 // Validation of the configuration commands (light: replay re-checks everything). Returns an error string or null.
 const CONFIG_COMMANDS = {
   workspace_initialized: () => null,
-  settings_set: (p) => (!p.key ? 'settings key is required' : null),
+  settings_set: (p) => (!p.key ? 'settings key is required'
+    : p.key === 'reminderTestRecipient' && String(p.value == null ? '' : p.value).trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(p.value).trim()) ? 'the test address must be one e-mail address' : null),
   workflow_upsert: (p) => { const r = defineWorkflow(p); return r.ok ? null : r.errors.join('; '); },
   source_upsert: (p) => (!p.id || !p.name ? 'source needs an id and a name' : null),
   source_remove: (p) => (!p.id ? 'source id is required' : null),

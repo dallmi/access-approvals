@@ -1305,7 +1305,9 @@ function rotationReminders(c, v, now) {
   const test = testRecipient !== null;
   const teamMailbox = list(s.reminderTeamMailbox);
   const realTeamTo = teamMailbox.length ? teamMailbox : Object.values(c.people || {}).map(p => p.email).filter(Boolean);
-  const team = { to: test ? [testRecipient] : realTeamTo, cc: [], subjectPrefix: test ? '[TEST] ' : \'', wouldGoTo: test ? realTeamTo.join(', ') : \'' };
+  // fail closed: a test value that is not exactly one e-mail address mails nobody (the flow run fails at the mail action)
+  const testTo = test && /^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(testRecipient) ? [testRecipient] : [];
+  const team = { to: test ? testTo : realTeamTo, cc: [], subjectPrefix: test ? '[TEST] ' : \'', wouldGoTo: test ? realTeamTo.join(', ') : \'' };
 
   const items = v.rotations.filter(it => it.due).map(it => {
     const r = resolveRecipients(c, v, it);
@@ -1316,7 +1318,7 @@ function rotationReminders(c, v, now) {
 
   const mode = s.reminderRecipients === 'person' ? 'person' : 'team';
   let groups;
-  if (mode === 'person') groups = personGroups(items, { team, teamMailbox, test, testRecipient });
+  if (mode === 'person') groups = personGroups(items, { team, teamMailbox, test, testTo });
   else {
     const safes = [...new Set(items.map(x => x.safe).filter(Boolean))].sort(codeOrder);
     if (items.some(x => !x.safe)) safes.push(null);
@@ -1331,7 +1333,7 @@ function rotationReminders(c, v, now) {
 }
 
 // One group per To e-mail (sorted), then the no-recipient group for the team. An account with two people is in both groups.
-function personGroups(items, { team, teamMailbox, test, testRecipient }) {
+function personGroups(items, { team, teamMailbox, test, testTo }) {
   const people = new Map(), none = [];
   items.forEach(x => {
     if (!x.r.to.length) { none.push(x.a); return; }
@@ -1348,7 +1350,7 @@ function personGroups(items, { team, teamMailbox, test, testRecipient }) {
   const out = [...people.values()].sort((a, b) => codeOrder(a.key, b.key)).map(g => {
     const cc = uniqueEmails([...teamMailbox.map(normEmail), ...g.ccRows.map(normEmail)]).filter(e => e !== g.key);
     return {
-      key: g.key, toName: g.toName || g.key, to: test ? [testRecipient] : [g.key], cc: test ? [] : cc,
+      key: g.key, toName: g.toName || g.key, to: test ? testTo : [g.key], cc: test ? [] : cc,
       kind: test ? 'test' : 'person', noRecipient: false, subjectPrefix: team.subjectPrefix,
       wouldGoTo: test ? wouldGo([g.key], cc) : \'', accounts: g.accounts.sort(byDue)
     };
@@ -1418,7 +1420,8 @@ const builtIn = id => ([ADMIN_ROLE, IMPORTER_ROLE].includes(id) ? `the ${id} rol
 // Validation of the configuration commands (light: replay re-checks everything). Returns an error string or null.
 const CONFIG_COMMANDS = {
   workspace_initialized: () => null,
-  settings_set: (p) => (!p.key ? 'settings key is required' : null),
+  settings_set: (p) => (!p.key ? 'settings key is required'
+    : p.key === 'reminderTestRecipient' && String(p.value == null ? \'' : p.value).trim() && !/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(String(p.value).trim()) ? 'the test address must be one e-mail address' : null),
   workflow_upsert: (p) => { const r = defineWorkflow(p); return r.ok ? null : r.errors.join('; '); },
   source_upsert: (p) => (!p.id || !p.name ? 'source needs an id and a name' : null),
   source_remove: (p) => (!p.id ? 'source id is required' : null),
@@ -7956,7 +7959,7 @@ FILES['fallback-lists/provision-lists.js'] = '''/*
 
 FILES['power-automate/EINRICHTEN.md'] = '''# Einrichten: Daten-Ordner, Stempel, Tool
 
-Stand: 10.12.2026. F\u00fcr den ersten echten Einsatz (Anwendungsfall 1: Erinnerungen zur Passwort-Rotation, `docs/use-cases/social-media-password-rotation.md`).
+Stand: 11.12.2026. F\u00fcr den ersten echten Einsatz (Anwendungsfall 1: Erinnerungen zur Passwort-Rotation, `docs/use-cases/social-media-password-rotation.md`).
 
 **Dauer:** etwa 20 Minuten Arbeit, dazu zweimal 5\u20138 Minuten Warten (OneDrive und Stempel-Flows).
 
@@ -8029,7 +8032,20 @@ Die Eintr\u00e4ge stehen zuerst als **Awaiting confirmation**. Nach 5\u20138 Min
    ```
    Einschalten erst, wenn der erste Import im Tool *Confirmed* ist.
 
-Erste Erinnerungen sind um den **17.12.2026** f\u00e4llig. Der Flow l\u00e4uft montags um 8 Uhr; der erste sinnvolle Lauf ist **Montag, 14.12.2026**.
+Das erste Konto ist um den **20.12.2026** f\u00e4llig. Der Flow l\u00e4uft montags um 8 Uhr; die erste echte Mail kommt **Montag, 21.12.2026**. Einen ersten sinnvollen Testlauf kannst du an jedem Tag davor machen (siehe unten), ohne dass jemand echte Post bekommt.
+
+## Test der Erinnerungen (etwa 10 Minuten, 6 Schritte)
+
+Mit der Testadresse gehen **alle** Mails nur an dich, mit `[TEST]` im Betreff und der Zeile \u201eWould go to: \u2026\u201c, die zeigt, wer sie sonst bek\u00e4me. Ein Test setzt nichts als \u201eerinnert\u201c; die echte Erinnerung am 21.12.2026 kommt trotzdem.
+
+1. Im Tool: **Settings \u203a General \u203a Rotation reminders** \u2192 bei **Send all reminders to (test)** deine eigene E-Mail-Adresse eintragen (genau **eine** Adresse) \u2192 speichern.
+2. Warten, bis die \u00c4nderung **Confirmed** ist (5\u20138 Minuten) und das Tool den neuen Digest geschrieben hat. Danach ist `state\\digest.json` im Explorer mit gr\u00fcnem Haken aktualisiert.
+3. Power Automate \u2192 **Meine Flows** \u2192 **\u201eApproval Desk - weekly rotation reminder\u201c** \u00f6ffnen \u2192 oben **Testen** \u203a **Manuell** \u203a **Test** \u203a **Flow ausf\u00fchren**.
+4. Warten (etwa 1 Minute), im Flow **Ausf\u00fchrungsverlauf** pr\u00fcfen: der Lauf ist gr\u00fcn. Rot hei\u00dft meist: keine g\u00fcltige Testadresse (Schritt 1) oder Digest veraltet.
+5. Im Posteingang pr\u00fcfen: Mails mit `[TEST]` im Betreff, je eine pro Person und eine f\u00fcr Konten ohne Ansprechperson. Im Ordner `data\\events` liegen neue Dateien mit `kind: test`.
+6. **Testadresse wieder l\u00f6schen** (Feld leeren \u2192 speichern) und das L\u00f6schen als **Confirmed** abwarten. Solange die Adresse steht, geht keine echte Mail raus.
+
+Erst danach den Flow mit **Einschalten** aktivieren (Flow-Seite oben), damit er am 21.12.2026 um 8 Uhr l\u00e4uft. Zum Pausieren: **Ausschalten**.
 '''
 
 FILES['power-automate/FLOWS-AUS-DER-FABRIK.md'] = '''# Die f\u00fcnf Flows aus der Flow-Fabrik anlegen
@@ -9438,7 +9454,7 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
       },
       "Recipients": {
         "type": "Compose",
-        "inputs": "@if(empty(outputs('R')?['teamMailbox']), outputs('Digest')?['teamEmails'], outputs('R')?['teamMailbox'])",
+        "inputs": "@if(equals(outputs('R')?['test'], true), outputs('R')?['team']?['to'], if(empty(outputs('R')?['team']?['to']), if(empty(outputs('R')?['teamMailbox']), outputs('Digest')?['teamEmails'], outputs('R')?['teamMailbox']), outputs('R')?['team']?['to']))",
         "runAfter": {
           "R": [
             "Succeeded"
@@ -9560,8 +9576,8 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
                       },
                       "parameters": {
                         "emailMessage/To": "@{join(outputs('Recipients'), ';')}",
-                        "emailMessage/Subject": "Password rotations due: @{length(body('Due'))} account(s)",
-                        "emailMessage/Body": "<p>These social-media passwords are due within @{outputs('R')?['leadDays']} days or overdue. Please make sure they are changed in the vault. This reminder repeats every Monday until each password is rotated.</p>@{body('Table_due')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>"
+                        "emailMessage/Subject": "@{outputs('R')?['team']?['subjectPrefix']}Password rotations due: @{length(body('Due'))} account(s)",
+                        "emailMessage/Body": "@{if(empty(outputs('R')?['team']?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', outputs('R')?['team']?['wouldGoTo'], '</p>'))}<p>These social-media passwords are due within @{outputs('R')?['leadDays']} days or overdue. Please make sure they are changed in the vault. This reminder repeats every Monday until each password is rotated.</p>@{body('Table_due')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>"
                       }
                     },
                     "runAfter": {
@@ -9578,7 +9594,7 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
                       "at": "@{utcNow()}",
                       "by": "Power Automate",
                       "payload": {
-                        "kind": "team",
+                        "kind": "@if(equals(outputs('R')?['test'], true), 'test', 'team')",
                         "group": null,
                         "to": "@outputs('Recipients')",
                         "cc": [],
@@ -9625,7 +9641,187 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
               }
             },
             "else": {
-              "actions": {}
+              "actions": {
+                "Groups": {
+                  "type": "Foreach",
+                  "foreach": "@coalesce(outputs('R')?['groups'], json('[]'))",
+                  "actions": {
+                    "Group_all": {
+                      "type": "Select",
+                      "runAfter": {},
+                      "inputs": {
+                        "from": "@items('Groups')?['accounts']",
+                        "select": {
+                          "Key": "@item()?['key']",
+                          "Safe": "@coalesce(item()?['safe'], 'No safe')",
+                          "Account": "@item()?['account']",
+                          "Platform": "@item()?['platform']",
+                          "Due": "@item()?['nextDue']",
+                          "Days left": "@if(empty(item()?['nextDue']), 9999, div(sub(ticks(item()?['nextDue']), ticks(outputs('Today'))), 864000000000))",
+                          "Status": "@item()?['status']",
+                          "Also reminded": "@join(item()?['alsoTo'], ', ')"
+                        }
+                      }
+                    },
+                    "Group_due": {
+                      "type": "Query",
+                      "runAfter": {
+                        "Group_all": [
+                          "Succeeded"
+                        ]
+                      },
+                      "inputs": {
+                        "from": "@body('Group_all')",
+                        "where": "@lessOrEquals(item()?['Days left'], outputs('R')?['leadDays'])"
+                      }
+                    },
+                    "Group_anything_due": {
+                      "type": "If",
+                      "expression": {
+                        "and": [
+                          {
+                            "greater": [
+                              "@length(body('Group_due'))",
+                              0
+                            ]
+                          }
+                        ]
+                      },
+                      "actions": {
+                        "Group_table": {
+                          "type": "Table",
+                          "runAfter": {},
+                          "inputs": {
+                            "from": "@body('Group_due')",
+                            "format": "HTML",
+                            "columns": [
+                              {
+                                "header": "Safe",
+                                "value": "@item()?['Safe']"
+                              },
+                              {
+                                "header": "Account",
+                                "value": "@item()?['Account']"
+                              },
+                              {
+                                "header": "Platform",
+                                "value": "@item()?['Platform']"
+                              },
+                              {
+                                "header": "Due",
+                                "value": "@item()?['Due']"
+                              },
+                              {
+                                "header": "Days left (negative = overdue)",
+                                "value": "@item()?['Days left']"
+                              },
+                              {
+                                "header": "Status",
+                                "value": "@item()?['Status']"
+                              },
+                              {
+                                "header": "Also reminded",
+                                "value": "@item()?['Also reminded']"
+                              }
+                            ]
+                          }
+                        },
+                        "Group_keys": {
+                          "type": "Select",
+                          "runAfter": {
+                            "Group_table": [
+                              "Succeeded"
+                            ]
+                          },
+                          "inputs": {
+                            "from": "@body('Group_due')",
+                            "select": "@item()?['Key']"
+                          }
+                        },
+                        "Send_group_mail": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connectionReferenceName": "shared_office365",
+                              "connectionName": "shared_office365",
+                              "operationId": "SendEmailV2",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                            },
+                            "parameters": {
+                              "emailMessage/To": "@{join(items('Groups')?['to'], ';')}",
+                              "emailMessage/Cc": "@{join(items('Groups')?['cc'], ';')}",
+                              "emailMessage/Subject": "@{items('Groups')?['subjectPrefix']}@{if(items('Groups')?['noRecipient'], 'Password rotations due, no person found: ', 'Password rotation due: ')}@{length(body('Group_due'))} account(s)",
+                              "emailMessage/Body": "@{if(items('Groups')?['noRecipient'], \'', concat('<p>Hello ', items('Groups')?['toName'], ',</p>'))}@{if(empty(items('Groups')?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', items('Groups')?['wouldGoTo'], '</p>'))}<p>These passwords of social-media accounts you look after are due within @{outputs('R')?['leadDays']} days or overdue. Please change them in the vault. This reminder repeats every Monday until each password is rotated.</p>@{body('Group_table')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>"
+                            }
+                          },
+                          "runAfter": {
+                            "Group_keys": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Group_result": {
+                          "type": "Compose",
+                          "inputs": {
+                            "id": "@{substring(replace(guid(), '-', \''), 0, 8)}",
+                            "type": "reminder_sent",
+                            "at": "@{utcNow()}",
+                            "by": "Power Automate",
+                            "payload": {
+                              "kind": "@items('Groups')?['kind']",
+                              "group": "@items('Groups')?['key']",
+                              "to": "@items('Groups')?['to']",
+                              "cc": "@items('Groups')?['cc']",
+                              "itemKeys": "@body('Group_keys')"
+                            }
+                          },
+                          "runAfter": {
+                            "Send_group_mail": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Create_Group_file": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connectionReferenceName": "shared_sharepointonline",
+                              "connectionName": "shared_sharepointonline",
+                              "operationId": "CreateFile",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                            },
+                            "parameters": {
+                              "dataset": "__SITE_URL__",
+                              "folderPath": "__FOLDER__/events",
+                              "name": "@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', substring(replace(guid(), '-', \''), 0, 8), '.json')}",
+                              "body": "@string(outputs('Group_result'))"
+                            }
+                          },
+                          "runAfter": {
+                            "Group_result": [
+                              "Succeeded"
+                            ]
+                          }
+                        }
+                      },
+                      "else": {
+                        "actions": {}
+                      },
+                      "runAfter": {
+                        "Group_due": [
+                          "Succeeded"
+                        ]
+                      }
+                    }
+                  },
+                  "runAfter": {},
+                  "runtimeConfiguration": {
+                    "concurrency": {
+                      "repetitions": 1
+                    }
+                  }
+                }
+              }
             },
             "runAfter": {}
           }
@@ -9669,8 +9865,8 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
                 },
                 "parameters": {
                   "emailMessage/To": "@{join(outputs('Recipients'), ';')}",
-                  "emailMessage/Subject": "Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days",
-                  "emailMessage/Body": "<p>No rotation reminders were sent this week: the newest export of at least one source feeding them is older than @{outputs('R')?['maxImportAgeDays']} days. Please import fresh exports in the tool; the reminders resume on the next Monday after that.</p>@{body('Table_sources')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>"
+                  "emailMessage/Subject": "@{outputs('R')?['team']?['subjectPrefix']}Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days",
+                  "emailMessage/Body": "@{if(empty(outputs('R')?['team']?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', outputs('R')?['team']?['wouldGoTo'], '</p>'))}<p>No rotation reminders were sent this week: the newest export of at least one source feeding them is older than @{outputs('R')?['maxImportAgeDays']} days. Please import fresh exports in the tool; the reminders resume on the next Monday after that.</p>@{body('Table_sources')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>"
                 }
               },
               "runAfter": {
@@ -9687,7 +9883,7 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
                 "at": "@{utcNow()}",
                 "by": "Power Automate",
                 "payload": {
-                  "kind": "held",
+                  "kind": "@if(equals(outputs('R')?['test'], true), 'test', 'held')",
                   "group": null,
                   "to": "@outputs('Recipients')",
                   "cc": [],
@@ -10014,7 +10210,7 @@ Then check every action against the manual steps below. Copilot often gets the e
 
 FILES['power-automate/rotation-reminder-flow.md'] = '''# Weekly rotation-reminder flow (Power Automate)
 
-Status: draft, 2026-12-10 \u2014 not yet tested in the real tenant. Stage 1: one mail per week to the team's shared mailbox.
+Status: draft, 2026-12-11 \u2014 not yet tested in the real tenant. Team mode: one mail per week to the team. Person mode: one mail per person. Test switch: every mail to one test address.
 
 Every Monday the flow reads `state/digest.json` (block `rotationReminders`, written by the tool), mails the team the password rotations that are due within the lead time (30 days by default) or overdue, and writes a `reminder_sent` event into `events/` as a send log. It repeats every Monday until the password is rotated and the next import shows the new due date.
 
@@ -10029,10 +10225,10 @@ The definition `definitions/rotation-reminder.json` is generated by `scripts/bui
 | 3 | **Compose**, rename to `Digest` | `json(base64ToString(body('Get_file_content_using_path')?['$content']))` |
 | 4 | **Compose**, rename to `Today` | `utcNow('yyyy-MM-dd')` |
 | 5 | **Compose**, rename to `R` | `outputs('Digest')?['rotationReminders']` |
-| 6 | **Compose**, rename to `Recipients` | `if(empty(outputs('R')?['teamMailbox']), outputs('Digest')?['teamEmails'], outputs('R')?['teamMailbox'])` |
+| 6 | **Compose**, rename to `Recipients` | `if(equals(outputs('R')?['test'], true), outputs('R')?['team']?['to'], if(empty(outputs('R')?['team']?['to']), if(empty(outputs('R')?['teamMailbox']), outputs('Digest')?['teamEmails'], outputs('R')?['teamMailbox']), outputs('R')?['team']?['to']))` |
 | 7 | **Condition**, rename to `Fresh` | `@and(not(empty(outputs('R')?['freshUntil'])), lessOrEquals(outputs('Today'), outputs('R')?['freshUntil']))` |
 
-**Recipients.** The shared mailbox is a tool setting (`reminderTeamMailbox`). When it is empty, the flow uses the digest's `teamEmails` instead, in both branches.
+**Recipients.** The digest's `team.to` holds the recipients of the held and team mails (the shared mailbox, else the team's addresses; with the test switch on, the test address). An older digest has no `team` block; then the flow falls back to the shared mailbox setting (`reminderTeamMailbox`) or the digest's `teamEmails`. In test mode `team.to` is used even when empty, so a bad test address fails the run instead of mailing real people.
 
 ### If no (the held branch: the data is too old)
 
@@ -10041,13 +10237,13 @@ No reminder goes out from an import older than `maxImportAgeDays` (14 by default
 | # | Action | Settings |
 |---|---|---|
 | 8 | **Create HTML table**, rename to `Table_sources` | From `coalesce(outputs('R')?['feedingSources'], json('[]'))`. Columns: Source = `item()?['name']`, Kind = `item()?['kind']`, Last import = `item()?['lastImport']`, Fresh until = `item()?['freshUntil']` |
-| 9 | **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days`. Body: a sentence asking for fresh exports, `@{body('Table_sources')}`, "Data as of @{outputs('Digest')?['generatedAt']}." |
-| 10 | **Compose**, rename to `Held_result` | `{ id: first 8 characters of guid(), type: "reminder_sent", at: utcNow(), by: "Power Automate", payload: { kind: "held", reason: "stale-import", group: null, to: outputs('Recipients'), cc: [], itemKeys: [] } }` |
+| 9 | **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `@{outputs('R')?['team']?['subjectPrefix']}Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days`. Body: the test paragraph (see *Test switch*), a sentence asking for fresh exports, `@{body('Table_sources')}`, "Data as of @{outputs('Digest')?['generatedAt']}." |
+| 10 | **Compose**, rename to `Held_result` | `{ id: first 8 characters of guid(), type: "reminder_sent", at: utcNow(), by: "Power Automate", payload: { kind: `if(equals(outputs('R')?['test'], true), 'test', 'held')`, reason: "stale-import", group: null, to: outputs('Recipients'), cc: [], itemKeys: [] } }` |
 | 11 | **SharePoint \u2014 Create file** | Folder `/<Library>/<Folder>/events`. File name: `@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', substring(replace(guid(), '-', \''), 0, 8), '.json')}`. Content: `string(outputs('Held_result'))` |
 
 ### If yes (data is fresh): condition `Team_mode`
 
-`@equals(outputs('R')?['mode'], 'team')`. Stage 1 knows only this mode; the other branch is empty.
+`@equals(outputs('R')?['mode'], 'team')`. Yes: team mode (steps 12 to 19). No: person mode (*Per person* below).
 
 | # | Action | Settings |
 |---|---|---|
@@ -10061,8 +10257,8 @@ If `Anything_due` is yes:
 |---|---|---|
 | 15 | **Create HTML table**, rename to `Table_due` | From `body('Due')`. Columns: Safe, Account, Platform, Due, Days left (negative = overdue), Status |
 | 16 | **Select**, rename to `DueKeys` | From `body('Due')`. Map (text mode): `item()?['Key']` |
-| 17 | **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `Password rotations due: @{length(body('Due'))} account(s)`. Body: see block B |
-| 18 | **Compose**, rename to `Team_result` | as `Held_result`, with `kind: "team"` and `itemKeys: body('DueKeys')` |
+| 17 | **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `@{outputs('R')?['team']?['subjectPrefix']}Password rotations due: @{length(body('Due'))} account(s)`. Body: see block B |
+| 18 | **Compose**, rename to `Team_result` | as `Held_result`, with `kind: if(equals(outputs('R')?['test'], true), 'test', 'team')` and `itemKeys: body('DueKeys')` |
 | 19 | **SharePoint \u2014 Create file** | as step 11, content `string(outputs('Team_result'))` |
 
 **Block A \u2014 days left, recomputed every Monday.** The digest stores `daysLeft` as of the moment it was written, so the flow recalculates from the due date:
@@ -10074,17 +10270,53 @@ If `Anything_due` is yes:
 **Block B \u2014 email body:**
 
 ```html
+@{if(empty(outputs('R')?['team']?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', outputs('R')?['team']?['wouldGoTo'], '</p>'))}
 <p>These social-media passwords are due within @{outputs('R')?['leadDays']} days or overdue. Please make sure they are changed in the vault. This reminder repeats every Monday until each password is rotated.</p>
 @{body('Table_due')}
 <p style="color:#7A7870">Data as of @{outputs('Digest')?['generatedAt']}.</p>
 ```
+
+## Per person (`Team_mode` is no)
+
+Digest `mode` is `person`: `groups` holds one entry per recipient (sorted by e-mail), the accounts nobody owns last as the *no-recipient* group that goes to the team. Each group has `to`, `cc`, `toName`, `kind` (`person`, `no-recipient` or `test`), `noRecipient`, `subjectPrefix`, `wouldGoTo` and its `accounts`. An account with two recipients appears in both groups, with `alsoTo` naming the other person.
+
+| # | Action | Settings |
+|---|---|---|
+| 20 | **Apply to each**, rename to `Groups` | Select an output: `coalesce(outputs('R')?['groups'], json('[]'))`. Settings \u203a Concurrency control on, Degree of parallelism 1 |
+| 21 | **Select**, rename to `Group_all` (inside) | From `items('Groups')?['accounts']`. Map as step 12, plus Also reminded = `join(item()?['alsoTo'], ', ')` |
+| 22 | **Filter array**, rename to `Group_due` | From `body('Group_all')`. Condition: `@lessOrEquals(item()?['Days left'], outputs('R')?['leadDays'])` |
+| 23 | **Condition**, rename to `Group_anything_due` | `@greater(length(body('Group_due')), 0)`. If yes: |
+| 24 | **Create HTML table**, rename to `Group_table` | From `body('Group_due')`. Columns as step 15, plus Also reminded |
+| 25 | **Select**, rename to `Group_keys` | From `body('Group_due')`. Map (text mode): `item()?['Key']` |
+| 26 | **Office 365 Outlook \u2014 Send an email (V2)**, rename to `Send_group_mail` | To: `join(items('Groups')?['to'], ';')`. CC: `join(items('Groups')?['cc'], ';')`. Subject: `@{items('Groups')?['subjectPrefix']}@{if(items('Groups')?['noRecipient'], 'Password rotations due, no person found: ', 'Password rotation due: ')}@{length(body('Group_due'))} account(s)`. Body: block C |
+| 27 | **Compose**, rename to `Group_result` | as `Held_result`, with `kind: items('Groups')?['kind']`, `group: items('Groups')?['key']`, `to: items('Groups')?['to']`, `cc: items('Groups')?['cc']`, `itemKeys: body('Group_keys')` |
+| 28 | **SharePoint \u2014 Create file**, rename to `Create_Group_file` | as step 11, content `string(outputs('Group_result'))` |
+
+**Block C \u2014 email body of a person mail:**
+
+```html
+@{if(items('Groups')?['noRecipient'], \'', concat('<p>Hello ', items('Groups')?['toName'], ',</p>'))}
+@{if(empty(items('Groups')?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', items('Groups')?['wouldGoTo'], '</p>'))}
+<p>These passwords of social-media accounts you look after are due within @{outputs('R')?['leadDays']} days or overdue. Please change them in the vault. This reminder repeats every Monday until each password is rotated.</p>
+@{body('Group_table')}
+<p style="color:#7A7870">Data as of @{outputs('Digest')?['generatedAt']}.</p>
+```
+
+An older digest has no `groups`, so `Groups` runs zero times and nobody is mailed. The mails come from the flow owner's mailbox.
+
+## Test switch
+
+Setting `reminderTestRecipient` (tool: Settings \u203a General \u203a Rotation reminders \u203a "Send all reminders to (test)"). Any non-empty value switches the digest to test: the flow mails that one address only, in every branch (held, team, person), with no CC, the subject prefixed `[TEST] `, and a paragraph "Test. Would go to: ..." with the real recipients. The send log gets `kind: test`; a test never sets `lastReminded`, so the real reminder still goes out on the first real Monday.
+
+- **One address only.** The tool refuses a value that is not a single e-mail address. If one arrives anyway (for example `a@example.com;b@example.com`), the digest keeps `test` on but `to` and `cc` are empty: the mail action fails and nobody is mailed.
+- **Always leave test mode.** Clear the address when the test is done. While it is set, no real mail goes out.
 
 ## Things to know
 
 - **Flow account.** Add the account the flow runs under in the tool under **Settings \u203a Workflows \u203a Flow accounts**. Without that entry, the `reminder_sent` events are ignored (reason `not-flow-account`) and the send log stays empty. The mails still go out.
 - **Co-owner.** The flow runs under the account of whoever creates it. Add a colleague as **co-owner** (flow details \u203a Owners), so it keeps running when you are away or leave.
 - **Send log.** `reminder_sent` is written by the flow only; the tool never creates it as a command.
-- **Test before switching it on.** Use *Test* \u203a *Manually* once with a digest that has an account due within 30 days, then with an import older than 14 days (held branch). Check the mails and the new files in `events/`.
+- **Test before switching it on.** Set the test address (see *Test switch*), use *Test* \u203a *Manually* once with a digest that has an account due within 30 days, then with an import older than 14 days (held branch). Check the mails and the new files in `events/`. Then clear the test address.
 - **Held mail every week.** When no rotation source exists, or the digest is stale (its `freshUntil` has passed because a rotation import is older than the limit), the flow sends the *held* warning to the team every Monday instead of the reminder, until a fresh export is imported.
 - **Empty recipients fail the run.** When the team mailbox setting is empty and the digest has no team e-mails either, the mail has no recipient and the run fails. Set the team mailbox first.
 - **Everyone on the new build first.** Make sure every team member uses the current build of the tool before switching the flow on; an older build writes a digest without the reminder block, and the flow then sends the held mail.

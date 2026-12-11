@@ -30,7 +30,9 @@ export function rotationReminders(c, v, now) {
   const test = testRecipient !== null;
   const teamMailbox = list(s.reminderTeamMailbox);
   const realTeamTo = teamMailbox.length ? teamMailbox : Object.values(c.people || {}).map(p => p.email).filter(Boolean);
-  const team = { to: test ? [testRecipient] : realTeamTo, cc: [], subjectPrefix: test ? '[TEST] ' : '', wouldGoTo: test ? realTeamTo.join(', ') : '' };
+  // fail closed: a test value that is not exactly one e-mail address mails nobody (the flow run fails at the mail action)
+  const testTo = test && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(testRecipient) ? [testRecipient] : [];
+  const team = { to: test ? testTo : realTeamTo, cc: [], subjectPrefix: test ? '[TEST] ' : '', wouldGoTo: test ? realTeamTo.join(', ') : '' };
 
   const items = v.rotations.filter(it => it.due).map(it => {
     const r = resolveRecipients(c, v, it);
@@ -41,7 +43,7 @@ export function rotationReminders(c, v, now) {
 
   const mode = s.reminderRecipients === 'person' ? 'person' : 'team';
   let groups;
-  if (mode === 'person') groups = personGroups(items, { team, teamMailbox, test, testRecipient });
+  if (mode === 'person') groups = personGroups(items, { team, teamMailbox, test, testTo });
   else {
     const safes = [...new Set(items.map(x => x.safe).filter(Boolean))].sort(codeOrder);
     if (items.some(x => !x.safe)) safes.push(null);
@@ -56,7 +58,7 @@ export function rotationReminders(c, v, now) {
 }
 
 // One group per To e-mail (sorted), then the no-recipient group for the team. An account with two people is in both groups.
-function personGroups(items, { team, teamMailbox, test, testRecipient }) {
+function personGroups(items, { team, teamMailbox, test, testTo }) {
   const people = new Map(), none = [];
   items.forEach(x => {
     if (!x.r.to.length) { none.push(x.a); return; }
@@ -73,7 +75,7 @@ function personGroups(items, { team, teamMailbox, test, testRecipient }) {
   const out = [...people.values()].sort((a, b) => codeOrder(a.key, b.key)).map(g => {
     const cc = uniqueEmails([...teamMailbox.map(normEmail), ...g.ccRows.map(normEmail)]).filter(e => e !== g.key);
     return {
-      key: g.key, toName: g.toName || g.key, to: test ? [testRecipient] : [g.key], cc: test ? [] : cc,
+      key: g.key, toName: g.toName || g.key, to: test ? testTo : [g.key], cc: test ? [] : cc,
       kind: test ? 'test' : 'person', noRecipient: false, subjectPrefix: team.subjectPrefix,
       wouldGoTo: test ? wouldGo([g.key], cc) : '', accounts: g.accounts.sort(byDue)
     };

@@ -1,6 +1,6 @@
 # Einrichten: Daten-Ordner, Stempel, Tool
 
-Stand: 10.12.2026. Für den ersten echten Einsatz (Anwendungsfall 1: Erinnerungen zur Passwort-Rotation, `docs/use-cases/social-media-password-rotation.md`).
+Stand: 11.12.2026. Für den ersten echten Einsatz (Anwendungsfall 1: Erinnerungen zur Passwort-Rotation, `docs/use-cases/social-media-password-rotation.md`).
 
 **Dauer:** etwa 20 Minuten Arbeit, dazu zweimal 5–8 Minuten Warten (OneDrive und Stempel-Flows).
 
@@ -73,4 +73,17 @@ Die Einträge stehen zuerst als **Awaiting confirmation**. Nach 5–8 Minuten (U
    ```
    Einschalten erst, wenn der erste Import im Tool *Confirmed* ist.
 
-Erste Erinnerungen sind um den **17.12.2026** fällig. Der Flow läuft montags um 8 Uhr; der erste sinnvolle Lauf ist **Montag, 14.12.2026**.
+Das erste Konto ist um den **20.12.2026** fällig. Der Flow läuft montags um 8 Uhr; die erste echte Mail kommt **Montag, 21.12.2026**. Einen ersten sinnvollen Testlauf kannst du an jedem Tag davor machen (siehe unten), ohne dass jemand echte Post bekommt.
+
+## Test der Erinnerungen (etwa 10 Minuten, 6 Schritte)
+
+Mit der Testadresse gehen **alle** Mails nur an dich, mit `[TEST]` im Betreff und der Zeile „Would go to: …“, die zeigt, wer sie sonst bekäme. Ein Test setzt nichts als „erinnert“; die echte Erinnerung am 21.12.2026 kommt trotzdem.
+
+1. Im Tool: **Settings › General › Rotation reminders** → bei **Send all reminders to (test)** deine eigene E-Mail-Adresse eintragen (genau **eine** Adresse) → speichern.
+2. Warten, bis die Änderung **Confirmed** ist (5–8 Minuten) und das Tool den neuen Digest geschrieben hat. Danach ist `state\digest.json` im Explorer mit grünem Haken aktualisiert.
+3. Power Automate → **Meine Flows** → **„Approval Desk - weekly rotation reminder“** öffnen → oben **Testen** › **Manuell** › **Test** › **Flow ausführen**.
+4. Warten (etwa 1 Minute), im Flow **Ausführungsverlauf** prüfen: der Lauf ist grün. Rot heißt meist: keine gültige Testadresse (Schritt 1) oder Digest veraltet.
+5. Im Posteingang prüfen: Mails mit `[TEST]` im Betreff, je eine pro Person und eine für Konten ohne Ansprechperson. Im Ordner `data\events` liegen neue Dateien mit `kind: test`.
+6. **Testadresse wieder löschen** (Feld leeren → speichern) und das Löschen als **Confirmed** abwarten. Solange die Adresse steht, geht keine echte Mail raus.
+
+Erst danach den Flow mit **Einschalten** aktivieren (Flow-Seite oben), damit er am 21.12.2026 um 8 Uhr läuft. Zum Pausieren: **Ausschalten**.
