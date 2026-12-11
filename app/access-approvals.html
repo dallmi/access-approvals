@@ -551,7 +551,7 @@ function adminCount(c, at) {
   return holders + unrecorded + (c.admin && c.admin.email && !c.admin.bound ? 1 : 0);
 }
 
-const CONFIG_TYPES = ['workspace_initialized', 'settings_set', 'workflow_upsert', 'source_upsert', 'source_remove', 'person_upsert', 'person_remove', 'role_upsert', 'role_remove', 'alias_set', 'alias_remove'];
+const CONFIG_TYPES = ['workspace_initialized', 'settings_set', 'workflow_upsert', 'source_upsert', 'source_remove', 'person_upsert', 'person_remove', 'role_upsert', 'role_remove', 'alias_set', 'alias_remove', 'recipients_set', 'recipients_reset'];
 
 const lowerFlowMail = s => String(s == null ? '' : s).trim().toLowerCase();
 // Event and import ids: the flow stamps only these, and a stamp file is named after them (I2)
@@ -633,7 +633,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   mode = mode || 'stamp';
   stamps = stamps || {};
   const enforced = mode !== 'demo';
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, reminders: [], lastReminded: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, touch: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, recipientOverrides: {}, notes: {}, assign: {}, decisions: {}, flow: {}, reminders: [], lastReminded: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, touch: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
   const addVersion = (def, e, at) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
   (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { by: 'bundled', id: null }, ''); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
   function badDefinition(e, errors) { mark(e, { status: 'invalid', reason: 'bad-definition' }, errors); }
@@ -880,6 +880,8 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
       case 'role_remove': delete c.roles[p.id]; break;
       // replaced, not mutated: recordsOf notices the change by identity
       case 'alias_set': c.aliases = { ...c.aliases, [norm(p.alias)]: { alias: p.alias, canonical: p.canonical } }; break;
+      case 'recipients_set': c.recipientOverrides = { ...c.recipientOverrides, [p.accountKey]: { to: cleanRecipientEntries(p.to), label: String(p.label || ''), by: e.by, at: e.at, eventId: e.id } }; break;
+      case 'recipients_reset': { const o = { ...c.recipientOverrides }; delete o[p.accountKey]; c.recipientOverrides = o; break; }
       case 'alias_remove': { const a = { ...c.aliases }; delete a[norm(p.alias)]; c.aliases = a; break; }
       case 'note_added': (c.notes[p.itemKey] = c.notes[p.itemKey] || []).push({ text: p.text, by: e.by, at: e.at }); if (!signinValidity(id)) touch(p.itemKey, actorOf(e, id, p), t); break;
       case 'item_assigned': c.assign[p.itemKey] = { personId: p.personId, by: e.by, at: e.at }; if (!signinValidity(id)) touch(p.itemKey, actorOf(e, id, p), t); break;
@@ -1040,6 +1042,59 @@ function metrics(c, view, now, { days = 90, months = 6 } = {}) {
     months: monthList
   };
 }
+// Reminder recipients per account. Pure: no DOM, no I/O, no clock.
+// Precedence, first level that yields a To recipient wins (the levels never merge):
+// set by hand -> recipient list -> rule (Task 6) -> nobody (the digest routes to the team mailbox).
+
+const emailOk = e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+// Stored overrides keep valid addresses (normalised) and groups; anything else is dropped.
+function cleanRecipientEntries(to) {
+  const out = [];
+  for (const x of Array.isArray(to) ? to : []) {
+    if (x && typeof x.group === 'string' && x.group.trim()) out.push({ group: x.group.trim() });
+    else if (x && emailOk(normEmail(x.email))) out.push({ name: String(x.name || '').trim(), email: normEmail(x.email) });
+  }
+  return out;
+}
+
+// De-duplicated by e-mail, first name kept.
+function uniqueByEmail(rows) {
+  const seen = new Set(), out = [];
+  for (const r of rows) {
+    const email = normEmail(r.email);
+    if (!email || seen.has(email)) continue;
+    seen.add(email); out.push({ name: r.name || '', email });
+  }
+  return out;
+}
+
+const accountPart = k => String(k || '').split('|')[0];
+
+// The list level only: the most specific level with rows (sourceRef, account(+platform), safe) counts.
+function listRecipientsFor(v, item) {
+  const rows = (v && v.recipients) || [];
+  const ref = norm(item.sourceRef), safe = norm(item.safe);
+  const byRef = ref ? rows.filter(r => norm(r.sourceRef) === ref) : [];
+  const byAccount = rows.filter(r => r.accountKey && accountPart(r.accountKey) === accountPart(item.accountKey) && (!r.platform || r.accountKey === item.accountKey));
+  const bySafe = safe ? rows.filter(r => norm(r.safe) === safe) : [];
+  const hit = byRef.length ? byRef : byAccount.length ? byAccount : bySafe;
+  const pick = role => uniqueByEmail(hit.filter(r => r.role === role).map(r => ({ name: r.person, email: r.email })));
+  return { to: pick('To'), cc: pick('CC') };
+}
+
+// Rule level (Task 6) and groups (Task 8) are not wired yet: they yield nothing.
+const ruleRecipients = () => ({ to: [], via: 'none' });
+const expandEntries = entries => uniqueByEmail(entries.filter(x => x.email));
+
+function resolveRecipients(c, v, item) {
+  const list = listRecipientsFor(v, item);
+  const hand = c && c.recipientOverrides ? c.recipientOverrides[item.accountKey] : null;
+  if (hand) return { to: expandEntries(hand.to), cc: list.cc, via: 'hand', setBy: hand.by, setAt: hand.at };
+  if (list.to.length) return { to: list.to, cc: list.cc, via: 'list' };
+  const rule = ruleRecipients(c, v, item);
+  if (rule.to.length) return { to: rule.to, cc: list.cc, via: 'rule', rule: rule.rule };
+  return { to: [], cc: [], via: 'none' };
+}
 // Password-rotation reminders (plan 5, stage 1): the block the weekly flow reads from the digest.
 // Team mode: one mail to the team's shared mailbox, grouped by vault safe. Pure: time comes in as `now`.
 
@@ -1145,7 +1200,9 @@ const CONFIG_COMMANDS = {
   role_upsert: (p) => (builtIn(p.id) ? builtIn(p.id) : !p.id || !String(p.name || '').trim() ? 'role needs an id and a name' : null),
   role_remove: (p) => (builtIn(p.id) ? builtIn(p.id) : !p.id ? 'role id is required' : null),
   alias_set: (p) => (!p.alias || !p.canonical ? 'alias and canonical name are required' : null),
-  alias_remove: (p) => (!p.alias ? 'alias is required' : null)
+  alias_remove: (p) => (!p.alias ? 'alias is required' : null),
+  recipients_set: (p) => (!p.accountKey ? 'account key is required' : !Array.isArray(p.to) || p.to.some(x => !x || !(String(x.group || '').trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lower(x.email)))) ? 'each recipient needs an e-mail address or a group' : null),
+  recipients_reset: (p) => (!p.accountKey ? 'account key is required' : null)
 };
 
 // May this actor write configuration? Mirrors replay's rule at `now`: admin role, bootstrap e-mail, or the
@@ -2209,6 +2266,8 @@ function describeEvent(e) {
     case 'source_upsert': return `saved source ${p.name} (${p.kind})`;
     case 'source_remove': return `removed a source`;
     case 'alias_set': return `set alias ${p.alias} → ${p.canonical}`;
+    case 'recipients_set': return `set the reminder recipients of ${p.label || p.accountKey}: ${(p.to || []).map(x => x.group ? 'group ' + x.group : x.name || x.email).join(', ') || 'nobody'}`;
+    case 'recipients_reset': return `reset the reminder recipients of ${p.label || p.accountKey} to the list`;
     case 'alias_remove': return `removed alias ${p.alias}`;
     default: return e.type;
   }

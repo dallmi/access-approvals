@@ -6,6 +6,8 @@ import { readFileSync } from 'node:fs';
 import { replay } from '../../core/replay.js';
 import { deriveAccess } from '../../core/access.js';
 import { normEmail, roleOf } from '../../core/util.js';
+import { resolveRecipients, listRecipientsFor } from '../../core/recipients.js';
+import { execute } from '../../core/execute.js';
 
 const bundled = [JSON.parse(readFileSync(new URL('../../workflows/access-approvals.json', import.meta.url), 'utf8'))];
 const NOW = new Date('2026-12-14T07:00:00.000Z');
@@ -22,10 +24,10 @@ const base = () => [
 const stampOf = (x, email, created) => ({ eventId: x.id, fileName: x._file, createdBy: email, modifiedBy: email, created, modified: created, versionLabel: '1.0', stampedAt: created });
 
 // imports: [{ id, sourceId, kind, importedAt, records }]
-function world(imports) {
-  const all = base();
+function world(imports, extra = [], signers = {}) {
+  const all = [...base(), ...extra];
   const stamps = { _bootstrap: { admins: [MAIL.anna] } };
-  all.forEach(e => { stamps[e.id] = stampOf(e, MAIL.anna, e.at); });
+  all.forEach(e => { stamps[e.id] = stampOf(e, signers[e.id] || MAIL.anna, e.at); });
   const files = imports.map(i => ({ ...i, _file: i.id + '.json' }));
   files.forEach(i => { stamps['import-' + i.id] = stampOf(i, MAIL.anna, i.importedAt); });
   const c = replay(all.map(({ _who, ...e }) => e), bundled, stamps, 'stamp', files);
@@ -77,4 +79,104 @@ test('recipients: not an item', () => {
   assert.equal(view.access.length, without.access.length);
   assert.equal(view.requests.length, without.requests.length);
   assert.equal(view.byKey.size, without.byKey.size);
+});
+
+// ---- resolving recipients (Task 2)
+const L = '2026-12-10T09:00:00.000Z';
+const rot = (o = {}) => vault([{ account: 'svc-a', platform: 'Windows', safe: 'S1', sourceRef: 'APP-1-100200', nextDue: '2026-12-20', ...o }]);
+const row = (o) => ({ email: 'x@example.com', ...o });
+const itemOf = view => view.rotations[0];
+const setEv = (id, accountKey, to, label = 'svc-a') => ev(id, '2026-12-11T08:00:00.000Z', 'recipients_set', { accountKey, to, label });
+const mails = a => a.map(x => x.email);
+
+test('recipients: account rows beat safe rows', () => {
+  const { c, view } = world([rot(), list('l1', L, [row({ account: 'svc-a', email: 'b@example.com' }), row({ safe: 'S1', email: 'c@example.com' })])]);
+  const r = resolveRecipients(c, view, itemOf(view));
+  assert.deepEqual(mails(r.to), ['b@example.com']);
+  assert.equal(r.via, 'list');
+});
+
+test('recipients: sourceRef rows beat account rows', () => {
+  const { c, view } = world([rot(), list('l1', L, [row({ account: 'svc-a', email: 'b@example.com' }), row({ sourceRef: ' app-1-100200 ', email: 'a@example.com' })])]);
+  assert.deepEqual(mails(resolveRecipients(c, view, itemOf(view)).to), ['a@example.com']);
+});
+
+test('recipients: a platform narrows an account row', () => {
+  const { c, view } = world([rot({ account: 'handle', platform: 'instagram.com' }), list('l1', L, [
+    row({ account: 'handle', platform: 'x.com', email: 'x@example.com' }),
+    row({ account: 'handle', platform: 'instagram.com', email: 'i@example.com' })])]);
+  assert.deepEqual(mails(resolveRecipients(c, view, itemOf(view)).to), ['i@example.com']);
+  const w = world([rot({ account: 'handle', platform: 'instagram.com' }), list('l1', L, [row({ account: 'handle', platform: 'x.com', email: 'x@example.com' })])]);
+  assert.equal(resolveRecipients(w.c, w.view, itemOf(w.view)).via, 'none');
+  const n = world([rot({ account: 'handle', platform: 'instagram.com' }), list('l1', L, [row({ account: 'handle', email: 'any@example.com' })])]);
+  assert.deepEqual(mails(resolveRecipients(n.c, n.view, itemOf(n.view)).to), ['any@example.com']);
+});
+
+test('recipients: e-mails match regardless of case and spaces', () => {
+  const upper = 'anna.keller'.toUpperCase() + '@example.com ';
+  const { c, view } = world([rot(), list('l1', L, [row({ account: 'svc-a', email: upper, person: 'Anna K' }), row({ account: 'svc-a', email: 'anna.keller@example.com' })])]);
+  const r = resolveRecipients(c, view, itemOf(view));
+  assert.deepEqual(mails(r.to), ['anna.keller@example.com']);
+  assert.equal(r.to[0].name, 'Anna K');
+});
+
+test('recipients: CC-only match counts as nobody', () => {
+  const { c, view } = world([rot(), list('l1', L, [row({ account: 'svc-a', email: 'cc@example.com', role: 'CC' })])]);
+  const r = resolveRecipients(c, view, itemOf(view));
+  assert.equal(r.via, 'none');
+  assert.deepEqual(r.to, []);
+});
+
+test('recipients: hand-set wins and keeps list CC', () => {
+  const { c, view } = world([rot(), list('l1', L, [row({ account: 'svc-a', email: 'b@example.com' }), row({ account: 'svc-a', email: 'e@example.com', role: 'CC' })])],
+    [setEv('h1', 'svc-a|windows', [{ name: 'Dora', email: ' D@example.com ' }])]);
+  assert.equal(c.recipientOverrides['svc-a|windows'].to[0].email, 'd@example.com');
+  const r = resolveRecipients(c, view, itemOf(view));
+  assert.deepEqual(mails(r.to), ['d@example.com']);
+  assert.deepEqual(mails(r.cc), ['e@example.com']);
+  assert.equal(r.via, 'hand');
+  assert.equal(r.setBy, NAME.anna);
+  assert.equal(r.setAt, '2026-12-11T08:00:00.000Z');
+});
+
+test('recipients: hand-set survives a new list import', () => {
+  const { c, view } = world([rot(), list('l1', L, [row({ account: 'svc-a', email: 'b@example.com' })]), list('l2', '2026-12-12T09:00:00.000Z', [row({ account: 'other', email: 'o@example.com' })])],
+    [setEv('h1', 'svc-a|windows', [{ name: 'Dora', email: 'd@example.com' }])]);
+  assert.deepEqual(mails(resolveRecipients(c, view, itemOf(view)).to), ['d@example.com']);
+});
+
+test('recipients: hand-set to nobody goes to the team', () => {
+  const { c, view } = world([rot(), list('l1', L, [row({ account: 'svc-a', email: 'b@example.com' })])], [setEv('h1', 'svc-a|windows', [])]);
+  const r = resolveRecipients(c, view, itemOf(view));
+  assert.equal(r.via, 'hand');
+  assert.deepEqual(r.to, []);
+});
+
+test('recipients: reset returns to the list', () => {
+  const { c, view } = world([rot(), list('l1', L, [row({ account: 'svc-a', email: 'b@example.com' })])],
+    [setEv('h1', 'svc-a|windows', [{ email: 'd@example.com' }]), ev('h2', '2026-12-11T09:00:00.000Z', 'recipients_reset', { accountKey: 'svc-a|windows' })]);
+  assert.equal(c.recipientOverrides['svc-a|windows'], undefined);
+  const r = resolveRecipients(c, view, itemOf(view));
+  assert.equal(r.via, 'list');
+  assert.deepEqual(mails(listRecipientsFor(view, itemOf(view)).to), ['b@example.com']);
+});
+
+test('recipients: only admins set recipients', () => {
+  const { c, view } = world([rot()], [setEv('h1', 'svc-a|windows', [{ email: 'd@example.com' }])], { h1: 'mallory@example.com' });
+  assert.deepEqual(c.validity.h1, { status: 'invalid', reason: 'not-admin' });
+  assert.equal(c.recipientOverrides['svc-a|windows'], undefined);
+  const r = execute({ cfg: c, view }, { kind: 'person', name: 'Mallory', email: 'mallory@example.com' }, { type: 'recipients_set', accountKey: 'k', to: [] }, { now: '2026-12-11T10:00:00.000Z', newId: () => 'n1' });
+  assert.ok(r.error);
+  const ok = execute({ cfg: c, view }, { kind: 'person', name: NAME.anna, email: MAIL.anna }, { type: 'recipients_reset', accountKey: 'k' }, { now: '2026-12-11T10:00:00.000Z', newId: () => 'n2' });
+  assert.equal(ok.events[0].type, 'recipients_reset');
+});
+
+test('recipients: execute validates entries', () => {
+  const { c, view } = world([rot()]);
+  const run = cmd => execute({ cfg: c, view }, { kind: 'person', name: NAME.anna, email: MAIL.anna }, cmd, { now: '2026-12-11T10:00:00.000Z', newId: () => 'n1' });
+  assert.equal(run({ type: 'recipients_set', accountKey: 'k', to: [{ email: 'x' }] }).error, 'each recipient needs an e-mail address or a group');
+  assert.equal(run({ type: 'recipients_set', accountKey: 'k', to: 'x' }).error, 'each recipient needs an e-mail address or a group');
+  assert.ok(run({ type: 'recipients_set', accountKey: 'k', to: [{ group: 'g1' }, { email: 'a@example.com' }] }).events);
+  assert.ok(run({ type: 'recipients_reset' }).error);
+  assert.ok(run({ type: 'recipients_set', to: [] }).error);
 });

@@ -731,7 +731,7 @@ function adminCount(c, at) {
   return holders + unrecorded + (c.admin && c.admin.email && !c.admin.bound ? 1 : 0);
 }
 
-const CONFIG_TYPES = ['workspace_initialized', 'settings_set', 'workflow_upsert', 'source_upsert', 'source_remove', 'person_upsert', 'person_remove', 'role_upsert', 'role_remove', 'alias_set', 'alias_remove'];
+const CONFIG_TYPES = ['workspace_initialized', 'settings_set', 'workflow_upsert', 'source_upsert', 'source_remove', 'person_upsert', 'person_remove', 'role_upsert', 'role_remove', 'alias_set', 'alias_remove', 'recipients_set', 'recipients_reset'];
 
 const lowerFlowMail = s => String(s == null ? \'' : s).trim().toLowerCase();
 // Event and import ids: the flow stamps only these, and a stamp file is named after them (I2)
@@ -813,7 +813,7 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
   mode = mode || 'stamp';
   stamps = stamps || {};
   const enforced = mode !== 'demo';
-  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, notes: {}, assign: {}, decisions: {}, flow: {}, reminders: [], lastReminded: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, touch: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
+  const c = { settings: { ...DEFAULT_SETTINGS }, sources: {}, people: {}, roles: { [ADMIN_ROLE]: builtInAdminRole(), [IMPORTER_ROLE]: builtInImporterRole() }, aliases: {}, recipientOverrides: {}, notes: {}, assign: {}, decisions: {}, flow: {}, reminders: [], lastReminded: {}, workflows: {}, invalid: [], identity: {}, validity: {}, counted: {}, uncounted: {}, touch: {}, importTrust: {}, admin: { email: null, eventId: null, via: enforced ? null : 'demo', bound: false, bootstrap: [] } };
   const addVersion = (def, e, at) => { const w = c.workflows[def.id]; const version = w ? w.versions.length + 1 : 1; (w || (c.workflows[def.id] = { current: null, versions: [] })).versions.push({ version, def, at, by: e.by, eventId: e.id }); c.workflows[def.id].current = def; };
   (workflows || []).forEach(def => { const r = defineWorkflow(def); if (r.ok) addVersion(JSON.parse(JSON.stringify(def)), { by: 'bundled', id: null }, \''); else c.invalid.push({ eventId: null, type: 'bundled_workflow', errors: r.errors }); });
   function badDefinition(e, errors) { mark(e, { status: 'invalid', reason: 'bad-definition' }, errors); }
@@ -1060,6 +1060,8 @@ function replay(events, workflows, stamps = {}, mode = 'stamp', imports = []) {
       case 'role_remove': delete c.roles[p.id]; break;
       // replaced, not mutated: recordsOf notices the change by identity
       case 'alias_set': c.aliases = { ...c.aliases, [norm(p.alias)]: { alias: p.alias, canonical: p.canonical } }; break;
+      case 'recipients_set': c.recipientOverrides = { ...c.recipientOverrides, [p.accountKey]: { to: cleanRecipientEntries(p.to), label: String(p.label || \''), by: e.by, at: e.at, eventId: e.id } }; break;
+      case 'recipients_reset': { const o = { ...c.recipientOverrides }; delete o[p.accountKey]; c.recipientOverrides = o; break; }
       case 'alias_remove': { const a = { ...c.aliases }; delete a[norm(p.alias)]; c.aliases = a; break; }
       case 'note_added': (c.notes[p.itemKey] = c.notes[p.itemKey] || []).push({ text: p.text, by: e.by, at: e.at }); if (!signinValidity(id)) touch(p.itemKey, actorOf(e, id, p), t); break;
       case 'item_assigned': c.assign[p.itemKey] = { personId: p.personId, by: e.by, at: e.at }; if (!signinValidity(id)) touch(p.itemKey, actorOf(e, id, p), t); break;
@@ -1220,6 +1222,59 @@ function metrics(c, view, now, { days = 90, months = 6 } = {}) {
     months: monthList
   };
 }
+// Reminder recipients per account. Pure: no DOM, no I/O, no clock.
+// Precedence, first level that yields a To recipient wins (the levels never merge):
+// set by hand -> recipient list -> rule (Task 6) -> nobody (the digest routes to the team mailbox).
+
+const emailOk = e => /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(e);
+// Stored overrides keep valid addresses (normalised) and groups; anything else is dropped.
+function cleanRecipientEntries(to) {
+  const out = [];
+  for (const x of Array.isArray(to) ? to : []) {
+    if (x && typeof x.group === 'string' && x.group.trim()) out.push({ group: x.group.trim() });
+    else if (x && emailOk(normEmail(x.email))) out.push({ name: String(x.name || \'').trim(), email: normEmail(x.email) });
+  }
+  return out;
+}
+
+// De-duplicated by e-mail, first name kept.
+function uniqueByEmail(rows) {
+  const seen = new Set(), out = [];
+  for (const r of rows) {
+    const email = normEmail(r.email);
+    if (!email || seen.has(email)) continue;
+    seen.add(email); out.push({ name: r.name || \'', email });
+  }
+  return out;
+}
+
+const accountPart = k => String(k || \'').split('|')[0];
+
+// The list level only: the most specific level with rows (sourceRef, account(+platform), safe) counts.
+function listRecipientsFor(v, item) {
+  const rows = (v && v.recipients) || [];
+  const ref = norm(item.sourceRef), safe = norm(item.safe);
+  const byRef = ref ? rows.filter(r => norm(r.sourceRef) === ref) : [];
+  const byAccount = rows.filter(r => r.accountKey && accountPart(r.accountKey) === accountPart(item.accountKey) && (!r.platform || r.accountKey === item.accountKey));
+  const bySafe = safe ? rows.filter(r => norm(r.safe) === safe) : [];
+  const hit = byRef.length ? byRef : byAccount.length ? byAccount : bySafe;
+  const pick = role => uniqueByEmail(hit.filter(r => r.role === role).map(r => ({ name: r.person, email: r.email })));
+  return { to: pick('To'), cc: pick('CC') };
+}
+
+// Rule level (Task 6) and groups (Task 8) are not wired yet: they yield nothing.
+const ruleRecipients = () => ({ to: [], via: 'none' });
+const expandEntries = entries => uniqueByEmail(entries.filter(x => x.email));
+
+function resolveRecipients(c, v, item) {
+  const list = listRecipientsFor(v, item);
+  const hand = c && c.recipientOverrides ? c.recipientOverrides[item.accountKey] : null;
+  if (hand) return { to: expandEntries(hand.to), cc: list.cc, via: 'hand', setBy: hand.by, setAt: hand.at };
+  if (list.to.length) return { to: list.to, cc: list.cc, via: 'list' };
+  const rule = ruleRecipients(c, v, item);
+  if (rule.to.length) return { to: rule.to, cc: list.cc, via: 'rule', rule: rule.rule };
+  return { to: [], cc: [], via: 'none' };
+}
 // Password-rotation reminders (plan 5, stage 1): the block the weekly flow reads from the digest.
 // Team mode: one mail to the team's shared mailbox, grouped by vault safe. Pure: time comes in as `now`.
 
@@ -1325,7 +1380,9 @@ const CONFIG_COMMANDS = {
   role_upsert: (p) => (builtIn(p.id) ? builtIn(p.id) : !p.id || !String(p.name || \'').trim() ? 'role needs an id and a name' : null),
   role_remove: (p) => (builtIn(p.id) ? builtIn(p.id) : !p.id ? 'role id is required' : null),
   alias_set: (p) => (!p.alias || !p.canonical ? 'alias and canonical name are required' : null),
-  alias_remove: (p) => (!p.alias ? 'alias is required' : null)
+  alias_remove: (p) => (!p.alias ? 'alias is required' : null),
+  recipients_set: (p) => (!p.accountKey ? 'account key is required' : !Array.isArray(p.to) || p.to.some(x => !x || !(String(x.group || \'').trim() || /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(lower(x.email)))) ? 'each recipient needs an e-mail address or a group' : null),
+  recipients_reset: (p) => (!p.accountKey ? 'account key is required' : null)
 };
 
 // May this actor write configuration? Mirrors replay's rule at `now`: admin role, bootstrap e-mail, or the
@@ -2389,6 +2446,8 @@ function describeEvent(e) {
     case 'source_upsert': return `saved source ${p.name} (${p.kind})`;
     case 'source_remove': return `removed a source`;
     case 'alias_set': return `set alias ${p.alias} \u2192 ${p.canonical}`;
+    case 'recipients_set': return `set the reminder recipients of ${p.label || p.accountKey}: ${(p.to || []).map(x => x.group ? 'group ' + x.group : x.name || x.email).join(', ') || 'nobody'}`;
+    case 'recipients_reset': return `reset the reminder recipients of ${p.label || p.accountKey} to the list`;
     case 'alias_remove': return `removed alias ${p.alias}`;
     default: return e.type;
   }
@@ -5670,6 +5729,7 @@ The tool **never stores passwords or secrets**. It tracks metadata only: who has
 | **Role** | `id`, `name`, `description`, `grants[]` \u2014 each grant `{ workflow, stage?, match: { <item field>: "*" \\| [values] }, missing? }` lets holders decide items of that workflow stage whose fields match (`missing: "match"`: an item without the field matches too). Older roles carry `requestTypes[]`/`platforms[]` (`*` = all) instead; replay turns them into one Access Approvals grant (`decide` stage, request type \u00d7 platform). The tool keeps both: grants decide, the two lists mirror the Access Approvals grant |
 | **Settings** | `defaultRotationDays` (90), `platformRotationDays` (map), `dueSoonDays` (30), `warnDays` (7), `staleAfterDays` (7), `requiredApprovals` (1 or 2), `flowAccounts` (e-mails of the account(s) the Power Automate flows run under; only result files created by them count), `reminderLeadDays` (30), `reminderMaxImportAgeDays` (14), `reminderTeamMailbox` (e-mail address(es) of the team's shared mailbox; empty by default), `baselineDaysToDecision` (`null`; days a decision took in the e-mail process before the tool, entered by hand and shown next to the measured median in the metrics) |
 | **Workflow** | definition `{ id, name, origin, kinds[], stages: [{ id, name, required }], approvalMode: "tool" \\| "flow" (optional; any other value is a definition error), sod: { noSelfDecision, onePersonOneStage, distinctApprovers } }`. Version 1 is bundled from `workflows/*.json`; every applied `workflow_upsert` (and the older settings `requiredApprovals`/`approvalMode`, which change the Access Approvals definition) adds a version with author and time. An item pins the version current at its import's rule time ("items in flight keep their version"). Role grants live on the roles, not in the definition: a grant change applies immediately, also to items in flight, and is audited in Activity, not in the version history |
+| **Recipient override** | replay state `recipientOverrides[accountKey]` = `{ to: [{ name, email } \\| { group }], label, by, at, eventId }`, set by `recipients_set`, removed by `recipients_reset`. Resolution per account (`core/recipients.js`, first level with a To recipient wins, never merged): set by hand, then the recipient list (source kind `recipient`: rows matching `sourceRef`, else `account` (+ `platform` if the row has one), else `safe`), then the rule (not yet wired), then nobody (the digest uses the team mailbox). CC rows of the list apply at every level except nobody; a CC-only match counts as nobody |
 | **Alias** | `alias` \u2192 `canonical` account name (joins the same account across tools) |
 | **Source** | `id`, `name`, `kind` (rotation/request/access), `headers[]`, `mapping` (field \u2192 column), `rowFilter` (optional list of conditions `{ column, op, value }`, op one of `equals`, `not`, `prefix`, `contains`, `is-true`, `is-false`; all must hold; a column missing from the export blocks the import), `dateFormat`, `statusMap` (raw \u2192 normalized), `staleAfterDays` |
 
@@ -5699,7 +5759,7 @@ Default roles (editable): **Social Media Lead** (all types, all platforms), **Se
   stamps/_bootstrap.json              first admins { "admins": [{ email, from?, until? }] }, written by the site owner
 ```
 
-Event: `{ id, type, at, by, payload, actor? }`. `actor` is written only by agents (the MCP server in `mcp/`): `{ kind: "agent", name, for }`, `for` being the id of the person the agent acts for. `by` then reads `<agent name> (for <person name>)`. The field is informational; who counts is decided by the stamp's sign-in, as for every event. Types: `workspace_initialized` (payload `{}`, written as the first event into a folder without event files; in stamp mode a marker only, it grants nothing), `settings_set`, `workflow_upsert` (payload = a workflow definition; a new version), `source_upsert`, `source_remove`, `person_upsert`, `person_remove`, `role_upsert`, `role_remove`, `alias_set`, `alias_remove`, `note_added`, `item_assigned`, `decision_recorded`, `approval_requested` (sent to the Power Automate approval flow), `approval_completed` (written by that flow), `reminder_sent` (the send log of the rotation-reminder flow, payload `{ kind: "team" | "held", group, to[], cc[], itemKeys[] }`; valid only from a flow account or in demo mode, never a command: `execute` refuses it; it sets Last reminded on its items).
+Event: `{ id, type, at, by, payload, actor? }`. `actor` is written only by agents (the MCP server in `mcp/`): `{ kind: "agent", name, for }`, `for` being the id of the person the agent acts for. `by` then reads `<agent name> (for <person name>)`. The field is informational; who counts is decided by the stamp's sign-in, as for every event. Types: `workspace_initialized` (payload `{}`, written as the first event into a folder without event files; in stamp mode a marker only, it grants nothing), `settings_set`, `workflow_upsert` (payload = a workflow definition; a new version), `source_upsert`, `source_remove`, `person_upsert`, `person_remove`, `role_upsert`, `role_remove`, `alias_set`, `alias_remove`, `recipients_set` (payload `{ accountKey, to: [{ name, email } | { group }], label }`; replaces the account's hand-set reminder recipients, e-mails stored lower-case; admin only), `recipients_reset` (payload `{ accountKey }`; deletes the hand-set entry so the list applies again; admin only), `note_added`, `item_assigned`, `decision_recorded`, `approval_requested` (sent to the Power Automate approval flow), `approval_completed` (written by that flow), `reminder_sent` (the send log of the rotation-reminder flow, payload `{ kind: "team" | "held", group, to[], cc[], itemKeys[] }`; valid only from a flow account or in demo mode, never a command: `execute` refuses it; it sets Last reminded on its items).
 
 Import snapshot: `{ id, sourceId, sourceName, kind, importedAt, importedBy, fileName, rowCount, records[] }`.
 
@@ -5748,7 +5808,7 @@ An identity holds `email` (trimmed, lower-cased), `personId` (the person whose e
 - A stamp whose `created` is not a readable time is `tampered` (events and imports alike, with or without content).
 - **Flow mode and sent requests.** A tool decision is `invalid/flow-mode` when the definition version the item pinned (the one current at its import's rule time) has `approvalMode: "flow"`, and `invalid/sent-to-flow` when a valid `approval_requested` for the item exists at its rule time. The first valid `approval_requested` of an item is kept: a later pending, tampered or conflicting one (e.g. written straight into `events/`) never replaces it, so it cannot lift the block; a valid request replaces a non-valid one.
 - A flow result (`approval_completed`) counts only when its file was created by an account in `settings.flowAccounts` (else `invalid/not-flow-account`); each response then counts as the responder's own decision, matched by e-mail and checked like a decision.
-- Configuration events (`workspace_initialized`, `settings_set`, `workflow_upsert`, `source_*`, `person_*`, `role_*`, `alias_*`) are **applied only when valid**: sign-in `verified` and the signed-in person holds `admin` at the event's rule time. Otherwise they are kept, marked and ignored: `pending` (no stamp yet; applied once the stamp arrives), `tampered`, `invalid/conflict`, `invalid/not-admin`, `invalid/no-bootstrap` (stamp mode without `stamps/_bootstrap.json`), `invalid/bootstrap-admin` (removing or re-mailing a bootstrap admin's record), `invalid/last-admin` (the change would leave nobody holding admin), `invalid/built-in` (`role_upsert`/`role_remove` of `admin` or `importer`), `invalid/bad-definition`. People therefore come only from applied person events. Demo mode applies configuration as before.
+- Configuration events (`workspace_initialized`, `settings_set`, `workflow_upsert`, `source_*`, `person_*`, `role_*`, `alias_*`, `recipients_*`) are **applied only when valid**: sign-in `verified` and the signed-in person holds `admin` at the event's rule time. Otherwise they are kept, marked and ignored: `pending` (no stamp yet; applied once the stamp arrives), `tampered`, `invalid/conflict`, `invalid/not-admin`, `invalid/no-bootstrap` (stamp mode without `stamps/_bootstrap.json`), `invalid/bootstrap-admin` (removing or re-mailing a bootstrap admin's record), `invalid/last-admin` (the change would leave nobody holding admin), `invalid/built-in` (`role_upsert`/`role_remove` of `admin` or `importer`), `invalid/bad-definition`. People therefore come only from applied person events. Demo mode applies configuration as before.
 - First admins (bootstrap, rulings R8 and R10). Stamp mode: only the protected file `stamps/_bootstrap.json`, written by the site owner, names them. Format: `{ "admins": [{ "email": "anna.keller@example.com", "from": "2026-12-09T00:00:00Z", "until": "2027-03-31T00:00:00Z" }] }`, with `from`/`until` optional; a plain string entry is `{ email }` without bounds. FolderStore passes the file as `stamps._bootstrap`; replay never uses a key starting with `_` as an event's stamp. An entry counts for an event whose rule time t satisfies `from <= t < until`. Its e-mail (matched case-insensitively) is then admin whenever its verified sign-in is on the event, including its own first person record. Configuration cannot remove a valid entry's rights (`invalid/bootstrap-admin` for removing or re-mailing that person record). **To remove an admin, the site owner sets `until`; never delete the entry**, or that person's earlier configuration becomes invalid. Entries without e-mail or with unparseable dates are ignored. No valid entry: no admin, every configuration is `invalid/no-bootstrap`. `workspace_initialized` is a marker and grants nothing in stamp mode; the tool writes it only into a folder without any event file. Further admins come only from applied admin configuration (`admin` in a person's roles). The last-admin rule counts the bootstrap entries valid at the event's rule time. Author mode (lists) keeps the earliest of `workspace_initialized` and `person_upsert` by `at`, whose first person record then holds `admin`. Demo enforces nothing. `State.admin = { via, bootstrap: [{ email, from, until }], email, eventId, bound }`. Setup order: the site owner creates `events/`, `imports/`, `stamps/`, `state/` by hand, builds the stamp flows, turns on library versioning, protects `stamps/`, writes `_bootstrap.json`, then initialises the folder in the tool (a folder without event files still counts as new); events written before the flow existed stay `pending` and must be entered again (see `power-automate/identity-stamp-flow.md`, *Setup order*).
 
 ### Commands (`core/execute.js`) \u2014 every write goes through them
@@ -5762,7 +5822,7 @@ An identity holds `email` (trimmed, lower-cased), `personId` (the person whose e
 | `assign` `{ itemKey, personId }` (`\''` = nobody) | person | `item_assigned` | `only people may do this`, `unknown person` |
 | `send_to_flow` `{ itemKey }` | person | `approval_requested` (request fields, approver e-mails, required approvals) | `only people may do this`, `already sent to approvers`, `no approver email found` |
 | `import` `{ snapshot, source? }` | person (admin when `source` is set) | an import snapshot, plus `source_upsert` when the mapping changed | `only people may do this`, `only admins may change the configuration`, `unknown source`, `import has no records` |
-| configuration: `workspace_initialized`, `settings_set { key, value }`, `workflow_upsert { \u2026definition }`, `source_upsert`/`source_remove`, `person_upsert`/`person_remove`, `role_upsert`/`role_remove`, `alias_set`/`alias_remove` | admin person | the same-named event (payload = the command without `type`) | agents/flows refused; `only admins may change the configuration`; `the admin role is built-in`; `a person holding a role needs an e-mail address`; definition errors |
+| configuration: `workspace_initialized`, `settings_set { key, value }`, `workflow_upsert { \u2026definition }`, `source_upsert`/`source_remove`, `person_upsert`/`person_remove`, `role_upsert`/`role_remove`, `alias_set`/`alias_remove`, `recipients_set { accountKey, to, label }`/`recipients_reset { accountKey }` | admin person | the same-named event (payload = the command without `type`) | agents/flows refused; `only admins may change the configuration`; `the admin role is built-in`; `a person holding a role needs an e-mail address`; `each recipient needs an e-mail address or a group`; definition errors |
 
 The admin check mirrors replay at `now`: demo always passes; a person holding `admin`, a bootstrap e-mail valid now, the author-mode bootstrap e-mail; an empty workspace (no people yet, no person behind the actor) passes so its first record can be written. The UI passes "You are" as the actor; in list mode the configuration check uses the signed-in SharePoint account instead.
 

@@ -379,6 +379,8 @@ function describeEvent(e) {
     case 'source_upsert': return `saved source ${p.name} (${p.kind})`;
     case 'source_remove': return `removed a source`;
     case 'alias_set': return `set alias ${p.alias} → ${p.canonical}`;
+    case 'recipients_set': return `set the reminder recipients of ${p.label || p.accountKey}: ${(p.to || []).map(x => x.group ? 'group ' + x.group : x.name || x.email).join(', ') || 'nobody'}`;
+    case 'recipients_reset': return `reset the reminder recipients of ${p.label || p.accountKey} to the list`;
     case 'alias_remove': return `removed alias ${p.alias}`;
     default: return e.type;
   }

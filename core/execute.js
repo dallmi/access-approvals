@@ -46,7 +46,9 @@ const CONFIG_COMMANDS = {
   role_upsert: (p) => (builtIn(p.id) ? builtIn(p.id) : !p.id || !String(p.name || '').trim() ? 'role needs an id and a name' : null),
   role_remove: (p) => (builtIn(p.id) ? builtIn(p.id) : !p.id ? 'role id is required' : null),
   alias_set: (p) => (!p.alias || !p.canonical ? 'alias and canonical name are required' : null),
-  alias_remove: (p) => (!p.alias ? 'alias is required' : null)
+  alias_remove: (p) => (!p.alias ? 'alias is required' : null),
+  recipients_set: (p) => (!p.accountKey ? 'account key is required' : !Array.isArray(p.to) || p.to.some(x => !x || !(String(x.group || '').trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lower(x.email)))) ? 'each recipient needs an e-mail address or a group' : null),
+  recipients_reset: (p) => (!p.accountKey ? 'account key is required' : null)
 };
 
 // May this actor write configuration? Mirrors replay's rule at `now`: admin role, bootstrap e-mail, or the
