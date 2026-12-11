@@ -3,8 +3,9 @@
 The definitions follow the build tables in power-automate/identity-stamp-flow.md,
 approval-flow.md, reminder-flow.md and rotation-reminder-flow.md. They hold the placeholders
 __SITE_URL__, __LIBRARY__ and __FOLDER__; power-automate/scripts/prepare_flows.py fills them on
-the work machine, so no address of the tenant is in the repository. The throwaway test-mail flow
-(power-automate/TEST-ERINNERUNG.md) holds __TEST_TO__ and __STOP_AT__ instead.
+the work machine, so no address of the tenant is in the repository. Every mail holds __LABEL_ID__
+(the sensitivity label). The throwaway test-mail flow (power-automate/TEST-ERINNERUNG.md) holds
+__TEST_TO__ and __STOP_AT__ instead of the SharePoint placeholders.
 
 Rules for definitions the factory accepts (learned in the real environment, 2026-12-09):
 connector actions are OpenApiConnection (OpenApiConnectionWebhook for actions that
@@ -24,6 +25,10 @@ OUT = ROOT / "power-automate" / "definitions"
 API = "/providers/Microsoft.PowerApps/apis/"
 SCHEMA = "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#"
 ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
+# Mails sent from Power Platform must carry a sensitivity label, or an Exchange transport rule
+# rejects them after the run succeeded (550 5.7.1, seen 2026-12-11). The label id is the tenant's,
+# so it stays a placeholder that prepare_flows.py fills on the work machine.
+SENSITIVITY = "__LABEL_ID__"
 
 
 def conn(api, operation, parameters, run_after=None, kind="OpenApiConnection"):
@@ -240,7 +245,8 @@ def reminder():
         "Send_an_email": conn("shared_office365", "SendEmailV2", {
             "emailMessage/To": "@{join(outputs('Digest')?['teamEmails'], ';')}",
             "emailMessage/Subject": "Access Approvals - what needs attention today",
-            "emailMessage/Body": body}, after("Table_access")),
+            "emailMessage/Body": body,
+            "emailMessage/Sensitivity": SENSITIVITY}, after("Table_access")),
     }
     total = ("@add(add(length(body('UrgentRotations')), length(body('OldRequests'))), "
              "length(body('ExpiringAccess')))")
@@ -339,7 +345,8 @@ def rotation_reminder():
         "Send_held_mail": conn("shared_office365", "SendEmailV2", {
             "emailMessage/To": "@{" + recipients + "}",
             "emailMessage/Subject": "Rotation reminders held: exports older than @{" + R("maxImportAgeDays") + "} days",
-            "emailMessage/Body": held_body}, after("Table_sources")),
+            "emailMessage/Body": held_body,
+            "emailMessage/Sensitivity": SENSITIVITY}, after("Table_sources")),
     }
     held.update(sent_event("Held", "held", "@outputs('Recipients')", [], after("Send_held_mail"),
                            {"reason": "stale-import"}))
@@ -352,7 +359,8 @@ def rotation_reminder():
         tail = {"Send_team_mail": conn("shared_office365", "SendEmailV2", {
             "emailMessage/To": "@{" + recipients + "}",
             "emailMessage/Subject": "Password rotations due: @{length(body('Due'))} account(s)",
-            "emailMessage/Body": team_body}, run_after)}
+            "emailMessage/Body": team_body,
+            "emailMessage/Sensitivity": SENSITIVITY}, run_after)}
         tail.update(sent_event("Team", "team", "@outputs('Recipients')", "@body('DueKeys')", after("Send_team_mail")))
         return tail
 
@@ -409,7 +417,8 @@ def test_mail():
         return {"Send_test_mail": conn("shared_office365", "SendEmailV2", {
             "emailMessage/To": "__TEST_TO__",
             "emailMessage/Subject": "[TEST] Password rotations due: @{length(body('Due'))} account(s)",
-            "emailMessage/Body": body}, run_after)}
+            "emailMessage/Body": body,
+            "emailMessage/Sensitivity": SENSITIVITY}, run_after)}
 
     on = {"Today": compose("@utcNow('yyyy-MM-dd')", {})}
     on["R"] = compose(sample, after("Today"))

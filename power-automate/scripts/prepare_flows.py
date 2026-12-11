@@ -188,6 +188,32 @@ def get_test_email(local_file):
     return email
 
 
+def get_label(local_file):
+    """Id of the sensitivity label every mail carries (Exchange rejects unlabelled mails from
+    Power Platform). Read from the code view of a mail action where the label was picked by hand."""
+    data = load_settings(local_file)
+    saved = data.get("sensitivity_label") or ""
+    if GUID.fullmatch(saved):
+        print(f"   Gespeichert: Vertraulichkeitsbezeichnung {saved}")
+        if ask("   Weiter damit? [J/n]").lower() not in ("n", "nein"):
+            return saved
+    print("\n   Mails aus Power Automate brauchen eine Vertraulichkeitsbezeichnung. Ihre ID steht in der")
+    print("   Codeansicht einer Mail-Aktion, in der du die Bezeichnung von Hand gewaehlt hast")
+    print("   (Zeile \"emailMessage/Sensitivity\"), siehe power-automate\\TEST-ERINNERUNG.md.")
+    while True:
+        raw = ask("   ID hier einfuegen (Rechtsklick), dann Enter:")
+        m = GUID.search(raw)
+        if m:
+            break
+        print("   Darin ist keine ID (Form 1a2b3c4d-...-...) zu finden.")
+    label = m.group(0).lower()
+    data = load_settings(local_file)
+    data["sensitivity_label"] = label
+    local_file.parent.mkdir(exist_ok=True)
+    local_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return label
+
+
 def main(argv=None, root=None, now=None):
     root = Path(root or ROOT)
     wanted = [a for a in (argv if argv is not None else sys.argv[1:]) if not a.startswith("-")]
@@ -205,6 +231,8 @@ def main(argv=None, root=None, now=None):
     if any(k in dict(TEST_FLOWS) for k, _ in flows):
         values.update(test_values(get_test_email(local_file), now))
         print(f"   Der Test-Flow schickt bis {values['__STOP_AT__']} (UTC, also {STOP_HOURS} Stunden ab jetzt) Mails, danach nichts mehr.")
+    if any("__LABEL_ID__" in (DEFINITIONS / f"{k}.json").read_text(encoding="utf-8") for k, _ in flows):
+        values["__LABEL_ID__"] = get_label(local_file)
     out_dir = diag / "flows"
     out_dir.mkdir(parents=True, exist_ok=True)
     for i, (key, title) in enumerate(flows, 1):

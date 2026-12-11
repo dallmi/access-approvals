@@ -55,7 +55,7 @@ for path in sorted(DEFS.glob("*.json")):
     ok(text.isascii(), f"{n}: ASCII only")
     ok(isinstance(d["connectionReferences"], list) and all(set(r) == {"id", "source"} for r in d["connectionReferences"]),
        f"{n}: connection references as a list of id/source")
-    known = {"__TEST_TO__", "__STOP_AT__"} if n == "test-mail" else {"__SITE_URL__", "__LIBRARY__", "__FOLDER__"}
+    known = ({"__TEST_TO__", "__STOP_AT__"} if n == "test-mail" else {"__SITE_URL__", "__LIBRARY__", "__FOLDER__"}) | {"__LABEL_ID__"}
     ok(set(re.findall(r"__[A-Z_]+__", text)) <= known, f"{n}: only known placeholders")
     defn = d["definition"]
     acts = walk_actions(defn["actions"], {})
@@ -135,6 +135,13 @@ ok([c["header"] for c in rr_acts["Table_due"]["inputs"]["columns"]]
    == ["Safe", "Account", "Platform", "Due", "Days left (negative = overdue)", "Status"],
    "mail table headers; days left says that negative means overdue")
 
+# every mail carries the sensitivity label: unlabelled mails from Power Platform are rejected (2026-12-11)
+all_mails = [(path.stem, a) for path in sorted(DEFS.glob("*.json"))
+             for a in walk_actions(json.loads(path.read_text())["definition"]["actions"], {}).values()
+             if a.get("type") == "OpenApiConnection" and a["inputs"]["host"]["operationId"] == "SendEmailV2"]
+ok(len(all_mails) == 4 and all(a["inputs"]["parameters"].get("emailMessage/Sensitivity") == "__LABEL_ID__" for _, a in all_mails),
+   "every mail (reminder, held, team, test) carries the sensitivity label")
+
 # throwaway test flow (power-automate/TEST-ERINNERUNG.md): schedule + Outlook + the same due branch
 tm = json.loads((DEFS / "test-mail.json").read_text())
 tm_text = json.dumps(tm)
@@ -181,7 +188,9 @@ cases = [
 for raw, want in cases:
     ok(pf.parse_folder_address(raw) == want, "folder address " + raw.split(".com", 1)[-1][:45])
 
+LABEL = "0a1b2c3d-0000-4000-8000-00000000abcd"
 vals = pf.values_for({"site": host + "/teams/X", "folder": '/Shared Documents/A "q"/B', "library": "Dokumente"})
+vals["__LABEL_ID__"] = LABEL
 for path in sorted(DEFS.glob("*.json")):
     if path.stem == "test-mail":
         continue
@@ -192,7 +201,7 @@ for path in sorted(DEFS.glob("*.json")):
 import datetime as dt  # noqa: E402
 tv = pf.test_values("tester@example.org", dt.datetime(2026, 12, 11, 14, 7, 33, tzinfo=dt.timezone.utc))
 ok(tv == {"__TEST_TO__": "tester@example.org", "__STOP_AT__": "2026-12-11T17:07:00Z"}, "test flow stops 3 hours after preparing")
-t = json.dumps(pf.fill((DEFS / "test-mail.json").read_text(), tv))
+t = json.dumps(pf.fill((DEFS / "test-mail.json").read_text(), dict(tv, __LABEL_ID__=LABEL)))
 ok("__" not in t and "tester@example.org" in t and "ticks('2026-12-11T17:07:00Z')" in t, "test-mail: filled completely")
 
 for raw, want in [("https://c.sharepoint.com/teams/X/_layouts/15/listedit.aspx?List=%7B1A2B3C4D-0000-4000-8000-1234567890AB%7D", "1a2b3c4d-0000-4000-8000-1234567890ab"),
@@ -216,7 +225,9 @@ with tempfile.TemporaryDirectory() as d:
 with tempfile.TemporaryDirectory() as d:
     answers = iter([host + "/:f:/r/teams/X/Shared%20Documents/Desk?e=1",
                     "Dokumente",  # a name is refused: the id is needed
-                    host + "/teams/X/_layouts/15/listedit.aspx?List=%7B1A2B3C4D-0000-4000-8000-1234567890AB%7D", "", "w", "", "", "", ""])
+                    host + "/teams/X/_layouts/15/listedit.aspx?List=%7B1A2B3C4D-0000-4000-8000-1234567890AB%7D",
+                    "no id here", '"emailMessage/Sensitivity": "0A1B2C3D-0000-4000-8000-00000000ABCD",',
+                    "", "w", "", "", "", ""])
     clips = []
     pf.ask = lambda prompt: next(answers)
     pf.clipboard_set = lambda text: clips.append(text) or True
@@ -226,9 +237,11 @@ with tempfile.TemporaryDirectory() as d:
     ok(code == 0 and len(clips) == 6, "five flows on the clipboard, one of them twice ('w')")
     ok(saved["flows"] == {"site": host + "/teams/X", "folder": "/Shared Documents/Desk", "library": "1a2b3c4d-0000-4000-8000-1234567890ab"},
        "settings kept on the machine")
+    ok(saved["sensitivity_label"] == LABEL and LABEL in clips[-1] and sum(LABEL in c for c in clips) == 2,
+       "label id read from a pasted code line, kept on the machine, filled into the mail flows")
     ok(all("__" not in c for c in clips) and json.loads(clips[0])["displayName"].endswith("events"), "clipboard holds filled JSON")
     ok(len(list(Path(d, "_diagnostics", "flows").glob("*.json"))) == 5, "filled copies written to _diagnostics/flows")
-    answers2 = iter(["", ""])  # second run: keep saved settings, one flow
+    answers2 = iter(["", ""])  # second run: keep saved settings, one flow (approval sends no mail: no label question)
     pf.ask = lambda prompt: next(answers2)
     clips.clear()
     with redirect_stdout(io.StringIO()):
@@ -238,7 +251,7 @@ with tempfile.TemporaryDirectory() as d:
 # the test flow by name: asks for an address, not for SharePoint; never part of "all flows"
 with tempfile.TemporaryDirectory() as d:
     asked, clips = [], []
-    seq = iter(["not an address", "tester@example.org", ""])
+    seq = iter(["not an address", "tester@example.org", LABEL, ""])
     pf.ask = lambda prompt: asked.append(prompt) or next(seq)
     pf.clipboard_set = lambda text: clips.append(text) or True
     with redirect_stdout(io.StringIO()):
@@ -246,9 +259,9 @@ with tempfile.TemporaryDirectory() as d:
     saved = json.loads(Path(d, "_diagnostics", "automation.local.json").read_text())
     ok(code == 0 and len(clips) == 1 and json.loads(clips[0])["displayName"].startswith("ZZ Test")
        and "tester@example.org" in clips[0] and "2026-12-11T12:00:00Z" in clips[0], "test flow by name, filled with address and stop time")
-    ok(not any("Adresse hier" in a for a in asked) and saved == {"test_email": "tester@example.org"},
+    ok(not any("Adresse hier" in a for a in asked) and saved == {"test_email": "tester@example.org", "sensitivity_label": LABEL},
        "test flow asks no SharePoint address; the address stays on the machine")
-    seq = iter(["", ""])
+    seq = iter(["", "", ""])
     clips.clear()
     with redirect_stdout(io.StringIO()):
         pf.main(["test-mail"], root=d)

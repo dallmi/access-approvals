@@ -51,7 +51,8 @@ Kommt im Lauf der Fabrik „Für den Flow fehlt eine Verbindung für die API …
 Diese Punkte stehen nicht auf Microsofts Connector-Seiten; die Definitionen nehmen die Form, die Power Automate selbst beim Export schreibt:
 
 - Genehmigungstyp `Basic` (= „Genehmigen/Ablehnen – Erste Antwort“) und die Felder `WebhookApprovalCreationInput/title`, `/assignedTo`, `/details`.
-- Outlook-Felder `emailMessage/To`, `/Subject`, `/Body`.
+- Outlook-Felder `emailMessage/To`, `/Subject`, `/Body`: **bestätigt am 11.12.2026** (Test-Flow, `TEST-ERINNERUNG.md`).
+- **Vertraulichkeitsbezeichnung:** Mails aus Power Platform ohne Bezeichnung weist eine Exchange-Regel ab, *nachdem* der Lauf grün war (11.12.2026). Jede Mail-Aktion trägt deshalb `emailMessage/Sensitivity`; `prepare_flows.py` fragt einmal nach der ID (Herkunft: `TEST-ERINNERUNG.md`, Schritt 2a). Im ersten echten Lauf prüfen, ob die Mail **ankommt**, nicht nur, ob der Lauf grün ist.
 - Ob der Trigger für `imports/` auch Dateien in Unterordnern meldet (`identity-stamp-flow.md`, Test Schritt 6).
 
 Schlägt ein Lauf der Fabrik mit einer Meldung fehl: Foto der Meldung; die Definition wird im Generator (`scripts/build_flow_definitions.py`) korrigiert, nicht von Hand.

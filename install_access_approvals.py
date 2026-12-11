@@ -7944,7 +7944,8 @@ Kommt im Lauf der Fabrik \u201eF\u00fcr den Flow fehlt eine Verbindung f\u00fcr 
 Diese Punkte stehen nicht auf Microsofts Connector-Seiten; die Definitionen nehmen die Form, die Power Automate selbst beim Export schreibt:
 
 - Genehmigungstyp `Basic` (= \u201eGenehmigen/Ablehnen \u2013 Erste Antwort\u201c) und die Felder `WebhookApprovalCreationInput/title`, `/assignedTo`, `/details`.
-- Outlook-Felder `emailMessage/To`, `/Subject`, `/Body`.
+- Outlook-Felder `emailMessage/To`, `/Subject`, `/Body`: **best\u00e4tigt am 11.12.2026** (Test-Flow, `TEST-ERINNERUNG.md`).
+- **Vertraulichkeitsbezeichnung:** Mails aus Power Platform ohne Bezeichnung weist eine Exchange-Regel ab, *nachdem* der Lauf gr\u00fcn war (11.12.2026). Jede Mail-Aktion tr\u00e4gt deshalb `emailMessage/Sensitivity`; `prepare_flows.py` fragt einmal nach der ID (Herkunft: `TEST-ERINNERUNG.md`, Schritt 2a). Im ersten echten Lauf pr\u00fcfen, ob die Mail **ankommt**, nicht nur, ob der Lauf gr\u00fcn ist.
 - Ob der Trigger f\u00fcr `imports/` auch Dateien in Unterordnern meldet (`identity-stamp-flow.md`, Test Schritt 6).
 
 Schl\u00e4gt ein Lauf der Fabrik mit einer Meldung fehl: Foto der Meldung; die Definition wird im Generator (`scripts/build_flow_definitions.py`) korrigiert, nicht von Hand.
@@ -7952,7 +7953,9 @@ Schl\u00e4gt ein Lauf der Fabrik mit einer Meldung fehl: Foto der Meldung; die D
 
 FILES['power-automate/TEST-ERINNERUNG.md'] = '''# Test: Kommen automatische Erinnerungs-Mails an?
 
-Stand: 11.12.2026. Ein Wegwerf-Flow, unabh\u00e4ngig vom Daten-Ordner und vom Tool.
+Stand: 11.12.2026 (erg\u00e4nzt um die Vertraulichkeitsbezeichnung). Ein Wegwerf-Flow, unabh\u00e4ngig vom Daten-Ordner und vom Tool.
+
+**Ergebnis des ersten Laufs (11.12.2026):** Zeitplan, Fabrik, Outlook-Verbindung und Formeln funktionieren; der Betreff zeigte richtig *3 account(s)*. Zugestellt wurde die Mail aber nicht: Eine Exchange-Regel weist Mails aus Power Platform **ohne Vertraulichkeitsbezeichnung** ab (Unzustellbarkeitsbericht *550 5.7.1 \u2026 must have a sensitivity label assigned*). **Der Lauf in Power Automate ist trotzdem gr\u00fcn.** Seitdem tr\u00e4gt jede Mail-Aktion die Bezeichnung (Feld *Sensitivity*).
 
 **Dauer:** etwa 10 Minuten Arbeit, dazu 5\u201310 Minuten Warten. Vier Handgriffe: Installer aktualisieren, Skript starten, einmal in die Fabrik einf\u00fcgen, Flow ein- und wieder ausschalten.
 
@@ -7964,13 +7967,23 @@ Stand: 11.12.2026. Ein Wegwerf-Flow, unabh\u00e4ngig vom Daten-Ordner und vom To
 
 Wie gewohnt: `install_access_approvals.py` von GitHub kopieren (**Copy raw file**), \u00fcber die alte Datei speichern, ausf\u00fchren.
 
+## 2a. ID der Vertraulichkeitsbezeichnung holen (3 Minuten, nur einmal)
+
+Die ID geh\u00f6rt zum Mandanten und steht deshalb nicht auf GitHub. Du holst sie einmal aus einem Flow, in dem du die Bezeichnung von Hand w\u00e4hlst, zum Beispiel aus dem schon angelegten Test-Flow:
+
+1. **Meine Flows** \u2192 den Test-Flow \u00f6ffnen \u2192 **Bearbeiten**.
+2. Die Aktion **Send_test_mail** anklicken \u2192 **Erweiterte Parameter** \u2192 **Vertraulichkeit** (*Sensitivity*) ankreuzen \u2192 die Bezeichnung w\u00e4hlen, die ihr f\u00fcr interne Team-Mails nehmt \u2192 **Speichern**.
+3. In derselben Aktion die **Codeansicht** \u00f6ffnen (Reiter *Code* bzw. **\u201e\u2026\u201c** \u2192 **Code anzeigen**). In der Zeile `"emailMessage/Sensitivity"` steht die ID (Form `1a2b3c4d-\u2026`). Diese Zeile kopieren; das Skript fragt in Schritt 2 danach und liest die ID selbst heraus.
+
+Ist der Test-Flow an und die Stoppzeit noch nicht vorbei, kommt nach dem **Speichern** innerhalb von 5 Minuten die erste zugestellte Mail. Das reicht als Test; Schritt 2 brauchst du erst wieder f\u00fcr neue Flows aus der Fabrik.
+
 ## 2. Flow aus der Fabrik erzeugen (3 Minuten)
 
 1. Anaconda Prompt, im Installationsordner:
    ```
    python power-automate\\scripts\\prepare_flows.py test-mail
    ```
-2. Das Skript fragt einmal nach **deiner E-Mail-Adresse** (wie in Outlook oben rechts) \u2192 **Enter**. Sie bleibt nur auf diesem Rechner.
+2. Das Skript fragt einmal nach **deiner E-Mail-Adresse** (wie in Outlook oben rechts) und nach der **ID der Vertraulichkeitsbezeichnung** (Schritt 2a) \u2192 jeweils **Enter**. Beides bleibt nur auf diesem Rechner.
 3. Der Flow liegt in der Zwischenablage. In Power Automate: **\u201eZZ Flow factory\u201c** \u2192 **Ausf\u00fchren** \u2192 Feld **definitionJson** \u2192 **Strg+V** \u2192 **Flow ausf\u00fchren** \u2192 im Skript **Enter**.
 
 Das Skript nennt die **Stoppzeit**: 3 Stunden ab jetzt (in UTC, also eine Stunde fr\u00fcher als die Uhr bei dir). Danach schickt der Flow nichts mehr, auch wenn er an bleibt.
@@ -8000,6 +8013,7 @@ Danach: kurz Bescheid geben, was ankam (ein Foto der Mail reicht).
 | Fabrik: \u201eF\u00fcr den Flow fehlt eine Verbindung f\u00fcr die API \u2026 office365\u201c | Verbindung fehlt: links **Verbindungen** \u2192 **+ Neue Verbindung** \u2192 **Office 365 Outlook** \u2192 **Erstellen**. Dann Schritt 2 noch einmal |
 | Einschalten geht nicht, Meldung mit **Datenrichtlinie** oder **DLP** | Outlook ist in dieser Umgebung gesperrt. Das ist ein wichtiges Ergebnis: Foto der Meldung |
 | Meldung zum **Intervall** oder zur **H\u00e4ufigkeit** | 5 Minuten sind f\u00fcr deine Lizenz zu h\u00e4ufig: Foto, dann stelle ich es um |
+| Mail *Unzustellbar*: \u201eEmails sent from Power Platform must have a sensitivity label assigned\u201c | Die Mail hat keine oder eine unpassende Vertraulichkeitsbezeichnung: Schritt 2a. Der Lauf in Power Automate ist dabei gr\u00fcn |
 | Nach 10 Minuten keine Mail | Flow \u00f6ffnen \u2192 **Ausf\u00fchrungsverlauf**. Kein Lauf: Flow ist aus oder die Stoppzeit ist vorbei. Lauf mit Status *Erfolgreich*, aber die Bedingung *Before_stop_time* ging in **Nein**: Stoppzeit vorbei, Schritt 2 wiederholen. Roter Lauf: auf den Lauf klicken, Foto des roten Schritts |
 | Mail kommt, aber nicht 3 Zeilen oder falsche Resttage | Foto der Mail. Dann stimmt eine Formel nicht, und die echte Rotations-Erinnerung h\u00e4tte denselben Fehler |
 | Mail nicht im Posteingang | In Outlook unter **Gesendete Elemente** nachsehen: dort liegt sie, wenn der Flow sie verschickt hat |
@@ -9239,7 +9253,8 @@ FILES['power-automate/definitions/reminder.json'] = '''{
               "parameters": {
                 "emailMessage/To": "@{join(outputs('Digest')?['teamEmails'], ';')}",
                 "emailMessage/Subject": "Access Approvals - what needs attention today",
-                "emailMessage/Body": "<p>Good morning - this is what needs attention in Access Approvals.</p><h3>Rotations due within 7 days or overdue</h3>@{body('Table_rotations')}<h3>Approvals open for 7 days or more</h3>@{body('Table_requests')}<h3>Access expiring within 14 days</h3>@{body('Table_access')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']} (last change by @{outputs('Digest')?['generatedBy']}). If this date is old, import fresh exports in the tool.</p>"
+                "emailMessage/Body": "<p>Good morning - this is what needs attention in Access Approvals.</p><h3>Rotations due within 7 days or overdue</h3>@{body('Table_rotations')}<h3>Approvals open for 7 days or more</h3>@{body('Table_requests')}<h3>Access expiring within 14 days</h3>@{body('Table_access')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']} (last change by @{outputs('Digest')?['generatedBy']}). If this date is old, import fresh exports in the tool.</p>",
+                "emailMessage/Sensitivity": "__LABEL_ID__"
               }
             },
             "runAfter": {
@@ -9479,7 +9494,8 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
                       "parameters": {
                         "emailMessage/To": "@{join(outputs('Recipients'), ';')}",
                         "emailMessage/Subject": "Password rotations due: @{length(body('Due'))} account(s)",
-                        "emailMessage/Body": "<p>These social-media passwords are due within @{outputs('R')?['leadDays']} days or overdue. Please make sure they are changed in the vault. This reminder repeats every Monday until each password is rotated.</p>@{body('Table_due')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>"
+                        "emailMessage/Body": "<p>These social-media passwords are due within @{outputs('R')?['leadDays']} days or overdue. Please make sure they are changed in the vault. This reminder repeats every Monday until each password is rotated.</p>@{body('Table_due')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
+                        "emailMessage/Sensitivity": "__LABEL_ID__"
                       }
                     },
                     "runAfter": {
@@ -9588,7 +9604,8 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
                 "parameters": {
                   "emailMessage/To": "@{join(outputs('Recipients'), ';')}",
                   "emailMessage/Subject": "Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days",
-                  "emailMessage/Body": "<p>No rotation reminders were sent this week: the newest export of at least one source feeding them is older than @{outputs('R')?['maxImportAgeDays']} days. Please import fresh exports in the tool; the reminders resume on the next Monday after that.</p>@{body('Table_sources')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>"
+                  "emailMessage/Body": "<p>No rotation reminders were sent this week: the newest export of at least one source feeding them is older than @{outputs('R')?['maxImportAgeDays']} days. Please import fresh exports in the tool; the reminders resume on the next Monday after that.</p>@{body('Table_sources')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
+                  "emailMessage/Sensitivity": "__LABEL_ID__"
                 }
               },
               "runAfter": {
@@ -9850,7 +9867,8 @@ FILES['power-automate/definitions/test-mail.json'] = '''{
                   "parameters": {
                     "emailMessage/To": "__TEST_TO__",
                     "emailMessage/Subject": "[TEST] Password rotations due: @{length(body('Due'))} account(s)",
-                    "emailMessage/Body": "<p><b>Test of the automatic reminder mail.</b> Power Automate sent this on its own, run @{workflow()?['run']?['name']} at @{utcNow()} (UTC). It repeats every 5 minutes until __STOP_AT__ (UTC) and then stops by itself; turn it off sooner under My flows.</p><p>Demo data, no real accounts. Expected: 3 rows (days left -3, 10 and 30; the one without a safe shows 'No safe'), not the 31-day one and not the one without a date.</p>@{body('Table_due')}"
+                    "emailMessage/Body": "<p><b>Test of the automatic reminder mail.</b> Power Automate sent this on its own, run @{workflow()?['run']?['name']} at @{utcNow()} (UTC). It repeats every 5 minutes until __STOP_AT__ (UTC) and then stops by itself; turn it off sooner under My flows.</p><p>Demo data, no real accounts. Expected: 3 rows (days left -3, 10 and 30; the one without a safe shows 'No safe'), not the 31-day one and not the one without a date.</p>@{body('Table_due')}",
+                    "emailMessage/Sensitivity": "__LABEL_ID__"
                   }
                 },
                 "runAfter": {
@@ -10109,7 +10127,7 @@ Then check every action against the manual steps below. Copilot often gets the e
 | 8 | **Filter array**, rename to `ExpiringAccess` | From: `outputs('Digest')?['expiringAccess']`. Condition: `@lessOrEquals(item()?['daysLeft'], 14)` |
 | 9 | **Condition** | `length(body('UrgentRotations'))` + `length(body('OldRequests'))` + `length(body('ExpiringAccess'))` is greater than 0 \u2014 use `@greater(add(add(length(body('UrgentRotations')), length(body('OldRequests'))), length(body('ExpiringAccess'))), 0)` |
 | 10 | (Yes) **Create HTML table** \u00d73 | From `body('UrgentRotations')`, `body('OldRequests')`, `body('ExpiringAccess')`. For requests use custom columns: Request = `item()?['requestId']`, Account = `item()?['account']`, Type = `item()?['requestType']`, For = `item()?['requestedFor']`, Days open = `item()?['ageDays']`, Approver roles = `join(item()?['approverRoles'], ', ')` |
-| 11 | (Yes) **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Digest')?['teamEmails'], ';')`. Subject: `Access Approvals \u2014 what needs attention today`. Body: see block B |
+| 11 | (Yes) **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Digest')?['teamEmails'], ';')`. Subject: `Access Approvals \u2014 what needs attention today`. Body: see block B. Sensitivity: the team's label for internal mail |
 
 **If the tool stores its data in SharePoint lists**, replace steps 2 and 3. The digest is then the attachment `digest.json` of the item *digest* in the list `AA_State` (untested in the real tenant, 2026-12-08):
 
@@ -10185,7 +10203,7 @@ No reminder goes out from an import older than `maxImportAgeDays` (14 by default
 | # | Action | Settings |
 |---|---|---|
 | 8 | **Create HTML table**, rename to `Table_sources` | From `coalesce(outputs('R')?['feedingSources'], json('[]'))`. Columns: Source = `item()?['name']`, Kind = `item()?['kind']`, Last import = `item()?['lastImport']`, Fresh until = `item()?['freshUntil']` |
-| 9 | **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days`. Body: a sentence asking for fresh exports, `@{body('Table_sources')}`, "Data as of @{outputs('Digest')?['generatedAt']}." |
+| 9 | **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days`. Body: a sentence asking for fresh exports, `@{body('Table_sources')}`, "Data as of @{outputs('Digest')?['generatedAt']}.". Sensitivity: the team's label for internal mail |
 | 10 | **Compose**, rename to `Held_result` | `{ id: first 8 characters of guid(), type: "reminder_sent", at: utcNow(), by: "Power Automate", payload: { kind: "held", reason: "stale-import", group: null, to: outputs('Recipients'), cc: [], itemKeys: [] } }` |
 | 11 | **SharePoint \u2014 Create file** | Folder `/<Library>/<Folder>/events`. File name: `@{concat(replace(replace(utcNow(), ':', '-'), '.', '-'), '_power-automate_', substring(replace(guid(), '-', \''), 0, 8), '.json')}`. Content: `string(outputs('Held_result'))` |
 
@@ -10205,7 +10223,7 @@ If `Anything_due` is yes:
 |---|---|---|
 | 15 | **Create HTML table**, rename to `Table_due` | From `body('Due')`. Columns: Safe, Account, Platform, Due, Days left (negative = overdue), Status |
 | 16 | **Select**, rename to `DueKeys` | From `body('Due')`. Map (text mode): `item()?['Key']` |
-| 17 | **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `Password rotations due: @{length(body('Due'))} account(s)`. Body: see block B |
+| 17 | **Office 365 Outlook \u2014 Send an email (V2)** | To: `join(outputs('Recipients'), ';')`. Subject: `Password rotations due: @{length(body('Due'))} account(s)`. Body: see block B. Sensitivity: the team's label for internal mail |
 | 18 | **Compose**, rename to `Team_result` | as `Held_result`, with `kind: "team"` and `itemKeys: body('DueKeys')` |
 | 19 | **SharePoint \u2014 Create file** | as step 11, content `string(outputs('Team_result'))` |
 
@@ -10224,6 +10242,8 @@ If `Anything_due` is yes:
 ```
 
 ## Things to know
+
+- **Sensitivity label.** Every mail needs one (*Sensitivity* under the advanced parameters). Without it, an Exchange transport rule rejects mails sent from Power Platform with *550 5.7.1*. **The run still shows as succeeded**; the only sign is the non-delivery report in the sender's inbox (seen 2026-12-11).
 
 - **Flow account.** Add the account the flow runs under in the tool under **Settings \u203a Workflows \u203a Flow accounts**. Without that entry, the `reminder_sent` events are ignored (reason `not-flow-account`) and the send log stays empty. The mails still go out.
 - **Co-owner.** The flow runs under the account of whoever creates it. Add a colleague as **co-owner** (flow details \u203a Owners), so it keeps running when you are away or leave.
@@ -10425,6 +10445,32 @@ def get_test_email(local_file):
     return email
 
 
+def get_label(local_file):
+    """Id of the sensitivity label every mail carries (Exchange rejects unlabelled mails from
+    Power Platform). Read from the code view of a mail action where the label was picked by hand."""
+    data = load_settings(local_file)
+    saved = data.get("sensitivity_label") or ""
+    if GUID.fullmatch(saved):
+        print(f"   Gespeichert: Vertraulichkeitsbezeichnung {saved}")
+        if ask("   Weiter damit? [J/n]").lower() not in ("n", "nein"):
+            return saved
+    print("\\n   Mails aus Power Automate brauchen eine Vertraulichkeitsbezeichnung. Ihre ID steht in der")
+    print("   Codeansicht einer Mail-Aktion, in der du die Bezeichnung von Hand gewaehlt hast")
+    print("   (Zeile \\"emailMessage/Sensitivity\\"), siehe power-automate\\\\TEST-ERINNERUNG.md.")
+    while True:
+        raw = ask("   ID hier einfuegen (Rechtsklick), dann Enter:")
+        m = GUID.search(raw)
+        if m:
+            break
+        print("   Darin ist keine ID (Form 1a2b3c4d-...-...) zu finden.")
+    label = m.group(0).lower()
+    data = load_settings(local_file)
+    data["sensitivity_label"] = label
+    local_file.parent.mkdir(exist_ok=True)
+    local_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return label
+
+
 def main(argv=None, root=None, now=None):
     root = Path(root or ROOT)
     wanted = [a for a in (argv if argv is not None else sys.argv[1:]) if not a.startswith("-")]
@@ -10442,6 +10488,8 @@ def main(argv=None, root=None, now=None):
     if any(k in dict(TEST_FLOWS) for k, _ in flows):
         values.update(test_values(get_test_email(local_file), now))
         print(f"   Der Test-Flow schickt bis {values['__STOP_AT__']} (UTC, also {STOP_HOURS} Stunden ab jetzt) Mails, danach nichts mehr.")
+    if any("__LABEL_ID__" in (DEFINITIONS / f"{k}.json").read_text(encoding="utf-8") for k, _ in flows):
+        values["__LABEL_ID__"] = get_label(local_file)
     out_dir = diag / "flows"
     out_dir.mkdir(parents=True, exist_ok=True)
     for i, (key, title) in enumerate(flows, 1):
