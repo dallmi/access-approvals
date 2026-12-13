@@ -9366,7 +9366,7 @@ FILES['fallback-lists/provision-lists.js'] = '''/*
 
 FILES['power-automate/EINRICHTEN.md'] = '''# Einrichten: Daten-Ordner, Stempel, Tool
 
-Stand: 11.12.2026 (Reihenfolge erg\u00e4nzt). F\u00fcr den ersten echten Einsatz (Anwendungsfall 1: Erinnerungen zur Passwort-Rotation, `docs/use-cases/social-media-password-rotation.md`).
+Stand: 13.12.2026 (Men\u00fcpfade an das neue Tool angepasst: **Import**, **Activity** und **Settings** liegen im Men\u00fc **More \u25be**; Reihenfolge vom 11.12.2026). Die n\u00e4chsten Schritte nach Teil 1 als eine Anleitung: `MONTAG.md`. F\u00fcr den ersten echten Einsatz (Anwendungsfall 1: Erinnerungen zur Passwort-Rotation, `docs/use-cases/social-media-password-rotation.md`).
 
 **Dauer:** etwa 20 Minuten Arbeit, dazu zweimal 5\u20138 Minuten Warten (OneDrive und Stempel-Flows).
 
@@ -9426,7 +9426,7 @@ Power Automate \u2192 **Meine Flows** \u2192 bei **\u201eApproval Desk - identit
 3. **Set up this folder?** \u2192 best\u00e4tigen.
 4. Das Tool \u00f6ffnet **Settings**: dich selbst als Person eintragen, mit **derselben E-Mail wie in Schritt 2**, Rollen **Admin** und **Importer**. Speichern.
 5. Oben rechts bei **You are** dich ausw\u00e4hlen.
-6. In Settings \u203a Workflows \u203a **Flow accounts** deine E-Mail eintragen (die Flows laufen unter deinem Konto). Speichern.
+6. Unter **More \u25be \u203a Settings \u203a Workflows** in der Karte **Flow accounts** deine E-Mail eintragen (die Flows laufen unter deinem Konto). Speichern.
 
 Die Eintr\u00e4ge stehen zuerst als **Awaiting confirmation**. Nach 5\u20138 Minuten (Upload, Stempel-Flow, Download) werden sie **Confirmed**.
 
@@ -9458,7 +9458,7 @@ Das erste Konto ist um den **20.12.2026** f\u00e4llig. Der Flow l\u00e4uft monta
 
 Mit der Testadresse gehen **alle** Mails nur an dich, mit `[TEST]` im Betreff und der Zeile \u201eWould go to: \u2026\u201c, die zeigt, wer sie sonst bek\u00e4me. Ein Test setzt nichts als \u201eerinnert\u201c; die echte Erinnerung am 21.12.2026 kommt trotzdem.
 
-1. Im Tool: **Settings \u203a People, roles and rules \u203a Rotation reminders** \u2192 bei **Send all reminders to (test)** deine eigene E-Mail-Adresse eintragen (genau **eine** Adresse) \u2192 speichern.
+1. Im Tool: **More \u25be \u203a Settings \u203a People, roles and rules \u203a Rotation reminders** \u2192 bei **Send all reminders to (test)** deine eigene E-Mail-Adresse eintragen (genau **eine** Adresse) \u2192 speichern.
 2. Warten, bis die \u00c4nderung **Confirmed** ist (5\u20138 Minuten) und das Tool den neuen Digest geschrieben hat. Danach ist `state\\digest.json` im Explorer mit gr\u00fcnem Haken aktualisiert.
 3. Power Automate \u2192 **Meine Flows** \u2192 **\u201eApproval Desk - weekly rotation reminder\u201c** \u00f6ffnen \u2192 oben **Testen** \u203a **Manuell** \u203a **Test** \u203a **Flow ausf\u00fchren**.
 4. Warten (etwa 1 Minute), im Flow **Ausf\u00fchrungsverlauf** pr\u00fcfen: der Lauf ist gr\u00fcn. Rot hei\u00dft meist: keine g\u00fcltige Testadresse (Schritt 1) oder Digest veraltet.
@@ -9484,7 +9484,7 @@ Das Verzeichnis \u00fcbersetzt Personalnummern (GPN) in Name und E-Mail-Adresse.
    python scripts\\make_directory_csv.py <Pfad zur HR-Parquet> <Ausgabe.csv>
    ```
    Es nimmt den neuesten Monat; ein bestimmter geht mit `--month 2026-11`. Am Ende steht z. B. `12345 people, month 2026-11, 80 without e-mail skipped`.
-3. Im Tool: **Import** \u203a Datei w\u00e4hlen \u203a **It contains** = **People directory (HR)**. Die sieben Spalten werden von selbst zugeordnet \u203a importieren.
+3. Im Tool: **More \u25be \u203a Import** \u203a Datei w\u00e4hlen \u203a **It contains** = **People directory (HR)**. Die sieben Spalten werden von selbst zugeordnet \u203a importieren.
 4. Die CSV danach l\u00f6schen. Sie enth\u00e4lt Personendaten und geh\u00f6rt nicht ins Repository und nicht in den SharePoint-Ordner des Tools.
 
 Nach 45 Tagen ohne neuen Import zeigt das Tool die Quelle als veraltet an.
@@ -9493,19 +9493,19 @@ Nach 45 Tagen ohne neuen Import zeigt das Tool die Quelle als veraltet an.
 
 Voraussetzung: neuer Installer ist geladen, das Verzeichnis ist importiert (siehe oben, mit OK des Datenbesitzers). Alle Mails gehen weiter nur an dich.
 
-1. **Empf\u00e4ngerliste** mit 2\u20133 Zeilen vorbereiten (Spalten *Account, Safe, Name, Person, E-Mail, Role*), in allen Zeilen **deine** E-Mail-Adresse. Im Tool: **Import** \u203a Datei w\u00e4hlen \u203a **It contains** = **Reminder recipients** \u203a importieren.
-2. **Settings \u203a People, roles and rules \u203a Rotation reminders:** zuerst **nur** **Send all reminders to (test)** = deine Adresse \u2192 speichern. **Recipients** bleibt noch auf **Team mailbox only**.
-3. Warten, bis im Reiter **Overview** der Hinweis \u201eReminders go to \u2039deine Adresse\u203a only (test)\u201c steht (5\u20138 Minuten; die Testadresse ist dann **Confirmed**). **Erst dann** **Recipients** = **Per person (team mailbox in CC)** \u2192 speichern, wieder **Confirmed** abwarten und darauf, dass `state\\digest.json` neu geschrieben ist (gr\u00fcner Haken). Die Regel kann auf **Off** bleiben. So geht auch in den Minuten dazwischen keine Mail an echte Personen.
+1. **Empf\u00e4ngerliste** mit 2\u20133 Zeilen vorbereiten (Spalten *Account, Safe, Name, Person, E-Mail, Role*), in allen Zeilen **deine** E-Mail-Adresse. Im Tool: **More \u25be \u203a Import** \u203a Datei w\u00e4hlen \u203a **It contains** = **Reminder recipients** \u203a importieren.
+2. **More \u25be \u203a Settings \u203a People, roles and rules \u203a Rotation reminders:** zuerst **nur** **Send all reminders to (test)** = deine Adresse \u2192 speichern. **Recipients** bleibt noch auf **Team mailbox only**.
+3. Warten, bis auf der **Overview** der Hinweis \u201eReminders go to \u2039deine Adresse\u203a only (test)\u201c steht (5\u20138 Minuten; die Testadresse ist dann **Confirmed**). **Erst dann** **Recipients** = **Per person (team mailbox in CC)** \u2192 speichern, wieder **Confirmed** abwarten und darauf, dass `state\\digest.json` neu geschrieben ist (gr\u00fcner Haken). Die Regel kann auf **Off** bleiben. So geht auch in den Minuten dazwischen keine Mail an echte Personen.
 4. Power Automate \u2192 **\u201eApproval Desk - weekly rotation reminder\u201c** \u2192 **Testen** \u203a **Manuell** \u203a **Flow ausf\u00fchren**. Danach im **Ausf\u00fchrungsverlauf** pr\u00fcfen: gr\u00fcn. Den Schritt **E-Mail senden (V2)** ansehen (bei einer Gruppe ohne CC bleibt **CC** leer); bei einem Fehler dort Foto der Meldung schicken.
 5. Posteingang: **eine Mail pro Person** (Betreff `[TEST]`, erste Zeile \u201eWould go to: \u2026\u201c) und **eine Mail f\u00fcr Konten ohne Ansprechperson**.
-6. In `data\\events` neue Dateien mit `kind: test`; im Tool unter **Activity** das Sendeprotokoll.
-7. Im Tool Reiter **Rotations**: die Zeile \u201ePerson found for X of Y accounts \u2026\u201c (Abdeckung) ansehen. Sie zeigt, wie viele Konten per Hand, Liste, Regel oder gar nicht einen Empf\u00e4nger haben.
+6. In `data\\events` neue Dateien mit `kind: test`; im Tool unter **More \u25be \u203a Activity** das Sendeprotokoll.
+7. Im Tool **More \u25be \u203a Rotation table**: die Zeile \u201ePerson found for X of Y accounts \u2026\u201c (Abdeckung) ansehen. Sie zeigt, wie viele Konten per Hand, Liste, Regel oder gar nicht einen Empf\u00e4nger haben.
 8. Testadresse **noch stehen lassen**, wenn danach Teil 4 folgt. Sonst in dieser Reihenfolge: zuerst **Recipients** = **Team mailbox only** \u2192 speichern \u2192 **Confirmed** abwarten; **erst dann** die Testadresse l\u00f6schen \u2192 speichern. Umgekehrt gingen ab dem n\u00e4chsten Montag echte Mails an einzelne Personen.
 
 ## Teil 4: nach dem SME-Termin (etwa 10 Minuten, 5 Schritte)
 
-1. Die **echte Empf\u00e4ngerliste** importieren (oder die Testliste ersetzen) und, falls gew\u00fcnscht, Gruppen unter **Settings \u203a People, roles and rules \u203a Recipient groups** anlegen.
-2. **Settings \u203a People, roles and rules \u203a Rotation reminders \u203a Recipient rule** nach der Entscheidung der SMEs w\u00e4hlen (**Off**, **Last modifier**, **Owner**, **Both**).
+1. Die **echte Empf\u00e4ngerliste** importieren (oder die Testliste ersetzen) und, falls gew\u00fcnscht, Gruppen unter **More \u25be \u203a Settings \u203a People, roles and rules \u203a Recipient groups** anlegen.
+2. **More \u25be \u203a Settings \u203a People, roles and rules \u203a Rotation reminders \u203a Recipient rule** nach der Entscheidung der SMEs w\u00e4hlen (**Off**, **Last modifier**, **Owner**, **Both**).
 3. **Testadresse l\u00f6schen** (Feld leeren \u2192 speichern) und **Confirmed** abwarten. Solange sie steht, geht keine echte Mail raus.
 4. **Recipients** = **Per person (team mailbox in CC)**, speichern, **Confirmed** abwarten.
 5. Flow eingeschaltet lassen (oder **Einschalten**); die n\u00e4chste Mail am Montag um 8 Uhr geht an die Personen.
@@ -9571,6 +9571,132 @@ Diese Punkte stehen nicht auf Microsofts Connector-Seiten; die Definitionen nehm
 - Ob der Trigger f\u00fcr `imports/` auch Dateien in Unterordnern meldet (`identity-stamp-flow.md`, Test Schritt 6).
 
 Schl\u00e4gt ein Lauf der Fabrik mit einer Meldung fehl: Foto der Meldung; die Definition wird im Generator (`scripts/build_flow_definitions.py`) korrigiert, nicht von Hand.
+'''
+
+FILES['power-automate/MONTAG.md'] = '''# Montag, 14.12.2026: neues Tool, Stempel pr\u00fcfen, erster Import, Erinnerungs-Flow
+
+Stand: 13.12.2026. Schlie\u00dft an `EINRICHTEN.md` an (Schritte 1\u20135 dort sind seit 11.12.2026 erledigt).
+
+**Dauer:** etwa 45 Minuten Arbeit, dazu dreimal 5\u20138 Minuten Warten. Teil 5 ist freiwillig (10 Minuten mehr).
+
+| # | Teil | Dauer | Manuelle Schritte |
+|---|---|---|---|
+| 1 | Tool aktualisieren | 5 Minuten | 4 |
+| 2 | Stempel pr\u00fcfen (offen seit 11.12.) | 5 Minuten | 3 |
+| 3 | Einstellungen und CyberArk-Import | 15 Minuten, dann 5\u20138 Minuten Warten | 6 |
+| 4 | W\u00f6chentlichen Flow erzeugen und testen | 15 Minuten | 6 |
+| 5 | *Freiwillig:* \u201eSend reminder now\u201c testen | 10 Minuten, dann 5\u20138 Minuten Warten | 5 |
+| 6 | Tests beenden | 5 Minuten, dann 5\u20138 Minuten Warten | 3 |
+
+**Sicherheit:** Die Testadresse wird in Teil 3 gesetzt, bevor es den Flow gibt. Bis Teil 6 geht jede Mail nur an dich, mit `[TEST]` im Betreff.
+
+**Neu im Tool:** Oben stehen nur noch **Overview**, **Audit report** und **Set-up**. **Import**, **Activity** und **Settings** liegen rechts im Men\u00fc **More \u25be**. Die Men\u00fcpfade in `EINRICHTEN.md` stammen noch vom alten Stand; hier stehen die neuen.
+
+## Teil 1: Tool aktualisieren (5 Minuten)
+
+1. Auf GitHub die Datei `install_access_approvals.py` \u00f6ffnen \u2192 **Copy raw file** (Kopier-Symbol \u00fcber dem Code).
+2. Im Explorer den Installationsordner auf dem P-Drive \u00f6ffnen \u2192 `install_access_approvals.py` im Editor \u00f6ffnen \u2192 **Strg+A** \u2192 **Strg+V** \u2192 **Strg+S**.
+3. Anaconda Prompt, im Installationsordner:
+   ```
+   python install_access_approvals.py
+   ```
+4. In Edge `app\\access-approvals.html` \u00f6ffnen (ist die Seite noch offen: **F5**) \u2192 Karte **Team folder** \u2192 **Open**. Fragt Edge nach Zugriff: **Dateien bearbeiten** erlauben.
+
+**Pr\u00fcfen:** Rechts oben gibt es das Men\u00fc **More \u25be**.
+
+## Teil 2: Stempel pr\u00fcfen (5 Minuten)
+
+Das ist der Punkt, der am 11.12. offen blieb. Ohne Stempel z\u00e4hlt im Tool nichts, auch kein Import.
+
+1. **More \u25be \u203a Activity:** Die Eintr\u00e4ge vom 11.12. (du als Person, deine Rollen) stehen auf **Confirmed**, nicht auf **Awaiting confirmation**.
+2. Im Explorer `data\\stamps`: Neben `_bootstrap.json` liegen weitere Dateien (`<id>.json`).
+3. **More \u25be \u203a Settings \u203a Workflows** \u2192 Karte **Flow accounts**: Deine E-Mail-Adresse steht im Feld. Fehlt sie: eintragen \u2192 **Save** \u2192 5\u20138 Minuten warten, bis der Eintrag in **Activity** auf **Confirmed** steht.
+
+**Nur weiter, wenn alle drei stimmen.** Sonst: Tabelle *Falls etwas nicht klappt* unten.
+
+## Teil 3: Einstellungen und CyberArk-Import (15 Minuten, dann warten)
+
+1. **More \u25be \u203a Settings \u203a People, roles and rules** \u2192 Karte **Rules and thresholds** \u2192 **Rotation interval (days)** = `180`.
+2. Gleiche Seite, Karte **Rotation reminders:**
+   - **Team mailbox** = die Adresse des Team-Postfachs
+   - **Send all reminders to (test)** = deine eigene E-Mail-Adresse (genau **eine** Adresse)
+   - **Recipients** bleibt **Team mailbox only**
+3. Unten **Save settings**.
+4. In CyberArk den Download **vor dem Export** auf das Social-Media-Team eingrenzen und herunterladen. Ein Download ohne Eingrenzung ist bei der Zeilengrenze abgeschnitten und damit unvollst\u00e4ndig.
+5. Im Tool **More \u25be \u203a Import** \u2192 die Datei auf das Feld **Drop an export file here** ziehen. Im Fenster:
+   - **2 \u00b7 Which source tool is this?** **Source** = **New source\u2026**, **Name** = `CyberArk`, **It contains** = **Rotations**
+   - **3 \u00b7 Map the columns:** Die Zuordnung pr\u00fcfen. **Date format** bleibt bei der XLSX-Datei auf **Detect automatically**
+   - **4 \u00b7 Keep only rows where\u2026** \u2192 **Add condition:** `Team` **equals** \u2039Wert des Teams\u203a. Noch einmal **Add condition:** `Deleted` **is no / false / empty**
+   - **Preview:** Die Zeile \u201e\u2026 rows kept, \u2026 filtered out\u201c lesen und zwei, drei Zeilen mit `DaysUntilRotationDue` in der Datei vergleichen
+   - **Import \u2026 records**
+6. 5\u20138 Minuten warten.
+
+**Pr\u00fcfen:** Oben steht jetzt **Overview** mit den Konten. Dar\u00fcber der Hinweis \u201eReminders go to \u2039deine Adresse\u203a only (test)\u201c. Im Explorer hat `data\\state\\digest.json` einen gr\u00fcnen Haken und die Uhrzeit von eben.
+
+## Teil 4: W\u00f6chentlichen Flow erzeugen und testen (15 Minuten)
+
+1. Anaconda Prompt, im Installationsordner:
+   ```
+   python power-automate\\scripts\\prepare_flows.py rotation-reminder
+   ```
+   Das Skript zeigt den gespeicherten Ordner und die gespeicherte Vertraulichkeitsbezeichnung vom 09. und 11.12.; beide Male **Enter**.
+2. Power Automate \u2192 **Meine Flows** \u2192 **\u201eZZ Flow factory\u201c** \u2192 **Ausf\u00fchren** \u2192 ins Feld **definitionJson** klicken \u2192 **Strg+V** \u2192 **Flow ausf\u00fchren** \u2192 **Fertig**. Im Anaconda-Fenster **Enter**.
+3. **Meine Flows** \u2192 **\u201eApproval Desk - weekly rotation reminder\u201c** \u00f6ffnen \u2192 oben **Einschalten**. Das ist gefahrlos: Die Testadresse steht, und von selbst l\u00e4uft der Flow erst wieder am Montag um 8 Uhr.
+4. Oben **Testen** \u203a **Manuell** \u203a **Test** \u203a **Flow ausf\u00fchren**.
+5. Etwa 1 Minute warten \u2192 **Ausf\u00fchrungsverlauf:** Der Lauf ist gr\u00fcn. Den Schritt **E-Mail senden (V2)** ansehen.
+6. Posteingang pr\u00fcfen: eine Mail mit `[TEST]` im Betreff, darin die Zeile \u201eTest. Would go to: \u2026\u201c und die Tabelle der f\u00e4lligen Konten.
+
+**Pr\u00fcfen:** Die Mail ist wirklich **angekommen** (ein gr\u00fcner Lauf reicht nicht: am 11.12. war der Lauf gr\u00fcn und Exchange hat die Mail trotzdem abgewiesen). Im Posteingang liegt kein Unzustellbarkeitsbericht. In `data\\events` liegt eine neue Datei mit `power-automate` im Namen.
+
+## Teil 5 (freiwillig): \u201eSend reminder now\u201c testen (10 Minuten, dann warten)
+
+Dieser Flow ist neu und noch nie in der echten Umgebung gelaufen. Die Testadresse aus Teil 3 muss noch stehen.
+
+1. Anaconda Prompt, im Installationsordner:
+   ```
+   python power-automate\\scripts\\prepare_flows.py rotation-reminder-now
+   ```
+   Zweimal **Enter**, dann wie in Teil 4, Schritt 2 in die Fabrik einf\u00fcgen.
+2. **Meine Flows** \u2192 **\u201eApproval Desk - rotation reminder by hand\u201c** \u2192 **Einschalten**.
+3. Im Tool **More \u25be \u203a Settings \u203a People, roles and rules** \u2192 Karte **Escalation and reminders by hand** \u2192 **Send a reminder by hand** = **On** \u2192 **Save settings**. 5\u20138 Minuten warten, bis die \u00c4nderung in **Activity** auf **Confirmed** steht.
+4. **Overview** \u2192 ein Konto anklicken \u2192 im Panel rechts **Send reminder now** \u2192 **Send now**.
+5. Einige Minuten warten.
+
+**Pr\u00fcfen:** Im Posteingang liegt eine Mail mit `[TEST]`. Im Panel des Kontos steht unter **What was done** zuerst \u201eReminder asked for \u2026\u201c, danach die von Hand gesendete Erinnerung mit Empf\u00e4nger.
+
+Ist der Lauf rot: Foto der Meldung, Flow **Ausschalten**, im Tool **Send a reminder by hand** wieder auf **Off**. Der w\u00f6chentliche Flow h\u00e4ngt nicht davon ab.
+
+## Teil 6: Tests beenden (5 Minuten, dann warten)
+
+1. **More \u25be \u203a Settings \u203a People, roles and rules** \u2192 Karte **Rotation reminders** \u2192 Feld **Send all reminders to (test)** leeren \u2192 **Save settings**.
+2. 5\u20138 Minuten warten, bis der Hinweis \u201eReminders go to \u2026 only (test)\u201c auf der **Overview** verschwunden ist.
+3. Der w\u00f6chentliche Flow bleibt eingeschaltet. Ab jetzt gehen die Mails an das Team-Postfach.
+
+**Deine Entscheidung:** Der Flow l\u00e4uft von selbst erst am **Montag, 21.12.2026, 8 Uhr**. Das erste Konto ist um den 20.12. f\u00e4llig, die erste Mail k\u00e4me also erst zum F\u00e4lligkeitstag. Soll das Team schon diese Woche erinnert werden: nach Schritt 2 im Flow einmal **Ausf\u00fchren** klicken. Das ist dann eine echte Mail an das Team-Postfach.
+
+## Vor dem 21.12.
+
+- Alle im Team laden die neue `access-approvals.html`. Ein alter Stand schreibt die Datei f\u00fcr den Flow ohne Erinnerungsdaten; der Flow schickt dann nur eine Warnung.
+- Eine Person und einen Wochentag f\u00fcr den w\u00f6chentlichen CyberArk-Export festlegen. Ist der letzte Export \u00e4lter als 14 Tage, h\u00e4lt das Tool die Erinnerungen zur\u00fcck.
+- Im Flow unter **Besitzer** eine zweite Person eintragen, damit er bei Abwesenheit weiterl\u00e4uft.
+
+## Nicht am Montag
+
+- **Eskalation** (Mail an F\u00fchrungskraft und Teamleitung): Stufe 2 braucht Erinnerungen pro Person und das HR-Verzeichnis, also zuerst das OK des HR-Datenbesitzers. Anleitung: `rotation-escalation-flow.md`.
+- **Erinnerungen pro Person:** `EINRICHTEN.md`, Teil 3 und 4, nach dem SME-Termin.
+
+## Falls etwas nicht klappt
+
+| Was du siehst | Woran es liegt |
+|---|---|
+| Teil 1: Statt **Open** steht nur **Connect folder\u2026** | Edge hat den Ordner vergessen. **Connect folder\u2026** \u2192 den synchronisierten Ordner `data` w\u00e4hlen \u2192 Zugriff erlauben |
+| Teil 2: Eintr\u00e4ge stehen weiter auf **Awaiting confirmation**, `stamps` ist leer | Power Automate \u2192 **\u201eApproval Desk - identity stamp events\u201c** \u2192 **Ausf\u00fchrungsverlauf**. Kein Lauf: Der Flow ist aus oder sieht den Ordner nicht. Roter Lauf: Foto der Meldung |
+| Teil 2: Eintr\u00e4ge stehen auf **Invalid: no admin is set up yet** | In `stamps\\_bootstrap.json` steht eine andere E-Mail-Adresse als deine Anmeldung |
+| Teil 3: Nach 15 Minuten zeigt die **Overview** noch keine Konten | Power Automate \u2192 **\u201eApproval Desk - identity stamp imports\u201c** \u2192 **Ausf\u00fchrungsverlauf** ansehen, wie oben |
+| Teil 4: Die Fabrik meldet \u201eF\u00fcr den Flow fehlt eine Verbindung f\u00fcr die API \u2026\u201c | Power Automate \u2192 **Verbindungen** \u2192 **+ Neue Verbindung** \u2192 **Office 365 Outlook** \u2192 **Erstellen**. Dann Schritt 1 und 2 wiederholen |
+| Teil 4: Der neue Flow hei\u00dft \u201eZZ Automation probe - factory\u201c | Im Feld **Anzeigename** der Fabrik steht noch ein fester Text. Den Flow \u00f6ffnen \u2192 **Bearbeiten** \u2192 Namen oben \u00e4ndern. Die Korrektur der Fabrik steht in `FLOWS-AUS-DER-FABRIK.md` |
+| Teil 4: Der Lauf ist rot | Meist steht die Testadresse nicht oder ist noch nicht **Confirmed**, oder `digest.json` ist noch alt. Teil 3 *Pr\u00fcfen* wiederholen, dann noch einmal **Testen** |
+| Teil 4: Der Lauf ist gr\u00fcn, aber keine Mail kommt | Im Posteingang nach einem Unzustellbarkeitsbericht suchen (Fehler 550 5.7.1 hei\u00dft: Vertraulichkeitsbezeichnung fehlt). Foto davon |
 '''
 
 FILES['power-automate/TEST-ERINNERUNG.md'] = '''# Test: Kommen automatische Erinnerungs-Mails an?
