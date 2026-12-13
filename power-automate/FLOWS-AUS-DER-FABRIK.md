@@ -46,7 +46,7 @@ Kommt im Lauf der Fabrik „Für den Flow fehlt eine Verbindung für die API …
 2. `stamps/_bootstrap.json` mit den ersten Admins anlegen.
 3. Die zwei Stempel-Flows **einschalten**, dann den Ordner im Tool verbinden.
 4. Test nach `identity-stamp-flow.md` (*Test*). Erst danach Freigabe- und Erinnerungs-Flows einschalten und testen (`approval-flow.md`, `reminder-flow.md`, `rotation-reminder-flow.md`).
-5. **Rotations-Flow:** das Konto, unter dem er läuft, unter **Einstellungen › Workflows › Flow-Konten** (Flow accounts) im Tool eintragen. Sonst wird sein Versandprotokoll (`reminder_sent`) ignoriert. Das Team-Postfach steht in den Einstellungen; ist es leer, geht die Mail an die Team-Adressen.
+5. **Rotations-Flow:** das Konto, unter dem er läuft, im Tool unter **More ▾ › Settings › Workflows** in der Karte **Flow accounts** eintragen (Menüpfade Stand 13.12.2026). Sonst wird sein Versandprotokoll (`reminder_sent`) ignoriert. Das Team-Postfach steht unter **More ▾ › Settings › People, roles and rules › Rotation reminders**; ist es leer, geht die Mail an die Team-Adressen.
 
 ## Was im ersten echten Lauf zu prüfen ist
 
