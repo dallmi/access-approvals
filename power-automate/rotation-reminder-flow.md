@@ -92,7 +92,7 @@ Digest `mode` is `person`: `groups` holds one entry per recipient (sorted by e-m
 <p style="color:#7A7870">Data as of @{outputs('Digest')?['generatedAt']}.</p>
 ```
 
-A stage-1 digest has `groups` too, but its `mode` is `team`, so `Team_mode` is yes and this branch is never reached: the team mail (steps 12 to 19) goes out instead. The mails come from the flow owner's mailbox.
+A stage-1 digest has `groups` too, but its `mode` is `team`, so `Team_mode` is yes and this branch is never reached: the team mail (steps 12 to 19) goes out instead. The mails come from the mailbox of the Outlook connection, or from the sender set in `prepare_flows.py` (*From (Send as)*, optional; `ABSENDER.md`).
 
 ## Test switch
 

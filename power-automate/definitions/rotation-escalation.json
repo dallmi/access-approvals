@@ -204,6 +204,7 @@
                         "emailMessage/Body": "@{if(empty(items('Escalations')?['toName']), '', concat('<p>Hello ', items('Escalations')?['toName'], ',</p>'))}@{if(empty(items('Escalations')?['wouldGoTo']), '', concat('<p><b>Test.</b> Would go to: ', items('Escalations')?['wouldGoTo'], '</p>'))}<p>@{items('Escalations')?['intro']}</p>@{replace(replace(replace(body('Table_esc'), '<table>', '<table style=\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\">'), '<th>', '<th style=\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\">'), '<td>', '<td style=\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top\">')}<p style=\"color:#7A7870\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
                         "emailMessage/Importance": "Normal",
                         "emailMessage/Sensitivity": "__LABEL_ID__",
+                        "emailMessage/From": "__SEND_FROM__",
                         "emailMessage/Cc": "@if(empty(items('Escalations')?['cc']), null, join(items('Escalations')?['cc'], ';'))"
                       }
                     },

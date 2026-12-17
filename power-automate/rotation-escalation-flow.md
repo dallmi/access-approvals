@@ -17,6 +17,8 @@ python power-automate\scripts\prepare_flows.py rotation-escalation rotation-remi
 
 Both use the SharePoint and Office 365 Outlook connections the reminder flow already has. The account the flows run under must be listed under **Settings › Workflows › Flow accounts**, as for the reminder flow: otherwise their send log is ignored.
 
+Optional: send from a shared mailbox instead of the connection's own (`ABSENDER.md`).
+
 ## Escalation
 
 **Rules** (tool: **More › Settings › Escalation and reminders by hand**):

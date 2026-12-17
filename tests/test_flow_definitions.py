@@ -55,7 +55,7 @@ for path in sorted(DEFS.glob("*.json")):
     ok(text.isascii(), f"{n}: ASCII only")
     ok(isinstance(d["connectionReferences"], list) and all(set(r) == {"id", "source"} for r in d["connectionReferences"]),
        f"{n}: connection references as a list of id/source")
-    known = ({"__TEST_TO__", "__STOP_AT__"} if n == "test-mail" else {"__SITE_URL__", "__LIBRARY__", "__FOLDER__"}) | {"__LABEL_ID__"}
+    known = ({"__TEST_TO__", "__STOP_AT__"} if n == "test-mail" else {"__SITE_URL__", "__LIBRARY__", "__FOLDER__"}) | {"__LABEL_ID__", "__SEND_FROM__"}
     ok(set(re.findall(r"__[A-Z_]+__", text)) <= known, f"{n}: only known placeholders")
     defn = d["definition"]
     acts = walk_actions(defn["actions"], {})
@@ -187,6 +187,11 @@ all_mails = [(path.stem, a) for path in sorted(DEFS.glob("*.json"))
              if a.get("type") == "OpenApiConnection" and a["inputs"]["host"]["operationId"] == "SendEmailV2"]
 ok(len(all_mails) == 7 and all(a["inputs"]["parameters"].get("emailMessage/Sensitivity") == "__LABEL_ID__" for _, a in all_mails),
    "every mail (reminder, held, team, per person, escalation, by hand, test) carries the sensitivity label")
+# optional sender: the test flow and the three rotation flows, not the weekday reminder
+ok(sorted(n for n, a in all_mails if a["inputs"]["parameters"].get("emailMessage/From") == "__SEND_FROM__")
+   == ["rotation-escalation", "rotation-reminder", "rotation-reminder", "rotation-reminder", "rotation-reminder-now", "test-mail"]
+   and not any("emailMessage/From" in a["inputs"]["parameters"] for n, a in all_mails if n == "reminder"),
+   "sender placeholder in every mail of the test and rotation flows, not in the weekday reminder")
 ok(all(a["inputs"]["parameters"].get("emailMessage/Importance") == "Normal" for _, a in all_mails),
    "every mail is sent with Normal importance (the connector's default was Low)")
 ok(all("@{body('Table_" not in a["inputs"]["parameters"]["emailMessage/Body"]
@@ -242,17 +247,21 @@ for raw, want in cases:
 LABEL = "0a1b2c3d-0000-4000-8000-00000000abcd"
 vals = pf.values_for({"site": host + "/teams/X", "folder": '/Shared Documents/A "q"/B', "library": "Dokumente"})
 vals["__LABEL_ID__"] = LABEL
+vals["__SEND_FROM__"] = "shared@example.org"
 for path in sorted(DEFS.glob("*.json")):
     if path.stem == "test-mail":
         continue
     d = pf.fill(path.read_text(), vals)
     t = json.dumps(d)
     ok("__" not in t.replace("__ORG__", ""), f"{path.stem}: filled completely")
+    blank = json.dumps(pf.fill(path.read_text(), dict(vals, __SEND_FROM__="")))
+    ok("emailMessage/From" not in blank and blank.count("emailMessage/To") == t.count("emailMessage/To")
+       and t.count("shared@example.org") == t.count("emailMessage/From"), f"{path.stem}: no sender, no From field; everything else stays")
     ok('/Shared Documents/A \\"q\\"/B' in t, f"{path.stem}: quotes in a folder name stay valid JSON")
 import datetime as dt  # noqa: E402
 tv = pf.test_values("tester@example.org", dt.datetime(2026, 12, 11, 14, 7, 33, tzinfo=dt.timezone.utc))
 ok(tv == {"__TEST_TO__": "tester@example.org", "__STOP_AT__": "2026-12-11T17:07:00Z"}, "test flow stops 3 hours after preparing")
-t = json.dumps(pf.fill((DEFS / "test-mail.json").read_text(), dict(tv, __LABEL_ID__=LABEL)))
+t = json.dumps(pf.fill((DEFS / "test-mail.json").read_text(), dict(tv, __LABEL_ID__=LABEL, __SEND_FROM__="")))
 ok("__" not in t and "tester@example.org" in t and "ticks('2026-12-11T17:07:00Z')" in t, "test-mail: filled completely")
 
 for raw, want in [("https://c.sharepoint.com/teams/X/_layouts/15/listedit.aspx?List=%7B1A2B3C4D-0000-4000-8000-1234567890AB%7D", "1a2b3c4d-0000-4000-8000-1234567890ab"),
@@ -278,6 +287,7 @@ with tempfile.TemporaryDirectory() as d:
                     "Dokumente",  # a name is refused: the id is needed
                     host + "/teams/X/_layouts/15/listedit.aspx?List=%7B1A2B3C4D-0000-4000-8000-1234567890AB%7D",
                     "no id here", '"emailMessage/Sensitivity": "0A1B2C3D-0000-4000-8000-00000000ABCD",',
+                    "",  # no sender: as before
                     "", "w", "", "", "", ""])
     clips = []
     pf.ask = lambda prompt: next(answers)
@@ -290,6 +300,7 @@ with tempfile.TemporaryDirectory() as d:
        "settings kept on the machine")
     ok(saved["sensitivity_label"] == LABEL and LABEL in clips[-1] and sum(LABEL in c for c in clips) == 2,
        "label id read from a pasted code line, kept on the machine, filled into the mail flows")
+    ok(saved["mail_from"] == "" and not any("emailMessage/From" in c for c in clips), "no sender given: no From field in any flow")
     ok(all("__" not in c for c in clips) and json.loads(clips[0])["displayName"].endswith("events"), "clipboard holds filled JSON")
     ok(len(list(Path(d, "_diagnostics", "flows").glob("*.json"))) == 5, "filled copies written to _diagnostics/flows")
     answers2 = iter(["", ""])  # second run: keep saved settings, one flow (approval sends no mail: no label question)
@@ -302,7 +313,7 @@ with tempfile.TemporaryDirectory() as d:
 # the test flow by name: asks for an address, not for SharePoint; never part of "all flows"
 with tempfile.TemporaryDirectory() as d:
     asked, clips = [], []
-    seq = iter(["not an address", "tester@example.org", LABEL, ""])
+    seq = iter(["not an address", "tester@example.org", LABEL, "a@example.org;b@example.org", "shared@example.org", ""])
     pf.ask = lambda prompt: asked.append(prompt) or next(seq)
     pf.clipboard_set = lambda text: clips.append(text) or True
     with redirect_stdout(io.StringIO()):
@@ -310,13 +321,14 @@ with tempfile.TemporaryDirectory() as d:
     saved = json.loads(Path(d, "_diagnostics", "automation.local.json").read_text())
     ok(code == 0 and len(clips) == 1 and json.loads(clips[0])["displayName"].startswith("ZZ Test")
        and "tester@example.org" in clips[0] and "2026-12-11T12:00:00Z" in clips[0], "test flow by name, filled with address and stop time")
-    ok(not any("Adresse hier" in a for a in asked) and saved == {"test_email": "tester@example.org", "sensitivity_label": LABEL},
+    ok(not any("Adresse hier" in a for a in asked) and saved == {"test_email": "tester@example.org", "sensitivity_label": LABEL, "mail_from": "shared@example.org"},
        "test flow asks no SharePoint address; the address stays on the machine")
-    seq = iter(["", "", ""])
+    ok('"emailMessage/From":"shared@example.org"' in clips[0], "sender filled in; two addresses are refused")
+    seq = iter(["", "", "", ""])
     clips.clear()
     with redirect_stdout(io.StringIO()):
         pf.main(["test-mail"], root=d)
-    ok(len(clips) == 1, "saved test address reused")
+    ok(len(clips) == 1 and "shared@example.org" in clips[0], "saved test address and sender reused")
 ok("test-mail" not in dict(pf.FLOWS), "the test flow is not among all flows")
 
 # escalation of overdue rotations and the reminder by hand (asked for in the tool)
@@ -364,7 +376,7 @@ for name, d in (("rotation-escalation", esc), ("rotation-reminder-now", now_)):
     acts = walk_actions(d["definition"]["actions"], {})
     refs = set(re.findall(r"(?:outputs|body)\('([^']+)'\)", json.dumps(d["definition"]["actions"])))
     ok(refs <= set(acts), f"{name}: every action referred to exists: {sorted(refs - set(acts))}")
-    ok(set(re.findall(r"__[A-Z_]+__", json.dumps(d))) <= {"__SITE_URL__", "__FOLDER__", "__LIBRARY__", "__LABEL_ID__"}, f"{name}: only the known placeholders")
+    ok(set(re.findall(r"__[A-Z_]+__", json.dumps(d))) <= {"__SITE_URL__", "__FOLDER__", "__LIBRARY__", "__LABEL_ID__", "__SEND_FROM__"}, f"{name}: only the known placeholders")
 ok(not ({"rotation-escalation", "rotation-reminder-now"} & set(dict(pf.FLOWS))) and {"rotation-escalation", "rotation-reminder-now"} <= set(dict(pf.EXTRA_FLOWS)),
    "escalation and reminder by hand are prepared by name only")
 

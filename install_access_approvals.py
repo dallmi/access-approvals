@@ -9431,6 +9431,67 @@ FILES['fallback-lists/provision-lists.js'] = '''/*
 })();
 '''
 
+FILES['power-automate/ABSENDER.md'] = '''# Erinnerungen von einem gemeinsamen Postfach senden
+
+Stand: 17.12.2026. Gebaut, aber in der echten Umgebung noch nicht gelaufen. Gilt f\u00fcr den Test-Flow und die drei Rotations-Flows (w\u00f6chentliche Erinnerung, Eskalation, Erinnerung von Hand). Ohne Absender senden sie wie bisher aus dem Postfach der Outlook-Verbindung.
+
+**Ergebnis:** Der Empf\u00e4nger sieht \u201e\u2039Servicekonto\u203a im Auftrag von \u2039gemeinsames Postfach\u203a\u201c. Antworten gehen an das gemeinsame Postfach.
+
+**Dauer:** etwa 15 Minuten, sobald die Berechtigung da ist.
+
+## 1. Voraussetzungen (IT)
+
+- Das Servicekonto hat ein eigenes Postfach, und du kannst dich damit in Power Automate anmelden.
+- Das Servicekonto hat auf dem gemeinsamen Postfach das Recht **Send on Behalf** (`Set-Mailbox -GrantSendOnBehalfTo`). **Nicht zus\u00e4tzlich Send As:** Hat es beides, gilt Send As, und der Empf\u00e4nger sieht nur das gemeinsame Postfach.
+- Das gemeinsame Postfach ist nicht aus der Adressliste ausgeblendet. Sonst scheitert der Versand.
+
+## 2. Test-Flow mit Absender erzeugen
+
+1. Installer aktualisieren, dann in der Anaconda Prompt im Installationsordner:
+   ```
+   python power-automate\\scripts\\prepare_flows.py test-mail
+   ```
+2. Bei **Absender-Adresse** die Adresse des gemeinsamen Postfachs eingeben \u2192 **Enter**. Sie bleibt nur auf diesem Rechner. \u00c4ndern: beim n\u00e4chsten Start bei \u201eWeiter damit?\u201c **n** eingeben. Leer lassen = kein eigener Absender.
+3. Wie gewohnt in **\u201eZZ Flow factory\u201c** einf\u00fcgen und ausf\u00fchren. Der neue Flow ist ausgeschaltet.
+
+## 3. Outlook-Verbindung auf das Servicekonto stellen
+
+Die Fabrik nimmt immer die erste Outlook-Verbindung in deiner Liste, meist deine eigene. Deshalb in jedem neuen Flow pr\u00fcfen, **bevor** du ihn einschaltest:
+
+1. **Meine Flows** \u2192 den Flow \u2192 **Bearbeiten**.
+2. Den Mail-Schritt anklicken (Name beginnt mit **Send_**). Unten steht die Verbindung \u2192 **Verbindung \u00e4ndern**.
+3. Die Verbindung des Servicekontos w\u00e4hlen. Fehlt sie: **Neu hinzuf\u00fcgen** und mit dem Servicekonto anmelden.
+4. Die w\u00f6chentliche Erinnerung hat drei Mail-Schritte: `Send_held_mail`, `Send_team_mail`, `Send_group_mail`. Alle drei pr\u00fcfen.
+5. **Speichern**.
+
+Die **SharePoint**-Verbindung bleibt, wie sie ist. Das Versandprotokoll schreibt weiter dasselbe Konto, also bleibt auch der Eintrag unter **Flow accounts** im Tool gleich.
+
+## 4. Testen
+
+Den Test-Flow einschalten (`TEST-ERINNERUNG.md`, Schritte 3 bis 5) und pr\u00fcfen:
+
+- Die Mail **kommt an**. Ein gr\u00fcner Lauf allein reicht nicht.
+- Als Absender steht \u201e\u2039Servicekonto\u203a im Auftrag von \u2039gemeinsames Postfach\u203a\u201c.
+- **Antworten** tr\u00e4gt das gemeinsame Postfach ein.
+
+Erst danach die Rotations-Flows neu erzeugen, mit denselben Schritten 2 und 3:
+
+```
+python power-automate\\scripts\\prepare_flows.py rotation-reminder rotation-escalation rotation-reminder-now
+```
+
+Nur die Flows nennen, die ihr nutzt. Die Fabrik legt **neue** Flows an und \u00e4ndert keine vorhandenen: den alten Flow **ausschalten**, bevor der neue l\u00e4uft, sonst gehen die Mails doppelt raus.
+
+## Falls etwas nicht klappt
+
+| Was du siehst | Woran es liegt |
+|---|---|
+| Roter Mail-Schritt, Meldung mit **ErrorSendAsDenied** oder \u201enot allowed to send as\u201c | Das Recht fehlt, ist noch nicht aktiv (nach der Vergabe etwas warten) oder der Schritt nutzt noch die falsche Verbindung (Abschnitt 3) |
+| Der Empf\u00e4nger sieht nur das gemeinsame Postfach | Das Konto hat auch **Send As**. Die IT muss es entfernen |
+| Der Empf\u00e4nger sieht deinen Namen | Der Schritt nutzt noch deine Outlook-Verbindung (Abschnitt 3) |
+| *Unzustellbar*, \u201emust have a sensitivity label assigned\u201c | Das Servicekonto darf die Vertraulichkeitsbezeichnung vermutlich nicht verwenden. Mit der IT kl\u00e4ren. Der Bericht landet eventuell im Postfach des Servicekontos |
+'''
+
 FILES['power-automate/EINRICHTEN.md'] = '''# Einrichten: Daten-Ordner, Stempel, Tool
 
 Stand: 13.12.2026 (Men\u00fcpfade an das neue Tool angepasst: **Import**, **Activity** und **Settings** liegen im Men\u00fc **More \u25be**; Reihenfolge vom 11.12.2026). Die n\u00e4chsten Schritte nach Teil 1 als eine Anleitung: `MONTAG.md`. F\u00fcr den ersten echten Einsatz (Anwendungsfall 1: Erinnerungen zur Passwort-Rotation, `docs/use-cases/social-media-password-rotation.md`).
@@ -9595,6 +9656,8 @@ Statt jeden Flow nach den Anleitungen in diesem Ordner von Hand zu bauen, erzeug
 **Zwei weitere Flows nur bei Bedarf (seit 11.12.2026, noch nicht in der echten Umgebung gelaufen):** *Approval Desk - rotation escalation* (montags 8:30 Uhr eine zweite Mail zu \u00fcberf\u00e4lligen Passw\u00f6rtern an die F\u00fchrungskraft, sp\u00e4ter an die Teamleitung) und *Approval Desk - rotation reminder by hand* (verschickt eine Erinnerung, die im Tool mit \u201eSend reminder now\u201c ausgel\u00f6st wurde). Sie geh\u00f6ren nicht zu den f\u00fcnf Flows oben und werden nur mit Namen vorbereitet: `python power-automate\\scripts\\prepare_flows.py rotation-escalation rotation-reminder-now`. Regeln, Einschalten im Tool und Test: `rotation-escalation-flow.md`.
 
 **Erst ausprobieren, ob Erinnerungs-Mails \u00fcberhaupt ankommen?** Der Wegwerf-Flow aus `TEST-ERINNERUNG.md` braucht weder Daten-Ordner noch Tool, nur die Outlook-Verbindung.
+
+**Rotations-Mails von einem gemeinsamen Postfach senden?** Das Skript fragt nach einer Absender-Adresse; leer lassen = wie bisher. Berechtigung, Verbindung und Test: `ABSENDER.md`.
 
 Fachliche Regeln und was der Tool mit den Ergebnissen macht: `identity-stamp-flow.md`, `approval-flow.md`, `reminder-flow.md`, `rotation-reminder-flow.md`. Die Definitionen in `definitions/` entsprechen deren Bautabellen.
 
@@ -9798,7 +9861,7 @@ Ist der Test-Flow an und die Stoppzeit noch nicht vorbei, kommt nach dem **Speic
    ```
    python power-automate\\scripts\\prepare_flows.py test-mail
    ```
-2. Das Skript fragt einmal nach **deiner E-Mail-Adresse** (wie in Outlook oben rechts) und nach der **ID der Vertraulichkeitsbezeichnung** (Schritt 2a) \u2192 jeweils **Enter**. Beides bleibt nur auf diesem Rechner.
+2. Das Skript fragt einmal nach **deiner E-Mail-Adresse** (wie in Outlook oben rechts) und nach der **ID der Vertraulichkeitsbezeichnung** (Schritt 2a) \u2192 jeweils **Enter**. Danach nach einer **Absender-Adresse**: leer lassen + **Enter**, au\u00dfer du testest ein gemeinsames Postfach (`ABSENDER.md`). Alles bleibt nur auf diesem Rechner.
 3. Der Flow liegt in der Zwischenablage. In Power Automate: **\u201eZZ Flow factory\u201c** \u2192 **Ausf\u00fchren** \u2192 Feld **definitionJson** \u2192 **Strg+V** \u2192 **Flow ausf\u00fchren** \u2192 im Skript **Enter**.
 
 Das Skript nennt die **Stoppzeit**: 3 Stunden ab jetzt (in UTC, also eine Stunde fr\u00fcher als die Uhr bei dir). Danach schickt der Flow nichts mehr, auch wenn er an bleibt.
@@ -11300,6 +11363,7 @@ FILES['power-automate/definitions/rotation-escalation.json'] = '''{
                         "emailMessage/Body": "@{if(empty(items('Escalations')?['toName']), \'', concat('<p>Hello ', items('Escalations')?['toName'], ',</p>'))}@{if(empty(items('Escalations')?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', items('Escalations')?['wouldGoTo'], '</p>'))}<p>@{items('Escalations')?['intro']}</p>@{replace(replace(replace(body('Table_esc'), '<table>', '<table style=\\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\\">'), '<th>', '<th style=\\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\\">'), '<td>', '<td style=\\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top\\">')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
                         "emailMessage/Importance": "Normal",
                         "emailMessage/Sensitivity": "__LABEL_ID__",
+                        "emailMessage/From": "__SEND_FROM__",
                         "emailMessage/Cc": "@if(empty(items('Escalations')?['cc']), null, join(items('Escalations')?['cc'], ';'))"
                       }
                     },
@@ -11564,6 +11628,7 @@ FILES['power-automate/definitions/rotation-reminder-now.json'] = '''{
                 "emailMessage/Body": "@{if(empty(outputs('Event')?['payload']?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', replace(replace(replace(coalesce(outputs('Event')?['payload']?['wouldGoTo'], \''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '</p>'))}<p>@{replace(replace(replace(coalesce(outputs('Event')?['payload']?['requestedBy'], \''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;')} asks you to change @{if(equals(length(body('Now_all')), 1), 'this password', 'these passwords')} of the social-media accounts you look after in the vault.</p>@{if(empty(outputs('Event')?['payload']?['note']), \'', concat('<p>', replace(replace(replace(coalesce(outputs('Event')?['payload']?['note'], \''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '</p>'))}@{replace(replace(replace(body('Table_now'), '<table>', '<table style=\\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\\">'), '<th>', '<th style=\\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\\">'), '<td>', '<td style=\\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top\\">')}",
                 "emailMessage/Importance": "Normal",
                 "emailMessage/Sensitivity": "__LABEL_ID__",
+                "emailMessage/From": "__SEND_FROM__",
                 "emailMessage/Cc": "@if(empty(outputs('Event')?['payload']?['cc']), null, join(outputs('Event')?['payload']?['cc'], ';'))"
               }
             },
@@ -11851,7 +11916,8 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
                         "emailMessage/Subject": "@{outputs('R')?['team']?['subjectPrefix']}Password rotations due: @{length(body('Due'))} account(s)",
                         "emailMessage/Body": "@{if(empty(outputs('R')?['team']?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', outputs('R')?['team']?['wouldGoTo'], '</p>'))}<p>These social-media passwords are due within @{outputs('R')?['leadDays']} days or overdue. Please make sure they are changed in the vault. This reminder repeats every Monday until each password is rotated.</p>@{replace(replace(replace(body('Table_due'), '<table>', '<table style=\\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\\">'), '<th>', '<th style=\\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\\">'), '<td>', '<td style=\\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top\\">')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
                         "emailMessage/Importance": "Normal",
-                        "emailMessage/Sensitivity": "__LABEL_ID__"
+                        "emailMessage/Sensitivity": "__LABEL_ID__",
+                        "emailMessage/From": "__SEND_FROM__"
                       }
                     },
                     "runAfter": {
@@ -12027,6 +12093,7 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
                               "emailMessage/Body": "@{if(items('Groups')?['noRecipient'], \'', concat('<p>Hello ', items('Groups')?['toName'], ',</p>'))}@{if(empty(items('Groups')?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', items('Groups')?['wouldGoTo'], '</p>'))}<p>These passwords of social-media accounts you look after are due within @{outputs('R')?['leadDays']} days or overdue. Please change them in the vault. This reminder repeats every Monday until each password is rotated.</p>@{replace(replace(replace(body('Group_table'), '<table>', '<table style=\\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\\">'), '<th>', '<th style=\\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\\">'), '<td>', '<td style=\\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top\\">')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
                               "emailMessage/Importance": "Normal",
                               "emailMessage/Sensitivity": "__LABEL_ID__",
+                              "emailMessage/From": "__SEND_FROM__",
                               "emailMessage/Cc": "@if(empty(items('Groups')?['cc']), null, join(items('Groups')?['cc'], ';'))"
                             }
                           },
@@ -12144,7 +12211,8 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
                   "emailMessage/Subject": "@{outputs('R')?['team']?['subjectPrefix']}Rotation reminders held: exports older than @{outputs('R')?['maxImportAgeDays']} days",
                   "emailMessage/Body": "@{if(empty(outputs('R')?['team']?['wouldGoTo']), \'', concat('<p><b>Test.</b> Would go to: ', outputs('R')?['team']?['wouldGoTo'], '</p>'))}<p>No rotation reminders were sent this week: the newest export of at least one source feeding them is older than @{outputs('R')?['maxImportAgeDays']} days. Please import fresh exports in the tool; the reminders resume on the next Monday after that.</p>@{replace(replace(replace(body('Table_sources'), '<table>', '<table style=\\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\\">'), '<th>', '<th style=\\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\\">'), '<td>', '<td style=\\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top\\">')}<p style=\\"color:#7A7870\\">Data as of @{outputs('Digest')?['generatedAt']}.</p>",
                   "emailMessage/Importance": "Normal",
-                  "emailMessage/Sensitivity": "__LABEL_ID__"
+                  "emailMessage/Sensitivity": "__LABEL_ID__",
+                  "emailMessage/From": "__SEND_FROM__"
                 }
               },
               "runAfter": {
@@ -12408,7 +12476,8 @@ FILES['power-automate/definitions/test-mail.json'] = '''{
                     "emailMessage/Subject": "[TEST] Password rotations due: @{length(body('Due'))} account(s)",
                     "emailMessage/Body": "<p><b>Test of the automatic reminder mail.</b> Power Automate sent this on its own, run @{workflow()?['run']?['name']} at @{utcNow()} (UTC). It repeats every 5 minutes until __STOP_AT__ (UTC) and then stops by itself; turn it off sooner under My flows.</p><p>Demo data, no real accounts. Expected: 3 rows (days left -3, 10 and 30; the one without a safe shows 'No safe'), not the 31-day one and not the one without a date.</p>@{replace(replace(replace(body('Table_due'), '<table>', '<table style=\\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\\">'), '<th>', '<th style=\\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\\">'), '<td>', '<td style=\\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top\\">')}",
                     "emailMessage/Importance": "Normal",
-                    "emailMessage/Sensitivity": "__LABEL_ID__"
+                    "emailMessage/Sensitivity": "__LABEL_ID__",
+                    "emailMessage/From": "__SEND_FROM__"
                   }
                 },
                 "runAfter": {
@@ -12733,6 +12802,8 @@ python power-automate\\scripts\\prepare_flows.py rotation-escalation rotation-re
 
 Both use the SharePoint and Office 365 Outlook connections the reminder flow already has. The account the flows run under must be listed under **Settings \u203a Workflows \u203a Flow accounts**, as for the reminder flow: otherwise their send log is ignored.
 
+Optional: send from a shared mailbox instead of the connection's own (`ABSENDER.md`).
+
 ## Escalation
 
 **Rules** (tool: **More \u203a Settings \u203a Escalation and reminders by hand**):
@@ -12870,7 +12941,7 @@ Digest `mode` is `person`: `groups` holds one entry per recipient (sorted by e-m
 <p style="color:#7A7870">Data as of @{outputs('Digest')?['generatedAt']}.</p>
 ```
 
-A stage-1 digest has `groups` too, but its `mode` is `team`, so `Team_mode` is yes and this branch is never reached: the team mail (steps 12 to 19) goes out instead. The mails come from the flow owner's mailbox.
+A stage-1 digest has `groups` too, but its `mode` is `team`, so `Team_mode` is yes and this branch is never reached: the team mail (steps 12 to 19) goes out instead. The mails come from the mailbox of the Outlook connection, or from the sender set in `prepare_flows.py` (*From (Send as)*, optional; `ABSENDER.md`).
 
 ## Test switch
 
@@ -13000,7 +13071,17 @@ def fill(template_text, values):
     left = sorted(set(re.findall(r"__[A-Z_]+__", out)))
     if left:
         raise ValueError("placeholders not filled: " + ", ".join(left))
-    return json.loads(out)
+    return drop_empty_sender(json.loads(out))
+
+
+def drop_empty_sender(node):
+    """Without a sender the mail action must not carry the field at all: it then sends as before,
+    from the mailbox of the Outlook connection."""
+    if isinstance(node, dict):
+        return {k: drop_empty_sender(v) for k, v in node.items() if not (k == "emailMessage/From" and v == "")}
+    if isinstance(node, list):
+        return [drop_empty_sender(v) for v in node]
+    return node
 
 
 def values_for(settings):
@@ -13116,6 +13197,29 @@ def get_label(local_file):
     return label
 
 
+def get_sender(local_file):
+    """Optional sender of the rotation mails (a shared mailbox); "" = the mailbox of the Outlook connection."""
+    data = load_settings(local_file)
+    saved = data.get("mail_from")
+    if saved == "" or EMAIL.match(saved or ""):
+        print("   Gespeichert: Absender " + (saved or "ist das Postfach der Outlook-Verbindung (wie bisher)"))
+        if ask("   Weiter damit? [J/n]").lower() not in ("n", "nein"):
+            return saved
+    print("\\n   Sollen die Rotations-Mails von einem gemeinsamen Postfach kommen? Dann dessen Adresse eingeben.")
+    print("   Leer lassen + Enter: Absender ist wie bisher das Postfach der Outlook-Verbindung.")
+    print("   Das Konto der Outlook-Verbindung braucht dafuer das Recht 'Send on Behalf' auf dem Postfach,")
+    print("   siehe power-automate\\\\ABSENDER.md.")
+    while True:
+        sender = ask("   Absender-Adresse (oder leer):")
+        if not sender or EMAIL.match(sender):
+            break
+        print("   Das ist keine gueltige E-Mail-Adresse (genau eine Adresse).")
+    data["mail_from"] = sender
+    local_file.parent.mkdir(exist_ok=True)
+    local_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return sender
+
+
 def main(argv=None, root=None, now=None):
     root = Path(root or ROOT)
     wanted = [a for a in (argv if argv is not None else sys.argv[1:]) if not a.startswith("-")]
@@ -13135,6 +13239,8 @@ def main(argv=None, root=None, now=None):
         print(f"   Der Test-Flow schickt bis {values['__STOP_AT__']} (UTC, also {STOP_HOURS} Stunden ab jetzt) Mails, danach nichts mehr.")
     if any("__LABEL_ID__" in (DEFINITIONS / f"{k}.json").read_text(encoding="utf-8") for k, _ in flows):
         values["__LABEL_ID__"] = get_label(local_file)
+    if any("__SEND_FROM__" in (DEFINITIONS / f"{k}.json").read_text(encoding="utf-8") for k, _ in flows):
+        values["__SEND_FROM__"] = get_sender(local_file)
     out_dir = diag / "flows"
     out_dir.mkdir(parents=True, exist_ok=True)
     for i, (key, title) in enumerate(flows, 1):
@@ -13153,6 +13259,9 @@ def main(argv=None, root=None, now=None):
             if c != "w":
                 break
     print("\\nFertig. Die neuen Flows stehen unter 'Meine Flows', ausgeschaltet.")
+    if values.get("__SEND_FROM__"):
+        print(f"Absender {values['__SEND_FROM__']}: vor dem Einschalten in jedem Mail-Schritt die Outlook-Verbindung")
+        print("pruefen (Schritt 3 in power-automate\\\\ABSENDER.md).")
     if any(k in dict(TEST_FLOWS) for k, _ in flows):
         print("Test-Flow: jetzt weiter mit Schritt 3 in power-automate\\\\TEST-ERINNERUNG.md (Einschalten).")
     if any(k not in dict(TEST_FLOWS) for k, _ in flows):

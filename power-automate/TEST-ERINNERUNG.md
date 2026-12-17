@@ -30,7 +30,7 @@ Ist der Test-Flow an und die Stoppzeit noch nicht vorbei, kommt nach dem **Speic
    ```
    python power-automate\scripts\prepare_flows.py test-mail
    ```
-2. Das Skript fragt einmal nach **deiner E-Mail-Adresse** (wie in Outlook oben rechts) und nach der **ID der Vertraulichkeitsbezeichnung** (Schritt 2a) → jeweils **Enter**. Beides bleibt nur auf diesem Rechner.
+2. Das Skript fragt einmal nach **deiner E-Mail-Adresse** (wie in Outlook oben rechts) und nach der **ID der Vertraulichkeitsbezeichnung** (Schritt 2a) → jeweils **Enter**. Danach nach einer **Absender-Adresse**: leer lassen + **Enter**, außer du testest ein gemeinsames Postfach (`ABSENDER.md`). Alles bleibt nur auf diesem Rechner.
 3. Der Flow liegt in der Zwischenablage. In Power Automate: **„ZZ Flow factory“** → **Ausführen** → Feld **definitionJson** → **Strg+V** → **Flow ausführen** → im Skript **Enter**.
 
 Das Skript nennt die **Stoppzeit**: 3 Stunden ab jetzt (in UTC, also eine Stunde früher als die Uhr bei dir). Danach schickt der Flow nichts mehr, auch wenn er an bleibt.

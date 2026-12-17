@@ -30,6 +30,9 @@ ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
 # rejects them after the run succeeded (550 5.7.1, seen 2026-12-11). The label id is the tenant's,
 # so it stays a placeholder that prepare_flows.py fills on the work machine.
 SENSITIVITY = "__LABEL_ID__"
+# Optional sender of the rotation mails ("From (Send as)"), e.g. a shared mailbox. The address is
+# the team's, so it is a placeholder too; prepare_flows.py drops the field when no sender is set.
+SENDER = "__SEND_FROM__"
 
 # Tables from "Create HTML table" come without any styling, so the columns run together in
 # Outlook. Design system for tables: black rule above, below the header and at the bottom,
@@ -47,13 +50,15 @@ def styled_table(action):
     return "@{" + expr + "}"
 
 
-def send_mail(to, subject, body, run_after, cc=None):
+def send_mail(to, subject, body, run_after, cc=None, sender=SENDER):
     """Outlook Send an email (V2). Every table in the body is styled. Importance is set because the
     connector sends with Low importance when it is left out (seen 2026-12-11); the sensitivity
-    label because unlabelled mails are rejected."""
+    label because unlabelled mails are rejected. sender=None: always from the connection's own mailbox."""
     body = re.sub(r"@\{body\('((?:Table_|Group_table)[A-Za-z_]*)'\)\}", lambda m: styled_table(m.group(1)), body)
     params = {"emailMessage/To": to, "emailMessage/Subject": subject, "emailMessage/Body": body,
               "emailMessage/Importance": "Normal", "emailMessage/Sensitivity": SENSITIVITY}
+    if sender is not None:
+        params["emailMessage/From"] = sender
     if cc is not None:
         params["emailMessage/Cc"] = cc
     return conn("shared_office365", "SendEmailV2", params, run_after)
@@ -271,7 +276,7 @@ def reminder():
         "Table_access": {"type": "Table", "runAfter": after("Table_requests"),
                          "inputs": {"from": "@body('ExpiringAccess')", "format": "HTML"}},
         "Send_an_email": send_mail("@{join(outputs('Digest')?['teamEmails'], ';')}",
-                                   "Access Approvals - what needs attention today", body, after("Table_access")),
+                                   "Access Approvals - what needs attention today", body, after("Table_access"), sender=None),
     }
     total = ("@add(add(length(body('UrgentRotations')), length(body('OldRequests'))), "
              "length(body('ExpiringAccess')))")

@@ -16,6 +16,8 @@ Statt jeden Flow nach den Anleitungen in diesem Ordner von Hand zu bauen, erzeug
 
 **Erst ausprobieren, ob Erinnerungs-Mails überhaupt ankommen?** Der Wegwerf-Flow aus `TEST-ERINNERUNG.md` braucht weder Daten-Ordner noch Tool, nur die Outlook-Verbindung.
 
+**Rotations-Mails von einem gemeinsamen Postfach senden?** Das Skript fragt nach einer Absender-Adresse; leer lassen = wie bisher. Berechtigung, Verbindung und Test: `ABSENDER.md`.
+
 Fachliche Regeln und was der Tool mit den Ergebnissen macht: `identity-stamp-flow.md`, `approval-flow.md`, `reminder-flow.md`, `rotation-reminder-flow.md`. Die Definitionen in `definitions/` entsprechen deren Bautabellen.
 
 ## Einmal vorher (etwa 15 Minuten)

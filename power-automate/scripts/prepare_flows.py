@@ -104,7 +104,17 @@ def fill(template_text, values):
     left = sorted(set(re.findall(r"__[A-Z_]+__", out)))
     if left:
         raise ValueError("placeholders not filled: " + ", ".join(left))
-    return json.loads(out)
+    return drop_empty_sender(json.loads(out))
+
+
+def drop_empty_sender(node):
+    """Without a sender the mail action must not carry the field at all: it then sends as before,
+    from the mailbox of the Outlook connection."""
+    if isinstance(node, dict):
+        return {k: drop_empty_sender(v) for k, v in node.items() if not (k == "emailMessage/From" and v == "")}
+    if isinstance(node, list):
+        return [drop_empty_sender(v) for v in node]
+    return node
 
 
 def values_for(settings):
@@ -220,6 +230,29 @@ def get_label(local_file):
     return label
 
 
+def get_sender(local_file):
+    """Optional sender of the rotation mails (a shared mailbox); "" = the mailbox of the Outlook connection."""
+    data = load_settings(local_file)
+    saved = data.get("mail_from")
+    if saved == "" or EMAIL.match(saved or ""):
+        print("   Gespeichert: Absender " + (saved or "ist das Postfach der Outlook-Verbindung (wie bisher)"))
+        if ask("   Weiter damit? [J/n]").lower() not in ("n", "nein"):
+            return saved
+    print("\n   Sollen die Rotations-Mails von einem gemeinsamen Postfach kommen? Dann dessen Adresse eingeben.")
+    print("   Leer lassen + Enter: Absender ist wie bisher das Postfach der Outlook-Verbindung.")
+    print("   Das Konto der Outlook-Verbindung braucht dafuer das Recht 'Send on Behalf' auf dem Postfach,")
+    print("   siehe power-automate\\ABSENDER.md.")
+    while True:
+        sender = ask("   Absender-Adresse (oder leer):")
+        if not sender or EMAIL.match(sender):
+            break
+        print("   Das ist keine gueltige E-Mail-Adresse (genau eine Adresse).")
+    data["mail_from"] = sender
+    local_file.parent.mkdir(exist_ok=True)
+    local_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return sender
+
+
 def main(argv=None, root=None, now=None):
     root = Path(root or ROOT)
     wanted = [a for a in (argv if argv is not None else sys.argv[1:]) if not a.startswith("-")]
@@ -239,6 +272,8 @@ def main(argv=None, root=None, now=None):
         print(f"   Der Test-Flow schickt bis {values['__STOP_AT__']} (UTC, also {STOP_HOURS} Stunden ab jetzt) Mails, danach nichts mehr.")
     if any("__LABEL_ID__" in (DEFINITIONS / f"{k}.json").read_text(encoding="utf-8") for k, _ in flows):
         values["__LABEL_ID__"] = get_label(local_file)
+    if any("__SEND_FROM__" in (DEFINITIONS / f"{k}.json").read_text(encoding="utf-8") for k, _ in flows):
+        values["__SEND_FROM__"] = get_sender(local_file)
     out_dir = diag / "flows"
     out_dir.mkdir(parents=True, exist_ok=True)
     for i, (key, title) in enumerate(flows, 1):
@@ -257,6 +292,9 @@ def main(argv=None, root=None, now=None):
             if c != "w":
                 break
     print("\nFertig. Die neuen Flows stehen unter 'Meine Flows', ausgeschaltet.")
+    if values.get("__SEND_FROM__"):
+        print(f"Absender {values['__SEND_FROM__']}: vor dem Einschalten in jedem Mail-Schritt die Outlook-Verbindung")
+        print("pruefen (Schritt 3 in power-automate\\ABSENDER.md).")
     if any(k in dict(TEST_FLOWS) for k, _ in flows):
         print("Test-Flow: jetzt weiter mit Schritt 3 in power-automate\\TEST-ERINNERUNG.md (Einschalten).")
     if any(k not in dict(TEST_FLOWS) for k, _ in flows):

@@ -176,6 +176,7 @@
                 "emailMessage/Body": "@{if(empty(outputs('Event')?['payload']?['wouldGoTo']), '', concat('<p><b>Test.</b> Would go to: ', replace(replace(replace(coalesce(outputs('Event')?['payload']?['wouldGoTo'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '</p>'))}<p>@{replace(replace(replace(coalesce(outputs('Event')?['payload']?['requestedBy'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;')} asks you to change @{if(equals(length(body('Now_all')), 1), 'this password', 'these passwords')} of the social-media accounts you look after in the vault.</p>@{if(empty(outputs('Event')?['payload']?['note']), '', concat('<p>', replace(replace(replace(coalesce(outputs('Event')?['payload']?['note'], ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '</p>'))}@{replace(replace(replace(body('Table_now'), '<table>', '<table style=\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\">'), '<th>', '<th style=\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\">'), '<td>', '<td style=\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;white-space:nowrap;vertical-align:top\">')}",
                 "emailMessage/Importance": "Normal",
                 "emailMessage/Sensitivity": "__LABEL_ID__",
+                "emailMessage/From": "__SEND_FROM__",
                 "emailMessage/Cc": "@if(empty(outputs('Event')?['payload']?['cc']), null, join(outputs('Event')?['payload']?['cc'], ';'))"
               }
             },
