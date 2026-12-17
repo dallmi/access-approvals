@@ -55,7 +55,8 @@ for path in sorted(DEFS.glob("*.json")):
     ok(text.isascii(), f"{n}: ASCII only")
     ok(isinstance(d["connectionReferences"], list) and all(set(r) == {"id", "source"} for r in d["connectionReferences"]),
        f"{n}: connection references as a list of id/source")
-    known = ({"__TEST_TO__", "__STOP_AT__"} if n == "test-mail" else {"__SITE_URL__", "__LIBRARY__", "__FOLDER__"}) | {"__LABEL_ID__", "__SEND_FROM__"}
+    known = ({"__TEST_TO__", "__STOP_AT__"} if n == "test-mail" else
+             {"__TEST_TO__", "__EXPORT_SITE__", "__EXPORT_LIBRARY__", "__EXPORT_FOLDER__", "__RUN_SCRIPT__"} if n == "test-export" else {"__SITE_URL__", "__LIBRARY__", "__FOLDER__"}) | {"__LABEL_ID__", "__SEND_FROM__"}
     ok(set(re.findall(r"__[A-Z_]+__", text)) <= known, f"{n}: only known placeholders")
     defn = d["definition"]
     acts = walk_actions(defn["actions"], {})
@@ -185,17 +186,17 @@ ok(gm.get("emailMessage/Sensitivity") == "__LABEL_ID__", "person mail carries th
 all_mails = [(path.stem, a) for path in sorted(DEFS.glob("*.json"))
              for a in walk_actions(json.loads(path.read_text())["definition"]["actions"], {}).values()
              if a.get("type") == "OpenApiConnection" and a["inputs"]["host"]["operationId"] == "SendEmailV2"]
-ok(len(all_mails) == 7 and all(a["inputs"]["parameters"].get("emailMessage/Sensitivity") == "__LABEL_ID__" for _, a in all_mails),
-   "every mail (reminder, held, team, per person, escalation, by hand, test) carries the sensitivity label")
+ok(len(all_mails) == 9 and all(a["inputs"]["parameters"].get("emailMessage/Sensitivity") == "__LABEL_ID__" for _, a in all_mails),
+   "every mail (reminder, held, team, per person, escalation, by hand, both tests) carries the sensitivity label")
 # optional sender: the test flow and the three rotation flows, not the weekday reminder
 ok(sorted(n for n, a in all_mails if a["inputs"]["parameters"].get("emailMessage/From") == "__SEND_FROM__")
    == ["rotation-escalation", "rotation-reminder", "rotation-reminder", "rotation-reminder", "rotation-reminder-now", "test-mail"]
-   and not any("emailMessage/From" in a["inputs"]["parameters"] for n, a in all_mails if n == "reminder"),
+   and not any("emailMessage/From" in a["inputs"]["parameters"] for n, a in all_mails if n in ("reminder", "test-export")),
    "sender placeholder in every mail of the test and rotation flows, not in the weekday reminder")
 ok(all(a["inputs"]["parameters"].get("emailMessage/Importance") == "Normal" for _, a in all_mails),
    "every mail is sent with Normal importance (the connector's default was Low)")
 ok(all("@{body('Table_" not in a["inputs"]["parameters"]["emailMessage/Body"]
-       and "<td style=" in a["inputs"]["parameters"]["emailMessage/Body"] for _, a in all_mails),
+       and "<td style=" in a["inputs"]["parameters"]["emailMessage/Body"] for n, a in all_mails if n != "test-export"),
    "every table in a mail is styled (rules, padding)")
 
 # throwaway test flow (power-automate/TEST-ERINNERUNG.md): schedule + Outlook + the same due branch
@@ -249,7 +250,7 @@ vals = pf.values_for({"site": host + "/teams/X", "folder": '/Shared Documents/A 
 vals["__LABEL_ID__"] = LABEL
 vals["__SEND_FROM__"] = "shared@example.org"
 for path in sorted(DEFS.glob("*.json")):
-    if path.stem == "test-mail":
+    if path.stem in ("test-mail", "test-export"):
         continue
     d = pf.fill(path.read_text(), vals)
     t = json.dumps(d)
@@ -329,7 +330,38 @@ with tempfile.TemporaryDirectory() as d:
     with redirect_stdout(io.StringIO()):
         pf.main(["test-mail"], root=d)
     ok(len(clips) == 1 and "shared@example.org" in clips[0], "saved test address and sender reused")
-ok("test-mail" not in dict(pf.FLOWS), "the test flow is not among all flows")
+ok(not {"test-mail", "test-export"} & set(dict(pf.FLOWS)), "the test flows are not among all flows")
+
+# test: read a new export. The script and the library come from the code view of an action picked by hand
+XL = "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness"
+def code_view(op="RunScriptProd", api=XL, **params):
+    return json.dumps({"type": "OpenApiConnection", "inputs": {"host": {"apiId": api, "connection": "x", "operationId": op}, "parameters": params}}, indent=2)
+picked = dict(source="sites/contoso.sharepoint.com,1,2", drive="b!drive", file="01PROBE", scriptId="ms-officescript%3A%2F%2Fx")
+run_, why = pf.parse_run_script("\ufeff" + code_view(**picked))
+ok(why == "" and run_ == {"operation": "RunScriptProd", "parameters": {k: picked[k] for k in ("source", "drive", "scriptId")}}, "run script read from the code view, without the probe's own file")
+for raw, word in [("nonsense", "Codeansicht"), (code_view(op="GetItems", **picked), "falsche Aktion"), (code_view(**dict(picked, scriptId="")), "scriptId"),
+                  (code_view(**dict(picked, source="me")), "OneDrive"), (code_view(op="RunScriptProdV2", **picked), "scriptSource")]:
+    got, why = pf.parse_run_script(raw)
+    ok(got is None and word in why, "run script refused: " + word)
+with tempfile.TemporaryDirectory() as d:
+    clips, views = [], iter(["not a code view", code_view(**picked)])
+    seq = iter([host + "/teams/X/Shared%20Documents/Exports", "1a2b3c4d-0000-4000-8000-1234567890ab", "", "", "tester@example.org", LABEL, ""])
+    pf.ask = lambda prompt: next(seq)
+    pf.clipboard_get = lambda: next(views)
+    pf.clipboard_set = lambda text: clips.append(text) or True
+    with redirect_stdout(io.StringIO()) as printed:
+        code = pf.main(["test-export"], root=d)
+    te = json.loads(clips[0])
+    tacts = walk_actions(te["definition"]["actions"], {})
+    rd = tacts["Read_export"]["inputs"]
+    ok(code == 0 and "__" not in clips[0] and rd["host"]["operationId"] == "RunScriptProd"
+       and rd["parameters"] == dict(run_["parameters"], file="@triggerOutputs()?['body/{Identifier}']"), "test-export: picked script, file from the trigger")
+    trig = list(te["definition"]["triggers"].values())[0]["inputs"]
+    ok(trig["host"]["operationId"] == "GetOnNewFileItems" and trig["parameters"] == {"dataset": host + "/teams/X", "table": "1a2b3c4d-0000-4000-8000-1234567890ab",
+       "folderPath": "/Shared Documents/Exports"}, "test-export: starts on new files of the exports folder only")
+    ok(tacts["Send_error_mail"]["runAfter"] == {"Read_export": ["Failed", "TimedOut"]} and tacts["Send_result_mail"]["runAfter"] == {"Read_export": ["Succeeded"]}, "test-export: one mail either way")
+    ok({a["inputs"]["parameters"]["emailMessage/To"] for k, a in tacts.items() if k.startswith("Send_")} == {"tester@example.org"}, "test-export mails the tester only")
+    ok("Stunden ab jetzt" not in printed.getvalue() and "flows" not in json.loads(Path(d, "_diagnostics", "automation.local.json").read_text()), "test-export asks nothing about the tool's data folder")
 
 # escalation of overdue rotations and the reminder by hand (asked for in the tool)
 def event_files(actions_scope):

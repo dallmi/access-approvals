@@ -652,6 +652,36 @@ def test_mail():
     return flow("ZZ Test - reminder mail every 5 minutes", ["shared_office365"], trigger, actions)
 
 
+# ------------------------------------------------------------------ test: read a new export
+def test_export():
+    """Throwaway flow: a new .xlsx in the exports folder is read by the Office Script
+    office-scripts/read-export.ts, and the counts go to the tester. It shows whether a team can
+    drop exports into a folder instead of importing them in the tool. prepare_flows.py takes the
+    ids of the script and the library from the code view of an action picked by hand: they are
+    Power Automate's own (same way as in another project, where it ran in the real environment)."""
+    name = "triggerOutputs()?['body/{FilenameWithExtension}']"
+    trigger = sp_file_trigger("GetOnNewFileItems", "")
+    trigger["inputs"]["parameters"] = {"dataset": "__EXPORT_SITE__", "table": "__EXPORT_LIBRARY__",
+                                       "folderPath": "__EXPORT_FOLDER__"}
+    R = "body('Read_export')?['result']?['{0}']".format
+    read = {
+        "Read_export": conn("shared_excelonlinebusiness", "__RUN_SCRIPT__",
+                            {"file": "@triggerOutputs()?['body/{Identifier}']"}),
+        "Send_result_mail": send_mail("__TEST_TO__",
+            "[TEST] Export read: @{" + R("kind") + "}, @{" + R("kept") + "} usable rows@{if(equals(" + R("ok") + ", true), '', ' - PLEASE CHECK')}",
+            "<p><b>Test: a new file in the exports folder was read.</b></p><p>File: @{" + name + "}</p>"
+            "<p>@{join(" + R("lines") + ", '<br>')}</p><p>Counts only. Nothing was imported and no reminder was sent.</p>",
+            after("Read_export"), sender=None),
+        "Send_error_mail": send_mail("__TEST_TO__", "[TEST] Export could not be read",
+            "<p><b>Test: a new file arrived, but the script could not read it.</b></p><p>File: @{" + name + "}</p>"
+            "<p>Open the run in Power Automate: the red step Read_export holds the message.</p>",
+            {"Read_export": ["Failed", "TimedOut"]}, sender=None),
+    }
+    actions = {"Is_xlsx": condition("@endsWith(toLower(" + name + "), '.xlsx')", read, {}, {})}
+    return flow("ZZ Test - read a new export", ["shared_sharepointonline", "shared_excelonlinebusiness", "shared_office365"],
+                {"When_an_export_arrives": trigger}, actions)
+
+
 def render():
     return {
         "identity-stamp-events": identity_stamp("events"),
@@ -662,6 +692,7 @@ def render():
         "rotation-escalation": rotation_escalation(),
         "rotation-reminder-now": rotation_reminder_now(),
         "test-mail": test_mail(),
+        "test-export": test_export(),
     }
 
 

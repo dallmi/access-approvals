@@ -10,6 +10,7 @@ Run in the Anaconda Prompt, from anywhere:
   python <install folder>\\power-automate\\scripts\\prepare_flows.py            all flows
   python <install folder>\\power-automate\\scripts\\prepare_flows.py approval   only these
   python <install folder>\\power-automate\\scripts\\prepare_flows.py test-mail  the throwaway test flow
+  python <install folder>\\power-automate\\scripts\\prepare_flows.py test-export  test: read a new export
 
 The answers are kept only on this machine, in _diagnostics\\automation.local.json.
 The filled definitions are also written to _diagnostics\\flows\\ for reference.
@@ -41,10 +42,12 @@ EXTRA_FLOWS = [
     ("rotation-escalation", "Passwort-Rotation: Eskalation ueberfaelliger Passwoerter (Montag 8:30 Uhr)"),
     ("rotation-reminder-now", "Passwort-Rotation: Erinnerung von Hand aus dem Tool"),
 ]
-# Only by name, never in "all flows": a throwaway flow that mails the tester every 5 minutes
-# until STOP_HOURS after it was prepared (power-automate/TEST-ERINNERUNG.md).
+# Only by name, never in "all flows": throwaway flows that mail only the tester. test-mail every
+# 5 minutes until STOP_HOURS after it was prepared (power-automate/TEST-ERINNERUNG.md); test-export
+# for every new .xlsx in the exports folder (power-automate/TEST-EXPORT-ORDNER.md).
 TEST_FLOWS = [
     ("test-mail", "Test: Erinnerungs-Mail alle 5 Minuten (Wegwerf-Flow)"),
+    ("test-export", "Test: neuen Export im SharePoint-Ordner lesen (Wegwerf-Flow)"),
 ]
 STOP_HOURS = 3
 EMAIL = re.compile(r"^[^@\s;,]+@[^@\s;,]+\.[^@\s;,]+$")
@@ -94,11 +97,52 @@ def library_id(raw):
     return (m.group(1) if m.re is not GUID else m.group(0)).lower()
 
 
+# ------------------------------------------------------------------ the action that runs the Office Script
+RUN_SCRIPT = "__RUN_SCRIPT__"
+
+
+def parse_run_script(raw):
+    """Operation and fixed parameters from the code view of an Excel action "Skript ausfuehren".
+    Returns (result, "") or (None, what is wrong)."""
+    try:
+        inputs = json.loads(raw.strip().lstrip("\ufeff"))["inputs"]
+        host, params = inputs["host"], inputs["parameters"]
+        operation, api = host["operationId"], host["apiId"]
+    except (ValueError, KeyError, TypeError):
+        return None, "Das ist nicht die Codeansicht einer Aktion. Aktion anklicken, Reiter 'Codeansicht', alles kopieren."
+    if not api.endswith("/shared_excelonlinebusiness") or operation not in ("RunScriptProd", "RunScriptProdV2"):
+        return None, f"Das ist die falsche Aktion ({operation}). Gebraucht wird Excel Online (Business), 'Skript ausfuehren'."
+    needed = ["source", "drive", "scriptId"] + (["scriptSource", "scriptDrive"] if operation == "RunScriptProdV2" else [])
+    missing = [k for k in needed if not params.get(k)]
+    if missing:
+        return None, "In der Aktion fehlt noch eine Auswahl: " + ", ".join(missing) + "."
+    if params["source"] == "me":
+        return None, "Als Speicherort ist OneDrive gewaehlt. Es muss die SharePoint-Seite mit dem Export-Ordner sein."
+    return {"operation": operation, "parameters": {k: params[k] for k in needed}}, ""
+
+
+def use_run_script(node, run):
+    """Put the picked script and library into every action marked __RUN_SCRIPT__; its own file stays."""
+    if isinstance(node, list):
+        return [use_run_script(v, run) for v in node]
+    if not isinstance(node, dict):
+        return node
+    node = {k: use_run_script(v, run) for k, v in node.items()}
+    if isinstance(node.get("host"), dict) and node["host"].get("operationId") == RUN_SCRIPT:
+        node["host"]["operationId"] = run["operation"]
+        node["parameters"] = {**run["parameters"], **node["parameters"]}
+    return node
+
+
 # ------------------------------------------------------------------ filling the definitions
 def fill(template_text, values):
     """Replace the placeholders. Values are inserted as JSON string content, so quotes or
     backslashes in a folder name cannot break the definition."""
     out = template_text
+    values = dict(values)
+    run = values.pop(RUN_SCRIPT, None)
+    if run:
+        out = json.dumps(use_run_script(json.loads(out), run))
     for key, val in values.items():
         out = out.replace(key, json.dumps(val)[1:-1])
     left = sorted(set(re.findall(r"__[A-Z_]+__", out)))
@@ -133,6 +177,16 @@ def ask(prompt):
     return input(prompt + " ").strip()
 
 
+def clipboard_get():
+    """The clipboard as text: a code view has many lines, pasted into the window each would count as an answer."""
+    command = (["powershell", "-NoProfile", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw"]
+               if os.name == "nt" else ["pbpaste"])
+    try:
+        return subprocess.run(command, capture_output=True, check=True).stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+
+
 def clipboard_set(text):
     try:
         if os.name == "nt":
@@ -154,15 +208,21 @@ def load_settings(local_file):
         return {}
 
 
-def get_settings(local_file):
+def get_settings(local_file, key="flows"):
+    """Site, folder and library id of the tool's data folder (key "flows") or of the exports folder ("exports")."""
     data = load_settings(local_file)
-    flows = data.get("flows") or {}
+    flows = data.get(key) or {}
+    name = "Daten-Ordner" if key == "flows" else "Export-Ordner"
     if flows.get("site") and flows.get("folder") and GUID.fullmatch(flows.get("library") or ""):
-        print(f"   Gespeichert: Daten-Ordner {flows['folder']}, Bibliothek-ID {flows['library']}")
+        print(f"   Gespeichert: {name} {flows['folder']}, Bibliothek-ID {flows['library']}")
         if ask("   Weiter damit? [J/n]").lower() not in ("n", "nein"):
             return flows
-    print("\n   Oeffne in Edge den Daten-Ordner des Tools in SharePoint (der Ordner, in dem")
-    print("   events, imports, stamps und state liegen) und kopiere die Adresse aus der Adresszeile.")
+    if key == "flows":
+        print("\n   Oeffne in Edge den Daten-Ordner des Tools in SharePoint (der Ordner, in dem")
+        print("   events, imports, stamps und state liegen) und kopiere die Adresse aus der Adresszeile.")
+    else:
+        print("\n   Oeffne in Edge den Export-Ordner in SharePoint (dort landen die Excel-Exporte, NICHT der")
+        print("   Daten-Ordner des Tools) und kopiere die Adresse aus der Adresszeile.")
     while True:
         found = parse_folder_address(ask("   Adresse hier einfuegen (Rechtsklick), dann Enter:"))
         if found:
@@ -178,7 +238,7 @@ def get_settings(local_file):
             break
         print("   Darin ist keine ID zu finden. Es muss die Seite 'Bibliothekseinstellungen' sein (Adresse mit 'List=').")
     flows = {"site": found["site"], "folder": found["folder"], "library": lib}
-    data["flows"] = flows
+    data[key] = flows
     local_file.parent.mkdir(exist_ok=True)
     local_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
     print(f"   Gespeichert (nur auf diesem Rechner): Ordner {flows['folder']}, Bibliothek-ID {lib}")
@@ -230,6 +290,28 @@ def get_label(local_file):
     return label
 
 
+def get_run_script(local_file):
+    data = load_settings(local_file)
+    saved = data.get("run_script") or {}
+    if saved.get("operation") and saved.get("parameters"):
+        print("   Gespeichert: Aktion 'Skript ausfuehren'")
+        if ask("   Weiter damit? [J/n]").lower() not in ("n", "nein"):
+            return saved
+    print("\n   Probe-Flow in Power Automate: Aktion 'Skript ausfuehren' anklicken, Reiter 'Codeansicht',")
+    print("   alles kopieren (power-automate\\TEST-EXPORT-ORDNER.md, Schritt 3). Nicht hier einfuegen.")
+    while True:
+        ask("   Kopiert? Dann hier nur Enter druecken.")
+        run, problem = parse_run_script(clipboard_get())
+        if run:
+            break
+        print("   " + problem)
+    data["run_script"] = run
+    local_file.parent.mkdir(exist_ok=True)
+    local_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    print("   Gespeichert (nur auf diesem Rechner).")
+    return run
+
+
 def get_sender(local_file):
     """Optional sender of the rotation mails (a shared mailbox); "" = the mailbox of the Outlook connection."""
     data = load_settings(local_file)
@@ -265,10 +347,15 @@ def main(argv=None, root=None, now=None):
     local_file = diag / "automation.local.json"
     print("Flows fuer die Flow-Fabrik vorbereiten.")
     values = {}
-    if any(k not in dict(TEST_FLOWS) for k, _ in flows):     # the test flow needs no SharePoint
+    if any(k not in dict(TEST_FLOWS) for k, _ in flows):     # the test flows do not touch the tool's data
         values.update(values_for(get_settings(local_file)))
+    if "test-export" in wanted:
+        exports = get_settings(local_file, "exports")
+        values.update({"__EXPORT_SITE__": exports["site"], "__EXPORT_FOLDER__": exports["folder"],
+                       "__EXPORT_LIBRARY__": exports["library"], RUN_SCRIPT: get_run_script(local_file)})
     if any(k in dict(TEST_FLOWS) for k, _ in flows):
         values.update(test_values(get_test_email(local_file), now))
+    if "test-mail" in wanted:
         print(f"   Der Test-Flow schickt bis {values['__STOP_AT__']} (UTC, also {STOP_HOURS} Stunden ab jetzt) Mails, danach nichts mehr.")
     if any("__LABEL_ID__" in (DEFINITIONS / f"{k}.json").read_text(encoding="utf-8") for k, _ in flows):
         values["__LABEL_ID__"] = get_label(local_file)
@@ -295,7 +382,9 @@ def main(argv=None, root=None, now=None):
     if values.get("__SEND_FROM__"):
         print(f"Absender {values['__SEND_FROM__']}: vor dem Einschalten in jedem Mail-Schritt die Outlook-Verbindung")
         print("pruefen (Schritt 3 in power-automate\\ABSENDER.md).")
-    if any(k in dict(TEST_FLOWS) for k, _ in flows):
+    if "test-export" in wanted:
+        print("Export-Test: jetzt weiter mit Schritt 5 in power-automate\\TEST-EXPORT-ORDNER.md (Einschalten).")
+    if "test-mail" in wanted:
         print("Test-Flow: jetzt weiter mit Schritt 3 in power-automate\\TEST-ERINNERUNG.md (Einschalten).")
     if any(k not in dict(TEST_FLOWS) for k, _ in flows):
         print("Einschalten erst nach dem Test in power-automate\\FLOWS-AUS-DER-FABRIK.md.")

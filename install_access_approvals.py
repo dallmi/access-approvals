@@ -9682,6 +9682,8 @@ Statt jeden Flow nach den Anleitungen in diesem Ordner von Hand zu bauen, erzeug
 
 **Erst ausprobieren, ob Erinnerungs-Mails \u00fcberhaupt ankommen?** Der Wegwerf-Flow aus `TEST-ERINNERUNG.md` braucht weder Daten-Ordner noch Tool, nur die Outlook-Verbindung.
 
+**Exporte aus einem SharePoint-Ordner lesen lassen?** Der Wegwerf-Flow aus `TEST-EXPORT-ORDNER.md` pr\u00fcft, ob ein Flow neue Excel-Dateien mit einem Office Script lesen kann.
+
 **Rotations-Mails von einem gemeinsamen Postfach senden?** Das Skript fragt nach einer Absender-Adresse; leer lassen = wie bisher. Berechtigung, Verbindung und Test: `ABSENDER.md`.
 
 Fachliche Regeln und was der Tool mit den Ergebnissen macht: `identity-stamp-flow.md`, `approval-flow.md`, `reminder-flow.md`, `rotation-reminder-flow.md`. Die Definitionen in `definitions/` entsprechen deren Bautabellen.
@@ -9920,6 +9922,76 @@ Danach: kurz Bescheid geben, was ankam (ein Foto der Mail reicht).
 | Nach 10 Minuten keine Mail | Flow \u00f6ffnen \u2192 **Ausf\u00fchrungsverlauf**. Kein Lauf: Flow ist aus oder die Stoppzeit ist vorbei. Lauf mit Status *Erfolgreich*, aber die Bedingung *Before_stop_time* ging in **Nein**: Stoppzeit vorbei, Schritt 2 wiederholen. Roter Lauf: auf den Lauf klicken, Foto des roten Schritts |
 | Mail kommt, aber nicht 3 Zeilen oder falsche Resttage | Foto der Mail. Dann stimmt eine Formel nicht, und die echte Rotations-Erinnerung h\u00e4tte denselben Fehler |
 | Mail nicht im Posteingang | In Outlook unter **Gesendete Elemente** nachsehen: dort liegt sie, wenn der Flow sie verschickt hat |
+'''
+
+FILES['power-automate/TEST-EXPORT-ORDNER.md'] = '''# Test: Kann ein Flow die Exporte aus einem SharePoint-Ordner lesen?
+
+Stand: 17.12.2026. Lokal getestet, in der echten Umgebung noch nicht gelaufen. Office Scripts und der Excel-Connector sind dort erlaubt (in einem anderen Projekt gelaufen, 16.12.2026).
+
+**Ziel:** Das Social-Media-Team legt die Exporte (CyberArk, Entitlements Log) in einen Ordner, und der Rest l\u00e4uft von selbst. Dieser Test pr\u00fcft nur den ersten Schritt: Eine neue Datei startet einen Flow, ein Office Script liest sie, und du bekommst eine Mail mit Zahlen. Es wird nichts importiert, und niemand sonst bekommt eine Mail.
+
+**Dauer:** etwa 20 Minuten.
+
+## 1. Installer aktualisieren (2 Minuten)
+
+`install_access_approvals.py` von GitHub kopieren (**Copy raw file**), \u00fcber die alte Datei speichern, ausf\u00fchren.
+
+## 2. Ordner und Office Script anlegen (6 Minuten)
+
+1. In SharePoint einen Ordner **`Exports`** anlegen, **au\u00dferhalb** des Daten-Ordners des Tools (nicht neben `events`, `imports`, `stamps`, `state`).
+2. **Zugriff einschr\u00e4nken**, bevor eine echte Datei hineinkommt: nur du und die Personen, die exportieren. Die Exporte enthalten Namen, Personalnummern und E-Mail-Adressen, und wegen der Aufbewahrungsrichtlinie beh\u00e4lt SharePoint auch von gel\u00f6schten Dateien eine Kopie.
+3. Den gefilterten CyberArk-Export hochladen und im Browser \u00f6ffnen \u2192 Reiter **Automatisieren** \u2192 **Neues Skript**.
+4. Den vorhandenen Code l\u00f6schen und den ganzen Inhalt von `power-automate/office-scripts/read-export.ts` einf\u00fcgen (auf GitHub \u00f6ffnen \u2192 **Copy raw file**).
+5. Umbenennen in **`Access Approvals read export`** \u2192 **Skript speichern** \u2192 **Ausf\u00fchren**. Es darf kein Fehler erscheinen. Das Skript \u00e4ndert nichts an der Datei.
+
+Meldet Excel *Wir konnten Ihr Skript nicht freigeben*: **Schlie\u00dfen** und weitermachen. Der Flow l\u00e4uft mit deinem Konto und liest das Skript aus deinem OneDrive.
+
+## 3. Probe-Flow (5 Minuten)
+
+Er liefert die internen Kennungen von Bibliothek und Skript. Man kann sie nicht von Hand eintippen.
+
+1. Power Automate \u2192 **Erstellen** \u2192 **Direkter Cloud-Flow**, Name `ZZ Export Probe`, Trigger **Flow manuell ausl\u00f6sen**.
+2. Aktion **Excel Online (Business) \u2192 Skript ausf\u00fchren**. Nicht *Skript aus SharePoint-Bibliothek ausf\u00fchren*.
+   - **Speicherort:** die SharePoint-Seite mit dem Ordner `Exports` (nicht OneDrive)
+   - **Dokumentbibliothek:** die Bibliothek mit dem Ordner
+   - **Datei:** der hochgeladene Export
+   - **Skript:** `Access Approvals read export`
+3. **Speichern** \u2192 **Testen**. Die Aktion muss gr\u00fcn sein; in ihrer Ausgabe steht `"kind": "CyberArk"`.
+4. **Bearbeiten** \u2192 die Aktion anklicken \u2192 Reiter **Codeansicht** \u2192 alles kopieren. Nirgends einf\u00fcgen, das Skript im n\u00e4chsten Schritt liest die Zwischenablage.
+
+## 4. Test-Flow erzeugen (4 Minuten)
+
+1. Anaconda Prompt, im Installationsordner:
+   ```
+   python power-automate\\scripts\\prepare_flows.py test-export
+   ```
+2. Zuerst fragt es nach dem **Export-Ordner** und der **ID der Bibliothek** (wie beim Daten-Ordner). Bei *Skript ausfuehren* muss die Codeansicht aus Schritt 3 in der Zwischenablage sein: notfalls noch einmal kopieren, dann im Fenster nur **Enter** dr\u00fccken. Danach kommen deine E-Mail-Adresse und die Vertraulichkeitsbezeichnung; beides ist meist schon gespeichert.
+3. **\u201eZZ Flow factory\u201c** \u2192 **Ausf\u00fchren** \u2192 Feld **definitionJson** \u2192 **Strg+V** \u2192 **Flow ausf\u00fchren** \u2192 im Fenster **Enter**.
+
+## 5. Einschalten und testen (5 Minuten)
+
+1. **Meine Flows** \u2192 **\u201eZZ Test - read a new export\u201c** \u2192 **Einschalten**.
+2. **Erst danach** beide Exporte in `Exports` hochladen, jeweils unter einem **neuen Namen**. Eine Datei, die schon da war oder \u00fcberschrieben wird, startet den Flow nicht.
+3. Nach einigen Minuten kommt je Datei eine Mail:
+
+| Datei | Betreff | Im Text |
+|---|---|---|
+| CyberArk | `[TEST] Export read: CyberArk, \u2026 usable rows` | Konten, verschiedene Safes, f\u00e4llig in 30 Tagen, \u00fcberf\u00e4llig |
+| Entitlements Log | `[TEST] Export read: Entitlements, \u2026 usable rows` | Zeilen mit `_PWADM`, davon nutzbar (aktiv, nicht abgelaufen, mit E-Mail) |
+
+Darunter steht die Fu\u00dfzeile der Datei mit den gesetzten Filtern. Steht im Betreff **PLEASE CHECK**, nennt der Text den Grund.
+
+4. Danach den Flow und `ZZ Export Probe` **ausschalten**. Bescheid geben, welche Zahlen in den beiden Mails standen; ein Foto reicht.
+
+## Falls etwas nicht klappt
+
+| Was du siehst | Woran es liegt |
+|---|---|
+| Fabrik: \u201eF\u00fcr den Flow fehlt eine Verbindung f\u00fcr die API \u2026 excelonlinebusiness\u201c | Schritt 3 legt sie an. Den Probe-Flow einmal speichern, dann Schritt 4 wiederholen |
+| Meldung mit **Datenrichtlinie** oder **DLP** | SharePoint, Excel und Outlook d\u00fcrfen nicht in einem Flow stehen. Foto der Meldung |
+| Mail \u201eExport could not be read\u201c | Im Lauf den roten Schritt *Read_export* \u00f6ffnen, Foto. H\u00e4ufig ist die Datei noch in Excel offen: schlie\u00dfen und unter neuem Namen noch einmal hochladen |
+| Keine Mail, kein Lauf | Die Datei war schon vor dem Einschalten da, oder sie liegt in einem anderen Ordner |
+| Lauf gr\u00fcn, aber keine Mail | Die Datei ist keine `.xlsx`, oder Exchange hat die Mail abgewiesen (Unzustellbarkeitsbericht im Posteingang) |
 '''
 
 FILES['power-automate/approval-flow.md'] = '''# Approval flow (Power Automate) for the HTML tool
@@ -12303,6 +12375,136 @@ FILES['power-automate/definitions/rotation-reminder.json'] = '''{
 }
 '''
 
+FILES['power-automate/definitions/test-export.json'] = '''{
+  "displayName": "ZZ Test - read a new export",
+  "connectionReferences": [
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+      "source": "Embedded"
+    },
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness",
+      "source": "Embedded"
+    },
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_office365",
+      "source": "Embedded"
+    }
+  ],
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+      "$connections": {
+        "defaultValue": {},
+        "type": "Object"
+      },
+      "$authentication": {
+        "defaultValue": {},
+        "type": "SecureObject"
+      }
+    },
+    "triggers": {
+      "When_an_export_arrives": {
+        "type": "OpenApiConnection",
+        "recurrence": {
+          "interval": 1,
+          "frequency": "Minute"
+        },
+        "splitOn": "@triggerOutputs()?['body/value']",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_sharepointonline",
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetOnNewFileItems",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": {
+            "dataset": "__EXPORT_SITE__",
+            "table": "__EXPORT_LIBRARY__",
+            "folderPath": "__EXPORT_FOLDER__"
+          }
+        }
+      }
+    },
+    "actions": {
+      "Is_xlsx": {
+        "type": "If",
+        "expression": "@endsWith(toLower(triggerOutputs()?['body/{FilenameWithExtension}']), '.xlsx')",
+        "actions": {
+          "Read_export": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_excelonlinebusiness",
+                "connectionName": "shared_excelonlinebusiness",
+                "operationId": "__RUN_SCRIPT__",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness"
+              },
+              "parameters": {
+                "file": "@triggerOutputs()?['body/{Identifier}']"
+              }
+            },
+            "runAfter": {}
+          },
+          "Send_result_mail": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_office365",
+                "connectionName": "shared_office365",
+                "operationId": "SendEmailV2",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+              },
+              "parameters": {
+                "emailMessage/To": "__TEST_TO__",
+                "emailMessage/Subject": "[TEST] Export read: @{body('Read_export')?['result']?['kind']}, @{body('Read_export')?['result']?['kept']} usable rows@{if(equals(body('Read_export')?['result']?['ok'], true), \'', ' - PLEASE CHECK')}",
+                "emailMessage/Body": "<p><b>Test: a new file in the exports folder was read.</b></p><p>File: @{triggerOutputs()?['body/{FilenameWithExtension}']}</p><p>@{join(body('Read_export')?['result']?['lines'], '<br>')}</p><p>Counts only. Nothing was imported and no reminder was sent.</p>",
+                "emailMessage/Importance": "Normal",
+                "emailMessage/Sensitivity": "__LABEL_ID__"
+              }
+            },
+            "runAfter": {
+              "Read_export": [
+                "Succeeded"
+              ]
+            }
+          },
+          "Send_error_mail": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_office365",
+                "connectionName": "shared_office365",
+                "operationId": "SendEmailV2",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+              },
+              "parameters": {
+                "emailMessage/To": "__TEST_TO__",
+                "emailMessage/Subject": "[TEST] Export could not be read",
+                "emailMessage/Body": "<p><b>Test: a new file arrived, but the script could not read it.</b></p><p>File: @{triggerOutputs()?['body/{FilenameWithExtension}']}</p><p>Open the run in Power Automate: the red step Read_export holds the message.</p>",
+                "emailMessage/Importance": "Normal",
+                "emailMessage/Sensitivity": "__LABEL_ID__"
+              }
+            },
+            "runAfter": {
+              "Read_export": [
+                "Failed",
+                "TimedOut"
+              ]
+            }
+          }
+        },
+        "else": {
+          "actions": {}
+        },
+        "runAfter": {}
+      }
+    }
+  }
+}
+'''
+
 FILES['power-automate/definitions/test-mail.json'] = '''{
   "displayName": "ZZ Test - reminder mail every 5 minutes",
   "connectionReferences": [
@@ -12731,6 +12933,146 @@ Whoever owns the flow's account could write stamps. Acceptable and documented fo
 6. Import into a **new** source (a new subfolder of `imports/`). Its stamp must appear too; if it does not, the trigger does not cover subfolders in your tenant (see *Second folder*).
 '''
 
+FILES['power-automate/office-scripts/read-export.ts'] = '''// VERSION 1 - Access Approvals: read export (Office Script)
+// Reads one export of the CyberArk report or the entitlements log and says what is in it.
+// It changes nothing in the workbook and returns counts only: no names, no addresses, no numbers of people.
+// Rules for changes (learned in the real environment): read the workbook only in main, no try...catch
+// outside main, no own function that takes a function. Excel rewrites such places before the run.
+
+interface ExportReport {
+  ok: boolean;
+  kind: string;
+  rows: number;
+  kept: number;
+  lines: string[];
+}
+
+type Cell = string | number | boolean;
+
+function main(workbook: ExcelScript.Workbook): ExportReport {
+  const range = workbook.getWorksheets()[0].getUsedRange(true);
+  const cells: Cell[][] = range ? range.getValues() : [];
+  return describe(cells, Math.floor(Date.now() / 86400000) + 25569);
+}
+
+/** today: the day as Excel counts it (days since 1899-12-30). */
+function describe(cells: Cell[][], today: number): ExportReport {
+  const report: ExportReport = { ok: false, kind: "unknown", rows: 0, kept: 0, lines: [] };
+  let headerAt = -1;
+  for (let i = 0; i < Math.min(cells.length, 15) && headerAt < 0; i++) {
+    const names = cells[i].map((c) => text(c));
+    if (names.indexOf("SAFE") >= 0 && names.indexOf("RotationTargetDate") >= 0) { headerAt = i; report.kind = "CyberArk"; }
+    else if (names.indexOf("AccessRightName") >= 0 && names.indexOf("Email Address") >= 0) { headerAt = i; report.kind = "Entitlements"; }
+  }
+  const notes: string[] = [];
+  const rows: Cell[][] = [];
+  for (let i = 0; i < cells.length; i++) {
+    if (i === headerAt) continue;
+    const filled = cells[i].filter((c) => text(c) !== "");
+    if (filled.length === 0) continue;
+    if (filled.length === 1 && isNote(text(filled[0]))) notes.push(text(filled[0]));
+    else if (i > headerAt) rows.push(cells[i]);
+  }
+  report.rows = rows.length;
+  if (headerAt < 0) {
+    report.lines.push("Not recognised: neither the CyberArk nor the entitlements columns were found.");
+    return report;
+  }
+  const header = cells[headerAt].map((c) => text(c));
+  report.lines.push("Data rows: " + rows.length);
+  if (report.kind === "CyberArk") readVault(header, rows, today, report);
+  else readEntitlements(header, rows, today, report);
+
+  let incomplete = false;
+  for (const note of notes) {
+    report.lines.push("Note in the file: " + escapeHtml(note.split(/\\r?\\n/).join(" | ")));
+    if (isOmission(note)) incomplete = true;
+  }
+  if (incomplete) report.lines.push("INCOMPLETE: the file says that rows were left out. Filter the report and export again.");
+  report.ok = !incomplete && report.kept > 0;
+  return report;
+}
+
+function readVault(header: string[], rows: Cell[][], today: number, report: ExportReport): void {
+  const team = header.indexOf("Team"), safe = header.indexOf("SAFE");
+  const deleted = header.indexOf("Deleted"), due = header.indexOf("RotationTargetDate");
+  if (team < 0 || deleted < 0) {
+    report.lines.push("Missing column: " + (team < 0 ? "Team" : "Deleted"));
+    return;
+  }
+  const keys: string[] = [];
+  let soon = 0, overdue = 0, noDate = 0;
+  for (const row of rows) {
+    if (text(row[team]).toLowerCase() !== "social media" || isTrue(row[deleted])) continue;
+    report.kept++;
+    const key = safeKey(text(row[safe]));
+    if (keys.indexOf(key) < 0) keys.push(key);
+    const day = row[due];
+    if (typeof day !== "number") noDate++;
+    else if (Math.floor(day) < today) overdue++;
+    else if (Math.floor(day) <= today + 30) soon++;
+  }
+  report.lines.push("Social media accounts, not deleted: " + report.kept);
+  report.lines.push("Different safes: " + keys.length + " (" + keys.filter((k) => /^\\d+$/.test(k)).length + " with a number, the rest with a name)");
+  report.lines.push("Due within 30 days: " + soon);
+  report.lines.push("Overdue: " + overdue);
+  if (noDate) report.lines.push("Without a readable due date: " + noDate);
+}
+
+function readEntitlements(header: string[], rows: Cell[][], today: number, report: ExportReport): void {
+  const right = header.indexOf("AccessRightName"), mail = header.indexOf("Email Address");
+  const status = header.indexOf("Status"), until = header.indexOf("VALIDTO");
+  if (status < 0) {
+    report.lines.push("Missing column: Status");
+    return;
+  }
+  const keys: string[] = [];
+  let admin = 0, ended = 0, noMail = 0;
+  for (const row of rows) {
+    const name = text(row[right]);
+    if (!/_PWADM$/i.test(name)) continue;
+    admin++;
+    if (text(row[status]).toLowerCase() !== "active") continue;
+    const end: Cell = until < 0 ? "" : row[until];
+    if (typeof end === "number" && Math.floor(end) < today) { ended++; continue; }
+    if (text(row[mail]).indexOf("@") < 1) { noMail++; continue; }
+    report.kept++;
+    const key = name.replace(/_PWADM$/i, "");
+    if (keys.indexOf(key) < 0) keys.push(key);
+  }
+  report.lines.push("Rows with _PWADM: " + admin);
+  report.lines.push("Of these usable (active, not expired, with e-mail): " + report.kept);
+  report.lines.push("Different entitlements with at least one recipient: " + keys.length);
+  if (ended) report.lines.push("Active but past their end date: " + ended);
+  if (noMail) report.lines.push("Active but without an e-mail address: " + noMail);
+}
+
+/** SM-<key>-<suffix> -> <key>; the key may hold dashes itself. */
+function safeKey(safe: string): string {
+  return safe.replace(/^SM-/i, "").replace(/-[^-]*$/, "");
+}
+
+function text(cell: Cell): string {
+  return cell === null || cell === undefined ? "" : String(cell).trim();
+}
+
+function isTrue(cell: Cell): boolean {
+  return cell === true || ["true", "wahr", "yes", "ja", "1"].indexOf(text(cell).toLowerCase()) >= 0;
+}
+
+function isNote(value: string): boolean {
+  return /^(applied filters|angewendete filter|angewandte filter)\\b/i.test(value) || isOmission(value);
+}
+
+function isOmission(value: string): boolean {
+  return /omitted|truncated|exceed|ausgelassen|weggelassen|abgeschnitten|\u00fcberschritten|\u00fcberschreitet/i.test(value);
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+'''
+
 FILES['power-automate/reminder-flow.md'] = '''# Reminder flow (Power Automate) for the HTML tool
 
 Status: draft, 2026-12-08 \u2014 not yet tested in the real tenant.
@@ -13002,6 +13344,7 @@ Run in the Anaconda Prompt, from anywhere:
   python <install folder>\\\\power-automate\\\\scripts\\\\prepare_flows.py            all flows
   python <install folder>\\\\power-automate\\\\scripts\\\\prepare_flows.py approval   only these
   python <install folder>\\\\power-automate\\\\scripts\\\\prepare_flows.py test-mail  the throwaway test flow
+  python <install folder>\\\\power-automate\\\\scripts\\\\prepare_flows.py test-export  test: read a new export
 
 The answers are kept only on this machine, in _diagnostics\\\\automation.local.json.
 The filled definitions are also written to _diagnostics\\\\flows\\\\ for reference.
@@ -13033,10 +13376,12 @@ EXTRA_FLOWS = [
     ("rotation-escalation", "Passwort-Rotation: Eskalation ueberfaelliger Passwoerter (Montag 8:30 Uhr)"),
     ("rotation-reminder-now", "Passwort-Rotation: Erinnerung von Hand aus dem Tool"),
 ]
-# Only by name, never in "all flows": a throwaway flow that mails the tester every 5 minutes
-# until STOP_HOURS after it was prepared (power-automate/TEST-ERINNERUNG.md).
+# Only by name, never in "all flows": throwaway flows that mail only the tester. test-mail every
+# 5 minutes until STOP_HOURS after it was prepared (power-automate/TEST-ERINNERUNG.md); test-export
+# for every new .xlsx in the exports folder (power-automate/TEST-EXPORT-ORDNER.md).
 TEST_FLOWS = [
     ("test-mail", "Test: Erinnerungs-Mail alle 5 Minuten (Wegwerf-Flow)"),
+    ("test-export", "Test: neuen Export im SharePoint-Ordner lesen (Wegwerf-Flow)"),
 ]
 STOP_HOURS = 3
 EMAIL = re.compile(r"^[^@\\s;,]+@[^@\\s;,]+\\.[^@\\s;,]+$")
@@ -13086,11 +13431,52 @@ def library_id(raw):
     return (m.group(1) if m.re is not GUID else m.group(0)).lower()
 
 
+# ------------------------------------------------------------------ the action that runs the Office Script
+RUN_SCRIPT = "__RUN_SCRIPT__"
+
+
+def parse_run_script(raw):
+    """Operation and fixed parameters from the code view of an Excel action "Skript ausfuehren".
+    Returns (result, "") or (None, what is wrong)."""
+    try:
+        inputs = json.loads(raw.strip().lstrip("\\ufeff"))["inputs"]
+        host, params = inputs["host"], inputs["parameters"]
+        operation, api = host["operationId"], host["apiId"]
+    except (ValueError, KeyError, TypeError):
+        return None, "Das ist nicht die Codeansicht einer Aktion. Aktion anklicken, Reiter 'Codeansicht', alles kopieren."
+    if not api.endswith("/shared_excelonlinebusiness") or operation not in ("RunScriptProd", "RunScriptProdV2"):
+        return None, f"Das ist die falsche Aktion ({operation}). Gebraucht wird Excel Online (Business), 'Skript ausfuehren'."
+    needed = ["source", "drive", "scriptId"] + (["scriptSource", "scriptDrive"] if operation == "RunScriptProdV2" else [])
+    missing = [k for k in needed if not params.get(k)]
+    if missing:
+        return None, "In der Aktion fehlt noch eine Auswahl: " + ", ".join(missing) + "."
+    if params["source"] == "me":
+        return None, "Als Speicherort ist OneDrive gewaehlt. Es muss die SharePoint-Seite mit dem Export-Ordner sein."
+    return {"operation": operation, "parameters": {k: params[k] for k in needed}}, ""
+
+
+def use_run_script(node, run):
+    """Put the picked script and library into every action marked __RUN_SCRIPT__; its own file stays."""
+    if isinstance(node, list):
+        return [use_run_script(v, run) for v in node]
+    if not isinstance(node, dict):
+        return node
+    node = {k: use_run_script(v, run) for k, v in node.items()}
+    if isinstance(node.get("host"), dict) and node["host"].get("operationId") == RUN_SCRIPT:
+        node["host"]["operationId"] = run["operation"]
+        node["parameters"] = {**run["parameters"], **node["parameters"]}
+    return node
+
+
 # ------------------------------------------------------------------ filling the definitions
 def fill(template_text, values):
     """Replace the placeholders. Values are inserted as JSON string content, so quotes or
     backslashes in a folder name cannot break the definition."""
     out = template_text
+    values = dict(values)
+    run = values.pop(RUN_SCRIPT, None)
+    if run:
+        out = json.dumps(use_run_script(json.loads(out), run))
     for key, val in values.items():
         out = out.replace(key, json.dumps(val)[1:-1])
     left = sorted(set(re.findall(r"__[A-Z_]+__", out)))
@@ -13125,6 +13511,16 @@ def ask(prompt):
     return input(prompt + " ").strip()
 
 
+def clipboard_get():
+    """The clipboard as text: a code view has many lines, pasted into the window each would count as an answer."""
+    command = (["powershell", "-NoProfile", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw"]
+               if os.name == "nt" else ["pbpaste"])
+    try:
+        return subprocess.run(command, capture_output=True, check=True).stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+
+
 def clipboard_set(text):
     try:
         if os.name == "nt":
@@ -13146,15 +13542,21 @@ def load_settings(local_file):
         return {}
 
 
-def get_settings(local_file):
+def get_settings(local_file, key="flows"):
+    """Site, folder and library id of the tool's data folder (key "flows") or of the exports folder ("exports")."""
     data = load_settings(local_file)
-    flows = data.get("flows") or {}
+    flows = data.get(key) or {}
+    name = "Daten-Ordner" if key == "flows" else "Export-Ordner"
     if flows.get("site") and flows.get("folder") and GUID.fullmatch(flows.get("library") or ""):
-        print(f"   Gespeichert: Daten-Ordner {flows['folder']}, Bibliothek-ID {flows['library']}")
+        print(f"   Gespeichert: {name} {flows['folder']}, Bibliothek-ID {flows['library']}")
         if ask("   Weiter damit? [J/n]").lower() not in ("n", "nein"):
             return flows
-    print("\\n   Oeffne in Edge den Daten-Ordner des Tools in SharePoint (der Ordner, in dem")
-    print("   events, imports, stamps und state liegen) und kopiere die Adresse aus der Adresszeile.")
+    if key == "flows":
+        print("\\n   Oeffne in Edge den Daten-Ordner des Tools in SharePoint (der Ordner, in dem")
+        print("   events, imports, stamps und state liegen) und kopiere die Adresse aus der Adresszeile.")
+    else:
+        print("\\n   Oeffne in Edge den Export-Ordner in SharePoint (dort landen die Excel-Exporte, NICHT der")
+        print("   Daten-Ordner des Tools) und kopiere die Adresse aus der Adresszeile.")
     while True:
         found = parse_folder_address(ask("   Adresse hier einfuegen (Rechtsklick), dann Enter:"))
         if found:
@@ -13170,7 +13572,7 @@ def get_settings(local_file):
             break
         print("   Darin ist keine ID zu finden. Es muss die Seite 'Bibliothekseinstellungen' sein (Adresse mit 'List=').")
     flows = {"site": found["site"], "folder": found["folder"], "library": lib}
-    data["flows"] = flows
+    data[key] = flows
     local_file.parent.mkdir(exist_ok=True)
     local_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
     print(f"   Gespeichert (nur auf diesem Rechner): Ordner {flows['folder']}, Bibliothek-ID {lib}")
@@ -13222,6 +13624,28 @@ def get_label(local_file):
     return label
 
 
+def get_run_script(local_file):
+    data = load_settings(local_file)
+    saved = data.get("run_script") or {}
+    if saved.get("operation") and saved.get("parameters"):
+        print("   Gespeichert: Aktion 'Skript ausfuehren'")
+        if ask("   Weiter damit? [J/n]").lower() not in ("n", "nein"):
+            return saved
+    print("\\n   Probe-Flow in Power Automate: Aktion 'Skript ausfuehren' anklicken, Reiter 'Codeansicht',")
+    print("   alles kopieren (power-automate\\\\TEST-EXPORT-ORDNER.md, Schritt 3). Nicht hier einfuegen.")
+    while True:
+        ask("   Kopiert? Dann hier nur Enter druecken.")
+        run, problem = parse_run_script(clipboard_get())
+        if run:
+            break
+        print("   " + problem)
+    data["run_script"] = run
+    local_file.parent.mkdir(exist_ok=True)
+    local_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    print("   Gespeichert (nur auf diesem Rechner).")
+    return run
+
+
 def get_sender(local_file):
     """Optional sender of the rotation mails (a shared mailbox); "" = the mailbox of the Outlook connection."""
     data = load_settings(local_file)
@@ -13257,10 +13681,15 @@ def main(argv=None, root=None, now=None):
     local_file = diag / "automation.local.json"
     print("Flows fuer die Flow-Fabrik vorbereiten.")
     values = {}
-    if any(k not in dict(TEST_FLOWS) for k, _ in flows):     # the test flow needs no SharePoint
+    if any(k not in dict(TEST_FLOWS) for k, _ in flows):     # the test flows do not touch the tool's data
         values.update(values_for(get_settings(local_file)))
+    if "test-export" in wanted:
+        exports = get_settings(local_file, "exports")
+        values.update({"__EXPORT_SITE__": exports["site"], "__EXPORT_FOLDER__": exports["folder"],
+                       "__EXPORT_LIBRARY__": exports["library"], RUN_SCRIPT: get_run_script(local_file)})
     if any(k in dict(TEST_FLOWS) for k, _ in flows):
         values.update(test_values(get_test_email(local_file), now))
+    if "test-mail" in wanted:
         print(f"   Der Test-Flow schickt bis {values['__STOP_AT__']} (UTC, also {STOP_HOURS} Stunden ab jetzt) Mails, danach nichts mehr.")
     if any("__LABEL_ID__" in (DEFINITIONS / f"{k}.json").read_text(encoding="utf-8") for k, _ in flows):
         values["__LABEL_ID__"] = get_label(local_file)
@@ -13287,7 +13716,9 @@ def main(argv=None, root=None, now=None):
     if values.get("__SEND_FROM__"):
         print(f"Absender {values['__SEND_FROM__']}: vor dem Einschalten in jedem Mail-Schritt die Outlook-Verbindung")
         print("pruefen (Schritt 3 in power-automate\\\\ABSENDER.md).")
-    if any(k in dict(TEST_FLOWS) for k, _ in flows):
+    if "test-export" in wanted:
+        print("Export-Test: jetzt weiter mit Schritt 5 in power-automate\\\\TEST-EXPORT-ORDNER.md (Einschalten).")
+    if "test-mail" in wanted:
         print("Test-Flow: jetzt weiter mit Schritt 3 in power-automate\\\\TEST-ERINNERUNG.md (Einschalten).")
     if any(k not in dict(TEST_FLOWS) for k, _ in flows):
         print("Einschalten erst nach dem Test in power-automate\\\\FLOWS-AUS-DER-FABRIK.md.")

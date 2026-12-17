@@ -1,0 +1,128 @@
+{
+  "displayName": "ZZ Test - read a new export",
+  "connectionReferences": [
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+      "source": "Embedded"
+    },
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness",
+      "source": "Embedded"
+    },
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_office365",
+      "source": "Embedded"
+    }
+  ],
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+      "$connections": {
+        "defaultValue": {},
+        "type": "Object"
+      },
+      "$authentication": {
+        "defaultValue": {},
+        "type": "SecureObject"
+      }
+    },
+    "triggers": {
+      "When_an_export_arrives": {
+        "type": "OpenApiConnection",
+        "recurrence": {
+          "interval": 1,
+          "frequency": "Minute"
+        },
+        "splitOn": "@triggerOutputs()?['body/value']",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_sharepointonline",
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetOnNewFileItems",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": {
+            "dataset": "__EXPORT_SITE__",
+            "table": "__EXPORT_LIBRARY__",
+            "folderPath": "__EXPORT_FOLDER__"
+          }
+        }
+      }
+    },
+    "actions": {
+      "Is_xlsx": {
+        "type": "If",
+        "expression": "@endsWith(toLower(triggerOutputs()?['body/{FilenameWithExtension}']), '.xlsx')",
+        "actions": {
+          "Read_export": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_excelonlinebusiness",
+                "connectionName": "shared_excelonlinebusiness",
+                "operationId": "__RUN_SCRIPT__",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness"
+              },
+              "parameters": {
+                "file": "@triggerOutputs()?['body/{Identifier}']"
+              }
+            },
+            "runAfter": {}
+          },
+          "Send_result_mail": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_office365",
+                "connectionName": "shared_office365",
+                "operationId": "SendEmailV2",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+              },
+              "parameters": {
+                "emailMessage/To": "__TEST_TO__",
+                "emailMessage/Subject": "[TEST] Export read: @{body('Read_export')?['result']?['kind']}, @{body('Read_export')?['result']?['kept']} usable rows@{if(equals(body('Read_export')?['result']?['ok'], true), '', ' - PLEASE CHECK')}",
+                "emailMessage/Body": "<p><b>Test: a new file in the exports folder was read.</b></p><p>File: @{triggerOutputs()?['body/{FilenameWithExtension}']}</p><p>@{join(body('Read_export')?['result']?['lines'], '<br>')}</p><p>Counts only. Nothing was imported and no reminder was sent.</p>",
+                "emailMessage/Importance": "Normal",
+                "emailMessage/Sensitivity": "__LABEL_ID__"
+              }
+            },
+            "runAfter": {
+              "Read_export": [
+                "Succeeded"
+              ]
+            }
+          },
+          "Send_error_mail": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_office365",
+                "connectionName": "shared_office365",
+                "operationId": "SendEmailV2",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+              },
+              "parameters": {
+                "emailMessage/To": "__TEST_TO__",
+                "emailMessage/Subject": "[TEST] Export could not be read",
+                "emailMessage/Body": "<p><b>Test: a new file arrived, but the script could not read it.</b></p><p>File: @{triggerOutputs()?['body/{FilenameWithExtension}']}</p><p>Open the run in Power Automate: the red step Read_export holds the message.</p>",
+                "emailMessage/Importance": "Normal",
+                "emailMessage/Sensitivity": "__LABEL_ID__"
+              }
+            },
+            "runAfter": {
+              "Read_export": [
+                "Failed",
+                "TimedOut"
+              ]
+            }
+          }
+        },
+        "else": {
+          "actions": {}
+        },
+        "runAfter": {}
+      }
+    }
+  }
+}
