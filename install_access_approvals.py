@@ -575,6 +575,25 @@ function applyRowFilter(filter, headers, rows) {
   return { kept, dropped: rows.length - kept.length, missing: [] };
 }
 
+// Power BI writes notes into the sheet itself: the filters that were set ("Applied filters: ...", below the data)
+// and, when the row limit was hit, that rows were left out. A note is the only filled cell of its row.
+const NOTE_FILTERS = /^\\s*(applied filters|angewendete filter|angewandte filter)\\b/i;
+const NOTE_OMITTED = /omitted|truncated|exceed|ausgelassen|weggelassen|abgeschnitten|\u00fcberschritten|\u00fcberschreitet/i;
+function splitExportNotes(rows) {
+  const filled = row => row.filter(x => String(x == null ? \'' : x).trim());
+  const out = { rows, filters: \'', omitted: \'' };
+  if (!rows.some(r => filled(r).length > 1)) return out;   // a one-column table: every row is data
+  out.rows = rows.filter(r => {
+    const cells = filled(r);
+    if (cells.length !== 1) return true;
+    const text = String(cells[0]).trim(), isFilters = NOTE_FILTERS.test(text), isOmitted = NOTE_OMITTED.test(text);
+    if (isFilters) out.filters = text;
+    if (isOmitted) out.omitted = text;
+    return !isFilters && !isOmitted;
+  });
+  return out;
+}
+
 const ORIGINS = ['mirrored', 'native'];
 const APPROVAL_MODES = ['tool', 'flow'];
 
@@ -2254,12 +2273,14 @@ async function readXlsx(buf) {
   }
   return sheets;
 }
+// notes of the reporting tool are not data rows (core/rowfilter.js); the import wizard shows them
+const withoutNotes = s => { const n = splitExportNotes(s.rows); return { name: s.name, rows: n.rows, filters: n.filters, omitted: n.omitted }; };
 async function parseFile(file) {
   const buf = await file.arrayBuffer();
   const h = new Uint8Array(buf.slice(0, 4));
   if (h[0] === 0x50 && h[1] === 0x4B) {
     if (typeof DecompressionStream !== 'function') throw new Error('This browser cannot read XLSX. Export as CSV instead.');
-    return { format: 'XLSX', sheets: await readXlsx(buf) };
+    return { format: 'XLSX', sheets: (await readXlsx(buf)).map(withoutNotes) };
   }
   if (h[0] === 0xD0 && h[1] === 0xCF) throw new Error('Old .xls format. Please export as .xlsx or .csv.');
   if (h[0] === 0x25 && h[1] === 0x50) throw new Error('This is a PDF. A CSV, XLSX or JSON export is needed.');
@@ -2270,7 +2291,7 @@ async function parseFile(file) {
     const keys = [...new Set(j.flatMap(o => o && typeof o === 'object' ? Object.keys(o) : []))];
     return { format: 'JSON', sheets: [{ name: 'records', rows: [keys, ...j.map(o => keys.map(k => o && o[k] != null ? (typeof o[k] === 'object' ? JSON.stringify(o[k]) : String(o[k])) : \''))] }] };
   }
-  return { format: 'CSV', sheets: [{ name: 'data', rows: parseCSV(text, detectDelimiter(text)) }] };
+  return { format: 'CSV', sheets: [withoutNotes({ name: 'data', rows: parseCSV(text, detectDelimiter(text)) })] };
 }
 function guessHeaderRow(rows) {
   const top = rows.slice(0, 15);
@@ -3590,6 +3611,8 @@ function renderWizard() {
   const prevCols = fields.filter(f => wiz.mapping[f[0]]);
   openModal(`<h3>Import \u201c${esc(wiz.file.name)}\u201d</h3>
     <p class="small muted">${esc(wiz.parsed.format)} \u00b7 ${rows.length} rows found${sheets.length > 1 ? ' \u00b7 ' + sheets.length + ' sheets' : \''}</p>
+    ${sheets[wiz.sheetIdx].omitted ? `<div class="banner warn"><b>This export is incomplete.</b> The file says: \u201c${esc(sheets[wiz.sheetIdx].omitted)}\u201d Filter the report to your team, export again and import that file.</div>` : \''}
+    ${sheets[wiz.sheetIdx].filters ? `<p class="small muted" data-export-filters>Filters set in the report: ${esc(sheets[wiz.sheetIdx].filters.replace(/^[^:\\n]*:\\s*/, \'').split(/\\r?\\n/).filter(x => x.trim()).join(' \u00b7 '))}</p>` : \''}
     <div class="step"><div class="t">1 \u00b7 Where is the data?</div><div class="form">
       ${sheets.length > 1 ? `<label>Sheet</label><select data-wiz="sheetIdx">${sheets.map((s, i) => `<option value="${i}" ${i === wiz.sheetIdx ? 'selected' : \''}>${esc(s.name)} (${s.rows.length} rows)</option>`).join(\'')}</select>` : \''}
       <label>Header row</label><div><select data-wiz="headerRow">${rows.slice(0, 15).map((r, i) => `<option value="${i}" ${i === wiz.headerRow ? 'selected' : \''}>Row ${i + 1}: ${esc(r.filter(Boolean).slice(0, 5).join(' \u00b7 ').slice(0, 90))}</option>`).join(\'')}</select><div class="hint">Some exports put a title above the column names.</div></div>
@@ -7738,7 +7761,9 @@ FILES['docs/use-cases/work-agent-prompt-pwadm-join.md'] = '''Follow-up to my ear
 - AGNES `AccessRightName` looks like `<key>_PWADM`, with the same number or label (`<GPN>_PWADM`, `<LABEL_WITH_UNDERSCORES>_PWADM`).
 - The idea: `<key>` is the same on both sides, and the people holding the `_PWADM` entitlement are the Access Admins of that safe.
 
-Scope: CyberArk rows with `Team` = Social Media and `Deleted` = false. AGNES rows whose `AccessRightName` ends in `_PWADM` (ignore case and surrounding spaces). The AGNES download was already filtered before the export: `AccessRightName` contains `_PWADM`. It is **not** filtered on `Status`, so it still holds obsolete and pending rows.
+Scope: CyberArk rows with `Team` = Social Media and `Deleted` = false. AGNES rows whose `AccessRightName` ends in `_PWADM` (ignore case and surrounding spaces). The AGNES download was already filtered before the export: `AccessRightName` contains `_PWADM`. It is **not** filtered on `Status`, so it still holds obsolete and pending rows. The report itself also filtered on `IsRowLatest` = 1.
+
+Both files can end with a footer note in column A (`Applied filters: ...`). It is not a data row: leave it out of every count, but quote it in J1.
 
 Use Python (pandas) if you can, and read every ID column as text, keeping leading zeros.
 

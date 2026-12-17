@@ -91,12 +91,14 @@ async function readXlsx(buf) {
   }
   return sheets;
 }
+// notes of the reporting tool are not data rows (core/rowfilter.js); the import wizard shows them
+const withoutNotes = s => { const n = splitExportNotes(s.rows); return { name: s.name, rows: n.rows, filters: n.filters, omitted: n.omitted }; };
 async function parseFile(file) {
   const buf = await file.arrayBuffer();
   const h = new Uint8Array(buf.slice(0, 4));
   if (h[0] === 0x50 && h[1] === 0x4B) {
     if (typeof DecompressionStream !== 'function') throw new Error('This browser cannot read XLSX. Export as CSV instead.');
-    return { format: 'XLSX', sheets: await readXlsx(buf) };
+    return { format: 'XLSX', sheets: (await readXlsx(buf)).map(withoutNotes) };
   }
   if (h[0] === 0xD0 && h[1] === 0xCF) throw new Error('Old .xls format. Please export as .xlsx or .csv.');
   if (h[0] === 0x25 && h[1] === 0x50) throw new Error('This is a PDF. A CSV, XLSX or JSON export is needed.');
@@ -107,7 +109,7 @@ async function parseFile(file) {
     const keys = [...new Set(j.flatMap(o => o && typeof o === 'object' ? Object.keys(o) : []))];
     return { format: 'JSON', sheets: [{ name: 'records', rows: [keys, ...j.map(o => keys.map(k => o && o[k] != null ? (typeof o[k] === 'object' ? JSON.stringify(o[k]) : String(o[k])) : ''))] }] };
   }
-  return { format: 'CSV', sheets: [{ name: 'data', rows: parseCSV(text, detectDelimiter(text)) }] };
+  return { format: 'CSV', sheets: [withoutNotes({ name: 'data', rows: parseCSV(text, detectDelimiter(text)) })] };
 }
 function guessHeaderRow(rows) {
   const top = rows.slice(0, 15);

@@ -46,3 +46,22 @@ export function applyRowFilter(filter, headers, rows) {
   const kept = rows.filter(row => tests.every(t => rfMatch(t.op, row[t.i], t.value)));
   return { kept, dropped: rows.length - kept.length, missing: [] };
 }
+
+// Power BI writes notes into the sheet itself: the filters that were set ("Applied filters: ...", below the data)
+// and, when the row limit was hit, that rows were left out. A note is the only filled cell of its row.
+const NOTE_FILTERS = /^\s*(applied filters|angewendete filter|angewandte filter)\b/i;
+const NOTE_OMITTED = /omitted|truncated|exceed|ausgelassen|weggelassen|abgeschnitten|überschritten|überschreitet/i;
+export function splitExportNotes(rows) {
+  const filled = row => row.filter(x => String(x == null ? '' : x).trim());
+  const out = { rows, filters: '', omitted: '' };
+  if (!rows.some(r => filled(r).length > 1)) return out;   // a one-column table: every row is data
+  out.rows = rows.filter(r => {
+    const cells = filled(r);
+    if (cells.length !== 1) return true;
+    const text = String(cells[0]).trim(), isFilters = NOTE_FILTERS.test(text), isOmitted = NOTE_OMITTED.test(text);
+    if (isFilters) out.filters = text;
+    if (isOmitted) out.omitted = text;
+    return !isFilters && !isOmitted;
+  });
+  return out;
+}

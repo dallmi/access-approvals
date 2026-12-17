@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FILTER_OPS, rowFilterCheck, applyRowFilter } from '../../core/rowfilter.js';
+import { FILTER_OPS, rowFilterCheck, applyRowFilter, splitExportNotes } from '../../core/rowfilter.js';
 
 const H = ['Team', 'SAFE', 'Deleted'];
 
@@ -66,4 +66,25 @@ test('rowfilter: a prefix or contains condition without a value blocks', () => {
   // equals / not with an empty value stay as they are: they select empty or non-empty cells
   assert.deepEqual(rowFilterCheck([{ column: 'Team', op: 'equals', value: '' }], ['Team']), { ok: true, missing: [] });
   assert.deepEqual(rowFilterCheck([{ column: 'Team', op: 'prefix', value: 'SM-' }], ['Team']), { ok: true, missing: [] });
+});
+
+test('export notes: the Power BI footer is not a data row', () => {
+  const head = ['IdentityID', 'AccessRightName', 'Status'], a = ['P1', '00345678_PWADM', 'Active'];
+  const note = "Applied filters:\nIsRowLatest is 1\nAccessRightName contains '_PWADM'";
+  const r = splitExportNotes([head, a, [note]]);
+  assert.deepEqual(r, { rows: [head, a], filters: note, omitted: '' });
+  assert.deepEqual(splitExportNotes([head, a, ['Angewendete Filter: x', '', '']]).rows, [head, a]);
+});
+
+test('export notes: left-out rows are reported, above or below the data', () => {
+  const head = ['A', 'B'], a = ['1', '2'], cap = 'Exported data exceeded the allowed volume. Some data may have been omitted.';
+  assert.equal(splitExportNotes([head, a, ['Das Limit wurde überschritten.']]).rows.length, 2);
+  for (const rows of [[[cap], head, a], [head, a, [cap]]]) assert.deepEqual(splitExportNotes(rows), { rows: [head, a], filters: '', omitted: cap });
+});
+
+test('export notes: real rows stay', () => {
+  const rows = [['A', 'B'], ['only one cell', ''], ['Applied filters', 'with a value'], ['x', 'omitted']];
+  assert.deepEqual(splitExportNotes(rows).rows, rows);
+  const one = [['Note'], ['Applied filters: none']];
+  assert.deepEqual(splitExportNotes(one).rows, one);
 });

@@ -6,7 +6,9 @@ Follow-up to my earlier checks on two Excel downloads, both on sheet `Export`: t
 - AGNES `AccessRightName` looks like `<key>_PWADM`, with the same number or label (`<GPN>_PWADM`, `<LABEL_WITH_UNDERSCORES>_PWADM`).
 - The idea: `<key>` is the same on both sides, and the people holding the `_PWADM` entitlement are the Access Admins of that safe.
 
-Scope: CyberArk rows with `Team` = Social Media and `Deleted` = false. AGNES rows whose `AccessRightName` ends in `_PWADM` (ignore case and surrounding spaces). The AGNES download was already filtered before the export: `AccessRightName` contains `_PWADM`. It is **not** filtered on `Status`, so it still holds obsolete and pending rows.
+Scope: CyberArk rows with `Team` = Social Media and `Deleted` = false. AGNES rows whose `AccessRightName` ends in `_PWADM` (ignore case and surrounding spaces). The AGNES download was already filtered before the export: `AccessRightName` contains `_PWADM`. It is **not** filtered on `Status`, so it still holds obsolete and pending rows. The report itself also filtered on `IsRowLatest` = 1.
+
+Both files can end with a footer note in column A (`Applied filters: ...`). It is not a data row: leave it out of every count, but quote it in J1.
 
 Use Python (pandas) if you can, and read every ID column as text, keeping leading zeros.
 

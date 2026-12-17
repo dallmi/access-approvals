@@ -172,7 +172,14 @@ const log = (...a) => console.log(...a);
     const e = await browser.newPage({ viewport: { width: 1360, height: 900 } }); watch(e, 'demo-stage1');
     await e.goto('file://' + APP + '#golden'); await e.click('[data-action=demo]'); await e.waitForTimeout(300);
     await nav(e, 'import');
+    // the same file with the notes Power BI adds: shown in the wizard, never counted as rows
+    const noted = require('fs').readFileSync(S + 'sample-vault-rotations.csv', 'utf8').trimEnd() + '\n"Applied filters:\nTeam is Social Media"\n"Some data may have been omitted."\n';
+    await e.setInputFiles('#fileIn', { name: 'noted.csv', mimeType: 'text/csv', buffer: Buffer.from(noted) }); await e.waitForTimeout(500);
+    const nt = await e.$eval('#modal', m => m.innerText);
+    must(/This export is incomplete/.test(nt) && /Filters set in the report: Team is Social Media/.test(nt) && /15 rows found/.test(nt), 'export notes: shown and not counted: ' + nt.slice(0, 400));
+    await e.click('[data-action=wizCancel]'); await e.waitForTimeout(200);
     await e.setInputFiles('#fileIn', S + 'sample-vault-rotations.csv'); await e.waitForTimeout(500);
+    must(!/This export is incomplete|Filters set in the report/.test(await e.$eval('#modal', m => m.innerText)), 'export notes: nothing shown without notes');
     await e.fill('[data-wiz=newName]', 'Vault export');
     const map = { account: 'USERNAME', platform: 'ADDRESS', safe: 'SAFE', lastRotated: 'LASTMODIFIEDDATE', nextDue: 'RotationTargetDate', status: 'RotationComplianceStatus', sourceRef: 'NAME (Click to open in CyberArk)' };
     for (const [k, h] of Object.entries(map)) { await e.selectOption('[data-map=' + k + ']', h); }

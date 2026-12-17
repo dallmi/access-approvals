@@ -883,6 +883,8 @@ function renderWizard() {
   const prevCols = fields.filter(f => wiz.mapping[f[0]]);
   openModal(`<h3>Import “${esc(wiz.file.name)}”</h3>
     <p class="small muted">${esc(wiz.parsed.format)} · ${rows.length} rows found${sheets.length > 1 ? ' · ' + sheets.length + ' sheets' : ''}</p>
+    ${sheets[wiz.sheetIdx].omitted ? `<div class="banner warn"><b>This export is incomplete.</b> The file says: “${esc(sheets[wiz.sheetIdx].omitted)}” Filter the report to your team, export again and import that file.</div>` : ''}
+    ${sheets[wiz.sheetIdx].filters ? `<p class="small muted" data-export-filters>Filters set in the report: ${esc(sheets[wiz.sheetIdx].filters.replace(/^[^:\n]*:\s*/, '').split(/\r?\n/).filter(x => x.trim()).join(' · '))}</p>` : ''}
     <div class="step"><div class="t">1 · Where is the data?</div><div class="form">
       ${sheets.length > 1 ? `<label>Sheet</label><select data-wiz="sheetIdx">${sheets.map((s, i) => `<option value="${i}" ${i === wiz.sheetIdx ? 'selected' : ''}>${esc(s.name)} (${s.rows.length} rows)</option>`).join('')}</select>` : ''}
       <label>Header row</label><div><select data-wiz="headerRow">${rows.slice(0, 15).map((r, i) => `<option value="${i}" ${i === wiz.headerRow ? 'selected' : ''}>Row ${i + 1}: ${esc(r.filter(Boolean).slice(0, 5).join(' · ').slice(0, 90))}</option>`).join('')}</select><div class="hint">Some exports put a title above the column names.</div></div>
