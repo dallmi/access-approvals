@@ -60,6 +60,7 @@ export function applyFlowLog(c, v, log, showTests) {
       list(run.entries).forEach((e, i) => {
         const keys = [];
         list(e && e.accounts).forEach(a => {
+          if (a && /^gap:/.test(String(a.key || ''))) return;   // the gap mail's entries name gaps, not accounts
           const k = keyOf(index, a || {});
           if (k) { if (!keys.includes(k)) keys.push(k); } else missing.add(safeOf(a || {}) + (a && a.account ? ' / ' + a.account : ''));
         });

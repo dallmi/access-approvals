@@ -120,12 +120,13 @@ function guessHeaderRow(rows) {
 function suggestMapping(kind, headers) {
   const used = new Set(), mapping = {};
   const hs = headers.map(h => ({ h, n: hnorm(h) }));
-  for (const [key, , , syn] of KINDS[kind].fields) {
+  for (const [key, , type, syn] of KINDS[kind].fields) {
     let best = null, bestScore = 0;
     syn.forEach((s, si) => {
       const sn = hnorm(s);
       for (const { h, n } of hs) {
         if (used.has(h) || !n) continue;
+        if (type === 'date' && /^days/.test(n)) continue;   // a count of days (DaysUntilRotationDue) is not a date
         const score = n === sn ? 100 - si : (sn.length >= 4 && n.includes(sn)) ? 50 - si : 0;
         if (score > bestScore) { bestScore = score; best = h; }
       }

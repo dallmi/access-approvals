@@ -13,11 +13,11 @@ const DEFAULT_ROLES = [
 const KINDS = {
   rotation: { label: 'Rotations', single: 'Rotation', fields: [
     ['account', 'Account', 'text', ['account', 'accountname', 'handle', 'konto', 'username', 'profile', 'channel', 'page', 'name']],
-    ['platform', 'Platform', 'text', ['platform', 'network', 'plattform', 'service', 'site', 'channeltype']],
+    ['platform', 'Platform', 'text', ['platform', 'network', 'plattform', 'service', 'site', 'channeltype', 'address']],
     ['spokesperson', 'Spokesperson', 'text', ['spokesperson', 'speaker', 'sprecher', 'executive', 'person']],
     ['owner', 'Owner', 'text', ['owner', 'responsible', 'verantwortlich', 'custodian', 'assignee', 'manager']],
     ['lastRotated', 'Last rotated', 'date', ['lastrotated', 'lastrotation', 'passwordlastchanged', 'passwordlastset', 'lastchanged', 'lastreset', 'letzterotation', 'changed']],
-    ['nextDue', 'Next due', 'date', ['nextdue', 'nextrotation', 'rotationdue', 'duedate', 'due', 'nachsterotation', 'naechsterotation', 'faellig', 'falligkeit', 'expires', 'expiry']],
+    ['nextDue', 'Next due', 'date', ['nextdue', 'rotationtargetdate', 'nextrotation', 'rotationdue', 'duedate', 'due', 'nachsterotation', 'naechsterotation', 'faellig', 'falligkeit', 'expires', 'expiry']],
     ['status', 'Status', 'text', ['status', 'state', 'zustand']],
     ['sourceRef', 'Source ID', 'text', ['objectid', 'id', 'ref', 'reference', 'key']],
     ['safe', 'Safe', 'text', ['safe', 'vault', 'folder', 'container']],

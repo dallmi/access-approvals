@@ -1748,6 +1748,7 @@ function applyFlowLog(c, v, log, showTests) {
       list(run.entries).forEach((e, i) => {
         const keys = [];
         list(e && e.accounts).forEach(a => {
+          if (a && /^gap:/.test(String(a.key || ''))) return;   // the gap mail's entries name gaps, not accounts
           const k = keyOf(index, a || {});
           if (k) { if (!keys.includes(k)) keys.push(k); } else missing.add(safeOf(a || {}) + (a && a.account ? ' / ' + a.account : ''));
         });
@@ -2002,11 +2003,11 @@ const DEFAULT_ROLES = [
 const KINDS = {
   rotation: { label: 'Rotations', single: 'Rotation', fields: [
     ['account', 'Account', 'text', ['account', 'accountname', 'handle', 'konto', 'username', 'profile', 'channel', 'page', 'name']],
-    ['platform', 'Platform', 'text', ['platform', 'network', 'plattform', 'service', 'site', 'channeltype']],
+    ['platform', 'Platform', 'text', ['platform', 'network', 'plattform', 'service', 'site', 'channeltype', 'address']],
     ['spokesperson', 'Spokesperson', 'text', ['spokesperson', 'speaker', 'sprecher', 'executive', 'person']],
     ['owner', 'Owner', 'text', ['owner', 'responsible', 'verantwortlich', 'custodian', 'assignee', 'manager']],
     ['lastRotated', 'Last rotated', 'date', ['lastrotated', 'lastrotation', 'passwordlastchanged', 'passwordlastset', 'lastchanged', 'lastreset', 'letzterotation', 'changed']],
-    ['nextDue', 'Next due', 'date', ['nextdue', 'nextrotation', 'rotationdue', 'duedate', 'due', 'nachsterotation', 'naechsterotation', 'faellig', 'falligkeit', 'expires', 'expiry']],
+    ['nextDue', 'Next due', 'date', ['nextdue', 'rotationtargetdate', 'nextrotation', 'rotationdue', 'duedate', 'due', 'nachsterotation', 'naechsterotation', 'faellig', 'falligkeit', 'expires', 'expiry']],
     ['status', 'Status', 'text', ['status', 'state', 'zustand']],
     ['sourceRef', 'Source ID', 'text', ['objectid', 'id', 'ref', 'reference', 'key']],
     ['safe', 'Safe', 'text', ['safe', 'vault', 'folder', 'container']],
@@ -2195,12 +2196,13 @@ function guessHeaderRow(rows) {
 function suggestMapping(kind, headers) {
   const used = new Set(), mapping = {};
   const hs = headers.map(h => ({ h, n: hnorm(h) }));
-  for (const [key, , , syn] of KINDS[kind].fields) {
+  for (const [key, , type, syn] of KINDS[kind].fields) {
     let best = null, bestScore = 0;
     syn.forEach((s, si) => {
       const sn = hnorm(s);
       for (const { h, n } of hs) {
         if (used.has(h) || !n) continue;
+        if (type === 'date' && /^days/.test(n)) continue;   // a count of days (DaysUntilRotationDue) is not a date
         const score = n === sn ? 100 - si : (sn.length >= 4 && n.includes(sn)) ? 50 - si : 0;
         if (score > bestScore) { bestScore = score; best = h; }
       }

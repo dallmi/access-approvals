@@ -52,7 +52,8 @@ test('flow log: entries before script version 4 match by safe when the safe has 
 });
 
 test('flow log: test runs only when asked for, then marked as test', () => {
-  const tests = [{ at: '2026-12-18T11:00:00Z', kind: 'test', entries: [{ to: 'ann@example.org', cc: 'team@example.org', accounts: [acct('SM-A_B-OZM', 'Later', '2027-01-27')] }] },
+  const tests = [{ at: '2026-12-18T11:00:00Z', kind: 'test', entries: [{ to: 'ann@example.org', cc: 'team@example.org', accounts: [acct('SM-A_B-OZM', 'Later', '2027-01-27')] },
+    { to: 'me@example.org', cc: '', accounts: [{ key: 'gap:admin:SM-LOST-OZM/x', due: '' }, { key: 'gap:safe:WECHAT', due: '' }] }] },
     { at: '2026-12-18T11:00:01Z', kind: 'sample', entries: [] }];
   const hidden = world({ test: tests });
   assert.deepEqual([hidden.info.tests, hidden.info.reminders, hidden.c.lastReminded[LATER]], [2, 0, undefined]);
@@ -60,6 +61,7 @@ test('flow log: test runs only when asked for, then marked as test', () => {
   const r = shown.hist.get(LATER).at(-1).reminders;
   assert.deepEqual([r.length, r[0].test, r[0].to], [1, true, ['ann@example.org']]);
   assert.equal(shown.c.lastReminded[LATER], '2026-12-18T11:00:00.000Z');
+  assert.deepEqual(shown.info.unmatched, [], 'the gap mail in a test run names gaps, not accounts');
 });
 
 test('flow log: an account the tool has not imported is named, a broken log is ignored', () => {
