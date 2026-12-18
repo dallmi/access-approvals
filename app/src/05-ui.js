@@ -1004,7 +1004,7 @@ function exportCSV(tab) {
   else if (tab === 'requests') rows = [['Request', 'Account', 'Platform', 'Type', 'Requested for', 'Requested by', 'Requested on', 'Age (days)', 'Source status', 'Approver roles', 'Recorded here', 'Assigned', 'Source'], ...view.requests.map(i => [i.requestId, i.accountName, i.platform, i.requestType, i.requestedFor, i.requestedBy, i.requestedAt, i.age, STATUS_LABEL[i.status], i.roles.map(r => r.name).join('; '), i.local.state, i.assigned ? i.assigned.name : '', i.sourceName])];
   else if (tab === 'access') rows = [['Person', 'Account', 'Platform', 'Access role', 'Granted', 'Expires', 'Days left', 'Source'], ...view.access.map(i => [i.person, i.accountName, i.platform, i.accessRole, i.grantedAt, i.expiresAt, i.daysLeft, i.sourceName])];
   else rows = [['When', 'Who', 'What', 'Sign-in'], ...activityRows().map(r => [r.at, r.by, r.text, badgeText(r.badges)])];
-  download(`access-approvals-${tab}-${isoDate(new Date())}.csv`, toCSV(rows), 'text/csv');
+  download(`access-approvals-${tab}-${isoDate(new Date())}.xlsx`, toXLSX(rows, { home: 'Overview', report: 'Audit report' }[tab] || tab), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 }
 
 /* =========================================================================

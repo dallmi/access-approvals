@@ -18,6 +18,8 @@ const sentTo = r => `to ${esc(r.to.map(mailName).join(', ') || '—')}${r.cc.len
 const respOf = it => { const r = resolveRecipients(cfg, view, it); return r.to.length ? r.to.map(p => p.name || p.email).join(', ') : 'Team mailbox'; };
 // the reminder flows from the exports folder write to the Access Admins of the entitlements export, which the tool does not hold
 const byExportFlows = () => !!(flowInfo.runs || (showFlowTests() && flowInfo.tests));
+// the last run of the reminder flow, from its send log (a run that sent nothing leaves no trace there)
+const flowLastRun = () => { const at = [flowInfo.last, showFlowTests() ? flowInfo.lastTest : null].filter(Boolean).sort().pop(); return at ? ` Last run of the reminder flow that sent mail: ${fmtDay(at.slice(0, 10))}, ${at.slice(11, 16)} UTC.` : ''; };
 const flowStagesText = () => { const w = [...(flowInfo.stages || FLOW_STAGES)].sort((x, y) => y - x).map(n => (n % 7 ? plural(n, 'day') : plural(n / 7, 'week'))); return w.length > 1 ? w.slice(0, -1).join(', ') + ' and ' + w[w.length - 1] : w.join(''); };
 const remindedWho = it => (byExportFlows() ? 'the Access Admins' : remNow().mode === 'person' && resolveRecipients(cfg, view, it).to.length ? respOf(it) : 'the team mailbox');
 const nextOf = it => (byExportFlows() ? flowNextReminder(flowInfo, it, cyclesOf(it), new Date()) : nextReminder(cfg, it, cyclesOf(it), new Date(), remNow().freshUntil));
@@ -47,10 +49,20 @@ const ROT_VIEWS = { attention: i => DUE_NOW.includes(i.bucket), overdue: i => i.
 const REM_STAGES = [['none', 'Not reminded yet'], ['reminded', 'Reminded'], ['esc', 'Escalated']];
 const PERIODS = [['quarter', 'This quarter'], ['last', 'Last quarter'], ['year', 'This year']];
 const rotView = () => (ROT_VIEWS[fval('home', 'view')] ? fval('home', 'view') : 'attention');
+// the quick search, always visible in the filter bar: every word must appear in one of the account's main fields
+// (account, platform, safe, owner, spokesperson, who answers for it, the source, the due date, who was reminded)
+function quickMatch(it, q) {
+  const words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const sent = cyclesOf(it).flatMap(cy => cy.reminders.flatMap(r => [...r.to, ...r.cc]));
+  const hay = [it.accountName, it.platform, it.safe, it.owner, it.spokesperson, respOf(it), it.sourceName, it.due, ...sent].map(v => String(v || '').toLowerCase()).join(' | ');
+  return words.every(w => hay.includes(w));
+}
 const overviewShown = () => ui.tab === 'home' && view.rotations.length > 0;
 function overviewRows() {
   const pl = fval('home', 'platform'), sf = fval('home', 'safe'), rs = fval('home', 'resp'), rem = fval('home', 'rem');
-  return view.rotations.filter(i => ROT_VIEWS[rotView()](i) && (!pl || i.platform === pl) && (!sf || i.safe === sf) && (!rem || rotStage(i) === rem) && (!rs || respOf(i) === rs))
+  const q = fval('home', 'q');
+  return view.rotations.filter(i => ROT_VIEWS[rotView()](i) && quickMatch(i, q) && (!pl || i.platform === pl) && (!sf || i.safe === sf) && (!rem || rotStage(i) === rem) && (!rs || respOf(i) === rs))
     .sort((a, b) => (a.daysLeft == null ? 1e9 : a.daysLeft) - (b.daysLeft == null ? 1e9 : b.daysLeft) || String(a.accountName).localeCompare(String(b.accountName)));
 }
 function renderFbar() {
@@ -66,6 +78,7 @@ function renderFbar() {
   el.innerHTML = (tab === 'home'
     ? pre('view', 'attention', 'Needs attention', rot.filter(ROT_VIEWS.attention).length) + pre('view', 'overdue', 'Overdue', rot.filter(ROT_VIEWS.overdue).length) + pre('view', 'due', `Due within ${esc(cfg.settings.dueSoonDays)} days`, rot.filter(ROT_VIEWS.due).length) + pre('view', 'all', 'All', rot.length)
     : PERIODS.map(([v, l]) => pre('period', v, l)).join(''))
+    + `<input id="qs" type="search" class="qsearch" data-filter="${tab}:q" value="${esc(fval(tab, 'q'))}" placeholder="Search account, safe, platform, person…" aria-label="Quick search" autocomplete="off">`
     + `<span class="spacer"></span>${tagsHTML}<button class="btn sm" data-action="moreFilters" aria-expanded="${!!ui.more}">Filters${extra ? ' · ' + extra : ''} ${ui.more ? '▴' : '▾'}</button>
       <button class="btn sm" data-action="csv" data-tab="${tab}">${tab === 'home' ? 'Export this view' : 'Export for audit'}</button>
       ${ui.more ? `<div class="fmore">${selects}</div>` : ''}`;
@@ -86,11 +99,11 @@ function vOverview() {
   const auto = !inRun.length ? `<b>Runs by itself.</b> No reminder is due on ${fmtDay(run, true)}.`
     : staleNow ? `<b>On hold.</b> The reminders for ${plural(inRun.length, 'account')} wait for a fresh export.`
     : heldNext ? `<b>On hold from ${fmtDay(run, true)}.</b> By then the export is older than ${rr.maxImportAgeDays} days, so the reminders for ${plural(inRun.length, 'account')} would not go out. Import a fresh export before then.`
-    : `<b>Runs by itself.</b> On ${fmtDay(run, true)} ${byExportFlows() ? 'reminders go out' : 'the weekly reminder goes out'} for ${plural(inRun.length, 'account')}, to ${byExportFlows() ? `their Access Admins (from the entitlements export). The flow runs every weekday at 08:00 and writes ${flowStagesText()} before the due date (on a weekend the Friday before), then weekly while overdue` : rr.mode === 'person' && !(people.size === 1 && people.has('the team mailbox')) ? plural(people.size, 'recipient') : 'the team mailbox'}.`;
+    : `<b>Runs by itself.</b> On ${fmtDay(run, true)} ${byExportFlows() ? 'reminders go out' : 'the weekly reminder goes out'} for ${plural(inRun.length, 'account')}, to ${byExportFlows() ? `their Access Admins (from the entitlements export). The flow runs every weekday at 08:00 and reminds ${flowStagesText()} before the due date (on a weekend the Friday before), then weekly while overdue` : rr.mode === 'person' && !(people.size === 1 && people.has('the team mailbox')) ? plural(people.size, 'recipient') : 'the team mailbox'}.`;
   const warn = flowTestBanner() + (coordinator() ? holdBanner() + shrunkImports().map(x => `<div class="banner warn">${esc(x.name)} lost ${x.removed} of ${plural(x.before, 'account')} against the import before. Check that the export was complete.</div>`).join('') : '');
   return `${warn}<h1 class="page-title">${esc(title)}</h1>
     <p class="subtitle">Where every password stands today · ${plural(rot.length, 'account')}${latest ? ' · last export ' + ago(latest) : ''}</p>
-    <div class="auto ${staleNow || heldNext ? 'hold' : ''}"><span>${auto}${cfg.reminders.length ? '' : ' No reminder is on record yet: the weekly flow has to be set up once.'}</span></div>
+    <div class="auto ${staleNow || heldNext ? 'hold' : ''}"><span>${auto}${byExportFlows() ? flowLastRun() : cfg.reminders.length ? '' : ' No reminder is on record yet: the weekly flow has to be set up once.'}</span></div>
     <div class="tools"><span>${plural(rows.length, 'account')}${rows.length !== rot.length ? ' of ' + rot.length : ''} · click a row for its record</span>
       <span class="legend"><span><span class="dots"><i></i></span>reminder</span>${anyEsc ? '<span><span class="dots"><i class="l2"></i></span>line manager written to</span><span><span class="dots"><i class="l3"></i></span>head of team written to</span>' : ''}${pick ? '<span><span class="dots"><i class="h"></i></span>sent by hand</span>' : ''}<span><span class="dots"><i class="due"></i></span>due date</span></span></div>
     ${pick && picked.length ? `<div class="selbar"><span><b>${plural(picked.length, 'account')} selected</b></span><span><button class="btn primary sm" data-action="bulkSend">Send reminder now</button> <button class="btn sm" data-action="bulkClear">Clear</button></span></div>` : ''}
@@ -113,8 +126,8 @@ function reportPeriod() {
   return [isoDate(d), isoDate(new Date(d.getFullYear(), d.getMonth() + 3, 0))];
 }
 function reportRows() {
-  const [from, to] = reportPeriod(), pl = fval('report', 'platform'), sf = fval('report', 'safe');
-  return auditRows(cfg, view, rotHist(), from, to, new Date()).map(r => ({ ...r, it: view.byKey.get(r.key) })).filter(r => r.it && (!pl || r.it.platform === pl) && (!sf || r.it.safe === sf));
+  const [from, to] = reportPeriod(), pl = fval('report', 'platform'), sf = fval('report', 'safe'), q = fval('report', 'q');
+  return auditRows(cfg, view, rotHist(), from, to, new Date()).map(r => ({ ...r, it: view.byKey.get(r.key) })).filter(r => r.it && quickMatch(r.it, q) && (!pl || r.it.platform === pl) && (!sf || r.it.safe === sf));
 }
 const resultPill = r => r.daysEarly == null ? `<span class="pill p-red">${r.daysOverdue} d overdue</span>` : r.daysEarly >= 0 ? `<span class="pill p-green">${r.daysEarly} d early</span>` : `<span class="pill p-amber">${-r.daysEarly} d late</span>`;
 function vReport() {
@@ -222,7 +235,7 @@ function exportRecord() {
   const it = view.byKey.get(ui.drawer); if (!it) return;
   const rows = [['Date', 'Password due', 'What', 'To', 'Copy']];
   cyclesOf(it).forEach((cy, ci) => recordEvents(it, ci).forEach(e => rows.push([e.day, cy.due || '', e.what, (e.to || []).join(', '), (e.cc || []).join(', ')])));
-  download(`record-${slug(it.accountName)}-${slug(it.platform || 'account')}-${isoDate(new Date())}.csv`, toCSV(rows), 'text/csv');
+  download(`record-${slug(it.accountName)}-${slug(it.platform || 'account')}-${isoDate(new Date())}.xlsx`, toXLSX(rows, 'Record'), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 }
 function rotationCSV(tab) {
   if (tab === 'home') return [['Account', 'Platform', 'Safe', 'Due', 'Days left', 'Responsible', 'Reminders', 'Last reminder', 'Last reminder to', 'Next step', 'Next step on'], ...overviewRows().map(i => {

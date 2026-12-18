@@ -79,8 +79,4 @@ function download(name, text, type) {
   a.href = URL.createObjectURL(new Blob([text], { type: type || 'text/plain' }));
   a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1500);
 }
-function toCSV(rows) {
-  const q = v => { const s = String(v == null ? '' : v); return /[",;\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-  return '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n');
-}
 

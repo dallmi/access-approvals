@@ -4,7 +4,7 @@
 // writes the identity stamps): a browser is recognised by the sign-in on its own files, a new browser writes one
 // marker event, and after a restart the person is known at once.
 const { chromium } = require('playwright');
-const { nav } = require('./nav.js');
+const { nav, xlsxRows } = require('./nav.js');
 const assert = require('assert');
 const { stampAll } = require('./fake-stamps.js');
 const path = require('path'); const ROOT = path.join(__dirname, '..'); require('fs').mkdirSync(path.join(__dirname, 'output'), { recursive: true }); process.chdir(path.join(__dirname, 'output'));
@@ -172,12 +172,24 @@ const FOLDER = 'hometest', ANNA = 'anna@example.com', LEA = 'lea@example.com';
     await d.click('#drawer [data-action=otherCycle]');
     assert.ok(/closed/.test(await text(d, '#drawer .p-next')) && /Password rotated/.test(await text(d, '#drawer .tl')), 'the earlier due date with its outcome');
     const [rec] = await Promise.all([d.waitForEvent('download'), d.click('[data-action=exportRecord]')]);
-    const recCsv = fs.readFileSync(await rec.path(), 'utf8');
+    assert.ok(rec.suggestedFilename().endsWith('.xlsx'), 'the record downloads as Excel');
+    const recCsv = xlsxRows(await rec.path()).join('\n');
     assert.ok(/Password rotated/.test(recCsv) && /Reminder 1/.test(recCsv) && /Called the owner/.test(recCsv), 'the exported record holds both due dates and the note');
     await d.keyboard.press('Escape');
     assert.ok(!(await d.$eval('#drawer', e => e.classList.contains('open'))) && !(await d.$('table.rot tbody tr.cur')), 'Esc closes the panel');
     const [dl] = await Promise.all([d.waitForEvent('download'), d.click('#fbar [data-action=csv]')]);
-    assert.ok(/Next step on/.test(fs.readFileSync(await dl.path(), 'utf8').split('\n')[0]), 'Export this view');
+    assert.ok(dl.suggestedFilename().endsWith('.xlsx') && /Next step on/.test(xlsxRows(await dl.path())[0]), 'Export this view, as Excel');
+    // quick search: always visible, narrows the list while typing, keeps the cursor in the box
+    assert.ok(await d.isVisible('#qs'), 'the quick search is visible without opening Filters');
+    const before = (await d.$$('table.rot tbody tr')).length, first = (await text(d, 'table.rot tbody tr:first-child td:first-child')).split('\n')[0].trim();
+    await d.click('#qs'); await d.keyboard.type(first, { delay: 20 }); await d.waitForTimeout(150);
+    const found = await d.$$eval('table.rot tbody tr', trs => trs.map(t => t.innerText));
+    assert.ok(found.length >= 1 && found.length <= before && found.every(t => t.includes(first)), 'only matching accounts stay: ' + found.length + ' of ' + before);
+    assert.equal(await d.evaluate(() => document.activeElement.id), 'qs', 'the cursor stays in the search box');
+    await d.fill('#qs', 'no-such-account-xyz'); await d.waitForTimeout(150);
+    assert.equal((await d.$$('table.rot tbody tr')).length, 0, 'nothing matches');
+    await d.fill('#qs', ''); await d.waitForTimeout(150);
+    assert.equal((await d.$$('table.rot tbody tr')).length, before, 'an empty search shows all again');
     // several accounts at once: tick them, one confirmation, each goes to its own people
     await d.check('table.rot tbody tr:nth-child(2) [data-change=sel]'); await d.check('table.rot tbody tr:nth-child(3) [data-change=sel]');
     assert.ok(!(await d.$eval('#drawer', e => e.classList.contains('open'))), 'ticking a row does not open its record');
@@ -203,7 +215,7 @@ const FOLDER = 'hometest', ANNA = 'anna@example.com', LEA = 'lea@example.com';
     await d.click('[data-action=preset][data-v=year]');
     assert.ok(await rowsN() >= Number(nums[0].split(' ')[0]), 'the whole year holds at least the quarter');
     const [au] = await Promise.all([d.waitForEvent('download'), d.click('#fbar [data-action=csv]')]);
-    assert.ok(/Reminded with the first weekly run/.test(fs.readFileSync(await au.path(), 'utf8').split('\n')[0]), 'Export for audit');
+    assert.ok(au.suggestedFilename().endsWith('.xlsx') && /Reminded with the first weekly run/.test(xlsxRows(await au.path())[0]), 'Export for audit, as Excel');
     await d.screenshot({ path: 'h-report.png', fullPage: true });
 
     // ---- set-up: three steps; every other page one click further away ----

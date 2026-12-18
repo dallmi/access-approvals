@@ -46,6 +46,7 @@ nav button.sec{font-size:.78rem;padding:.7rem .7rem}
 .preset:hover{border-color:var(--grey-4)}
 .preset.on{background:var(--primary);border-color:var(--primary);color:var(--white);font-weight:600}
 .preset b{font-weight:600;margin-left:.3rem}
+.qsearch{width:17rem;max-width:40vw;font-size:.82rem}
 .ftag{display:inline-flex;align-items:center;gap:.3rem;padding:.2rem .5rem;background:var(--info-bg);color:var(--info);border-radius:var(--radius);font-size:.74rem;border:0;cursor:pointer}
 .fmore{flex-basis:100%;display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;padding-top:.45rem;border-top:1px solid var(--surface);margin-top:.15rem}
 .fmore select{font-size:.78rem;border:1px solid var(--grey-1);border-radius:var(--radius);padding:.25rem .4rem;background:var(--white);color:var(--grey-6)}
@@ -342,6 +343,106 @@ function defaultStatus(raw) {
   if (!r) return 'other';
   for (const [k, re] of STATUS_RULES) if (re.test(r)) return k;
   return 'other';
+}
+// A small Excel writer for the tool's exports (Overview, audit report, record, tables): one sheet, a bold frozen
+// header with a filter, numbers as numbers and yyyy-mm-dd as real dates. No library: the tool stays one HTML file.
+// The zip is stored, not compressed: exports are small. Pure: returns bytes, the page downloads them.
+
+const enc = new TextEncoder();
+const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+// characters XML 1.0 does not allow are dropped; & < > " are escaped
+const esc = s => String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+function colName(i) {
+  let s = '';
+  for (i += 1; i > 0; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + ((i - 1) % 26)) + s;
+  return s;
+}
+// days since 1899-12-30, as Excel counts
+const serial = day => Math.round((Date.parse(day + 'T00:00:00Z') - Date.UTC(1899, 11, 30)) / 86400000);
+
+function cellXml(ref, v, header) {
+  if (v == null || v === '') return '';
+  if (header) return `<c r="${ref}" t="inlineStr" s="2"><is><t xml:space="preserve">${esc(v)}</t></is></c>`;
+  if (typeof v === 'number' && Number.isFinite(v)) return `<c r="${ref}"><v>${v}</v></c>`;
+  if (typeof v === 'string' && DATE.test(v)) return `<c r="${ref}" s="1"><v>${serial(v)}</v></c>`;
+  return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${esc(v)}</t></is></c>`;
+}
+
+function sheetXml(rows) {
+  const width = Math.max(1, ...rows.map(r => r.length));
+  const cols = Array.from({ length: width }, (_, c) => {
+    const len = Math.max(8, ...rows.map(r => String(r[c] == null ? '' : r[c]).split('\n')[0].length));
+    return `<col min="${c + 1}" max="${c + 1}" width="${Math.min(60, len + 2)}" customWidth="1"/>`;
+  }).join('');
+  const body = rows.map((r, i) => `<row r="${i + 1}">${r.map((v, c) => cellXml(colName(c) + (i + 1), v, i === 0)).join('')}</row>`).join('');
+  const last = colName(width - 1) + Math.max(1, rows.length);
+  return XML + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' +
+    `<cols>${cols}</cols><sheetData>${body}</sheetData>` + (rows.length ? `<autoFilter ref="A1:${last}"/>` : '') + '</worksheet>';
+}
+
+const STYLES = XML + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+  '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>' +
+  '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+  '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+  '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+  '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+  '<xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+  '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>' +
+  '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+
+function files(rows, sheetName) {
+  const name = esc(String(sheetName || 'Export').replace(/[\\/?*[\]:]/g, ' ').slice(0, 31) || 'Export');
+  return [
+    ['[Content_Types].xml', XML + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+      '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+      '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
+    ['_rels/.rels', XML + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+    ['xl/workbook.xml', XML + '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+      `<sheets><sheet name="${name}" sheetId="1" r:id="rId1"/></sheets>` +
+      (rows.length ? `<definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'${name.replace(/'/g, "''")}'!$A$1:$${colName(Math.max(1, ...rows.map(r => r.length)) - 1)}$${rows.length}</definedName></definedNames>` : '') +
+      '</workbook>'],
+    ['xl/_rels/workbook.xml.rels', XML + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
+    ['xl/styles.xml', STYLES],
+    ['xl/worksheets/sheet1.xml', sheetXml(rows)]
+  ];
+}
+
+const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(bytes) { let c = 0xFFFFFFFF; for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+
+// a stored zip: local headers with the data, then the central directory
+function zip(entries) {
+  const parts = [], central = [];
+  let offset = 0;
+  const u16 = v => [v & 0xFF, (v >>> 8) & 0xFF], u32 = v => [v & 0xFF, (v >>> 8) & 0xFF, (v >>> 16) & 0xFF, (v >>> 24) & 0xFF];
+  for (const [name, text] of entries) {
+    const nameBytes = enc.encode(name), data = enc.encode(text), crc = crc32(data);
+    const common = [...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0x21), ...u32(crc), ...u32(data.length), ...u32(data.length), ...u16(nameBytes.length), ...u16(0)];
+    const local = new Uint8Array([...u32(0x04034B50), ...common, ...nameBytes]);
+    parts.push(local, data);
+    central.push(new Uint8Array([...u32(0x02014B50), ...u16(20), ...common, ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(offset), ...nameBytes]));
+    offset += local.length + data.length;
+  }
+  const size = central.reduce((n, c) => n + c.length, 0);
+  const end = new Uint8Array([...u32(0x06054B50), ...u16(0), ...u16(0), ...u16(entries.length), ...u16(entries.length), ...u32(size), ...u32(offset), ...u16(0)]);
+  const out = new Uint8Array(offset + size + end.length);
+  let at = 0;
+  for (const p of [...parts, ...central, end]) { out.set(p, at); at += p.length; }
+  return out;
+}
+
+/** rows: arrays of cells, the first row the header. Returns the bytes of an .xlsx file. */
+function toXLSX(rows, sheetName) {
+  return zip(files((rows || []).map(r => (Array.isArray(r) ? r : [])), sheetName));
 }
 // Row filter per source: keep only the rows of one team from a global export. Pure: no DOM, no clock.
 // A filter is a list of conditions { column, op, value }; every condition must hold (AND).
@@ -2111,10 +2212,6 @@ function download(name, text, type) {
   a.href = URL.createObjectURL(new Blob([text], { type: type || 'text/plain' }));
   a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1500);
 }
-function toCSV(rows) {
-  const q = v => { const s = String(v == null ? '' : v); return /[",;\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-  return '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n');
-}
 
 /* =========================================================================
    File parsing (CSV / TSV / XLSX / JSON) — runs only in this browser
@@ -3694,7 +3791,7 @@ function exportCSV(tab) {
   else if (tab === 'requests') rows = [['Request', 'Account', 'Platform', 'Type', 'Requested for', 'Requested by', 'Requested on', 'Age (days)', 'Source status', 'Approver roles', 'Recorded here', 'Assigned', 'Source'], ...view.requests.map(i => [i.requestId, i.accountName, i.platform, i.requestType, i.requestedFor, i.requestedBy, i.requestedAt, i.age, STATUS_LABEL[i.status], i.roles.map(r => r.name).join('; '), i.local.state, i.assigned ? i.assigned.name : '', i.sourceName])];
   else if (tab === 'access') rows = [['Person', 'Account', 'Platform', 'Access role', 'Granted', 'Expires', 'Days left', 'Source'], ...view.access.map(i => [i.person, i.accountName, i.platform, i.accessRole, i.grantedAt, i.expiresAt, i.daysLeft, i.sourceName])];
   else rows = [['When', 'Who', 'What', 'Sign-in'], ...activityRows().map(r => [r.at, r.by, r.text, badgeText(r.badges)])];
-  download(`access-approvals-${tab}-${isoDate(new Date())}.csv`, toCSV(rows), 'text/csv');
+  download(`access-approvals-${tab}-${isoDate(new Date())}.xlsx`, toXLSX(rows, { home: 'Overview', report: 'Audit report' }[tab] || tab), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 }
 
 /* =========================================================================
@@ -4261,6 +4358,8 @@ const sentTo = r => `to ${esc(r.to.map(mailName).join(', ') || '—')}${r.cc.len
 const respOf = it => { const r = resolveRecipients(cfg, view, it); return r.to.length ? r.to.map(p => p.name || p.email).join(', ') : 'Team mailbox'; };
 // the reminder flows from the exports folder write to the Access Admins of the entitlements export, which the tool does not hold
 const byExportFlows = () => !!(flowInfo.runs || (showFlowTests() && flowInfo.tests));
+// the last run of the reminder flow, from its send log (a run that sent nothing leaves no trace there)
+const flowLastRun = () => { const at = [flowInfo.last, showFlowTests() ? flowInfo.lastTest : null].filter(Boolean).sort().pop(); return at ? ` Last run of the reminder flow that sent mail: ${fmtDay(at.slice(0, 10))}, ${at.slice(11, 16)} UTC.` : ''; };
 const flowStagesText = () => { const w = [...(flowInfo.stages || FLOW_STAGES)].sort((x, y) => y - x).map(n => (n % 7 ? plural(n, 'day') : plural(n / 7, 'week'))); return w.length > 1 ? w.slice(0, -1).join(', ') + ' and ' + w[w.length - 1] : w.join(''); };
 const remindedWho = it => (byExportFlows() ? 'the Access Admins' : remNow().mode === 'person' && resolveRecipients(cfg, view, it).to.length ? respOf(it) : 'the team mailbox');
 const nextOf = it => (byExportFlows() ? flowNextReminder(flowInfo, it, cyclesOf(it), new Date()) : nextReminder(cfg, it, cyclesOf(it), new Date(), remNow().freshUntil));
@@ -4290,10 +4389,20 @@ const ROT_VIEWS = { attention: i => DUE_NOW.includes(i.bucket), overdue: i => i.
 const REM_STAGES = [['none', 'Not reminded yet'], ['reminded', 'Reminded'], ['esc', 'Escalated']];
 const PERIODS = [['quarter', 'This quarter'], ['last', 'Last quarter'], ['year', 'This year']];
 const rotView = () => (ROT_VIEWS[fval('home', 'view')] ? fval('home', 'view') : 'attention');
+// the quick search, always visible in the filter bar: every word must appear in one of the account's main fields
+// (account, platform, safe, owner, spokesperson, who answers for it, the source, the due date, who was reminded)
+function quickMatch(it, q) {
+  const words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const sent = cyclesOf(it).flatMap(cy => cy.reminders.flatMap(r => [...r.to, ...r.cc]));
+  const hay = [it.accountName, it.platform, it.safe, it.owner, it.spokesperson, respOf(it), it.sourceName, it.due, ...sent].map(v => String(v || '').toLowerCase()).join(' | ');
+  return words.every(w => hay.includes(w));
+}
 const overviewShown = () => ui.tab === 'home' && view.rotations.length > 0;
 function overviewRows() {
   const pl = fval('home', 'platform'), sf = fval('home', 'safe'), rs = fval('home', 'resp'), rem = fval('home', 'rem');
-  return view.rotations.filter(i => ROT_VIEWS[rotView()](i) && (!pl || i.platform === pl) && (!sf || i.safe === sf) && (!rem || rotStage(i) === rem) && (!rs || respOf(i) === rs))
+  const q = fval('home', 'q');
+  return view.rotations.filter(i => ROT_VIEWS[rotView()](i) && quickMatch(i, q) && (!pl || i.platform === pl) && (!sf || i.safe === sf) && (!rem || rotStage(i) === rem) && (!rs || respOf(i) === rs))
     .sort((a, b) => (a.daysLeft == null ? 1e9 : a.daysLeft) - (b.daysLeft == null ? 1e9 : b.daysLeft) || String(a.accountName).localeCompare(String(b.accountName)));
 }
 function renderFbar() {
@@ -4309,6 +4418,7 @@ function renderFbar() {
   el.innerHTML = (tab === 'home'
     ? pre('view', 'attention', 'Needs attention', rot.filter(ROT_VIEWS.attention).length) + pre('view', 'overdue', 'Overdue', rot.filter(ROT_VIEWS.overdue).length) + pre('view', 'due', `Due within ${esc(cfg.settings.dueSoonDays)} days`, rot.filter(ROT_VIEWS.due).length) + pre('view', 'all', 'All', rot.length)
     : PERIODS.map(([v, l]) => pre('period', v, l)).join(''))
+    + `<input id="qs" type="search" class="qsearch" data-filter="${tab}:q" value="${esc(fval(tab, 'q'))}" placeholder="Search account, safe, platform, person…" aria-label="Quick search" autocomplete="off">`
     + `<span class="spacer"></span>${tagsHTML}<button class="btn sm" data-action="moreFilters" aria-expanded="${!!ui.more}">Filters${extra ? ' · ' + extra : ''} ${ui.more ? '▴' : '▾'}</button>
       <button class="btn sm" data-action="csv" data-tab="${tab}">${tab === 'home' ? 'Export this view' : 'Export for audit'}</button>
       ${ui.more ? `<div class="fmore">${selects}</div>` : ''}`;
@@ -4329,11 +4439,11 @@ function vOverview() {
   const auto = !inRun.length ? `<b>Runs by itself.</b> No reminder is due on ${fmtDay(run, true)}.`
     : staleNow ? `<b>On hold.</b> The reminders for ${plural(inRun.length, 'account')} wait for a fresh export.`
     : heldNext ? `<b>On hold from ${fmtDay(run, true)}.</b> By then the export is older than ${rr.maxImportAgeDays} days, so the reminders for ${plural(inRun.length, 'account')} would not go out. Import a fresh export before then.`
-    : `<b>Runs by itself.</b> On ${fmtDay(run, true)} ${byExportFlows() ? 'reminders go out' : 'the weekly reminder goes out'} for ${plural(inRun.length, 'account')}, to ${byExportFlows() ? `their Access Admins (from the entitlements export). The flow runs every weekday at 08:00 and writes ${flowStagesText()} before the due date (on a weekend the Friday before), then weekly while overdue` : rr.mode === 'person' && !(people.size === 1 && people.has('the team mailbox')) ? plural(people.size, 'recipient') : 'the team mailbox'}.`;
+    : `<b>Runs by itself.</b> On ${fmtDay(run, true)} ${byExportFlows() ? 'reminders go out' : 'the weekly reminder goes out'} for ${plural(inRun.length, 'account')}, to ${byExportFlows() ? `their Access Admins (from the entitlements export). The flow runs every weekday at 08:00 and reminds ${flowStagesText()} before the due date (on a weekend the Friday before), then weekly while overdue` : rr.mode === 'person' && !(people.size === 1 && people.has('the team mailbox')) ? plural(people.size, 'recipient') : 'the team mailbox'}.`;
   const warn = flowTestBanner() + (coordinator() ? holdBanner() + shrunkImports().map(x => `<div class="banner warn">${esc(x.name)} lost ${x.removed} of ${plural(x.before, 'account')} against the import before. Check that the export was complete.</div>`).join('') : '');
   return `${warn}<h1 class="page-title">${esc(title)}</h1>
     <p class="subtitle">Where every password stands today · ${plural(rot.length, 'account')}${latest ? ' · last export ' + ago(latest) : ''}</p>
-    <div class="auto ${staleNow || heldNext ? 'hold' : ''}"><span>${auto}${cfg.reminders.length ? '' : ' No reminder is on record yet: the weekly flow has to be set up once.'}</span></div>
+    <div class="auto ${staleNow || heldNext ? 'hold' : ''}"><span>${auto}${byExportFlows() ? flowLastRun() : cfg.reminders.length ? '' : ' No reminder is on record yet: the weekly flow has to be set up once.'}</span></div>
     <div class="tools"><span>${plural(rows.length, 'account')}${rows.length !== rot.length ? ' of ' + rot.length : ''} · click a row for its record</span>
       <span class="legend"><span><span class="dots"><i></i></span>reminder</span>${anyEsc ? '<span><span class="dots"><i class="l2"></i></span>line manager written to</span><span><span class="dots"><i class="l3"></i></span>head of team written to</span>' : ''}${pick ? '<span><span class="dots"><i class="h"></i></span>sent by hand</span>' : ''}<span><span class="dots"><i class="due"></i></span>due date</span></span></div>
     ${pick && picked.length ? `<div class="selbar"><span><b>${plural(picked.length, 'account')} selected</b></span><span><button class="btn primary sm" data-action="bulkSend">Send reminder now</button> <button class="btn sm" data-action="bulkClear">Clear</button></span></div>` : ''}
@@ -4356,8 +4466,8 @@ function reportPeriod() {
   return [isoDate(d), isoDate(new Date(d.getFullYear(), d.getMonth() + 3, 0))];
 }
 function reportRows() {
-  const [from, to] = reportPeriod(), pl = fval('report', 'platform'), sf = fval('report', 'safe');
-  return auditRows(cfg, view, rotHist(), from, to, new Date()).map(r => ({ ...r, it: view.byKey.get(r.key) })).filter(r => r.it && (!pl || r.it.platform === pl) && (!sf || r.it.safe === sf));
+  const [from, to] = reportPeriod(), pl = fval('report', 'platform'), sf = fval('report', 'safe'), q = fval('report', 'q');
+  return auditRows(cfg, view, rotHist(), from, to, new Date()).map(r => ({ ...r, it: view.byKey.get(r.key) })).filter(r => r.it && quickMatch(r.it, q) && (!pl || r.it.platform === pl) && (!sf || r.it.safe === sf));
 }
 const resultPill = r => r.daysEarly == null ? `<span class="pill p-red">${r.daysOverdue} d overdue</span>` : r.daysEarly >= 0 ? `<span class="pill p-green">${r.daysEarly} d early</span>` : `<span class="pill p-amber">${-r.daysEarly} d late</span>`;
 function vReport() {
@@ -4465,7 +4575,7 @@ function exportRecord() {
   const it = view.byKey.get(ui.drawer); if (!it) return;
   const rows = [['Date', 'Password due', 'What', 'To', 'Copy']];
   cyclesOf(it).forEach((cy, ci) => recordEvents(it, ci).forEach(e => rows.push([e.day, cy.due || '', e.what, (e.to || []).join(', '), (e.cc || []).join(', ')])));
-  download(`record-${slug(it.accountName)}-${slug(it.platform || 'account')}-${isoDate(new Date())}.csv`, toCSV(rows), 'text/csv');
+  download(`record-${slug(it.accountName)}-${slug(it.platform || 'account')}-${isoDate(new Date())}.xlsx`, toXLSX(rows, 'Record'), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 }
 function rotationCSV(tab) {
   if (tab === 'home') return [['Account', 'Platform', 'Safe', 'Due', 'Days left', 'Responsible', 'Reminders', 'Last reminder', 'Last reminder to', 'Next step', 'Next step on'], ...overviewRows().map(i => {

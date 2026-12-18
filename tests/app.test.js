@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { nav } = require('./nav.js');
+const { nav, xlsxRows } = require('./nav.js');
 const { stampAll } = require('./fake-stamps.js');
 const path = require('path'); const ROOT = path.join(__dirname, '..'); require('fs').mkdirSync(path.join(__dirname, 'output'), { recursive: true }); process.chdir(path.join(__dirname, 'output'));
 const http = require('http'); const fs = require('fs');
@@ -127,8 +127,8 @@ const log = (...a) => console.log(...a);
     must((await g.$$eval('tbody tr', r => r.length)) === 2, 'rotations: the Safe filter narrows the table');
     must(!/NaN|undefined|null/.test(await g.$eval('main', m => m.innerText)), 'rotations: no NaN/undefined/null');
     const [dl] = await Promise.all([g.waitForEvent('download'), g.click('[data-action=csv][data-tab=rotations]')]);
-    const csvOut = fs.readFileSync(await dl.path(), 'utf8');
-    must(/Safe/.test(csvOut.split('\n')[0]) && /Last reminded/.test(csvOut.split('\n')[0]) && /SAFE-BETA/.test(csvOut), 'rotations: the CSV export has Safe and Last reminded');
+    const out = xlsxRows(await dl.path());
+    must(/Safe/.test(out[0]) && /Last reminded/.test(out[0]) && /SAFE-BETA/.test(out.join('\n')), 'rotations: the Excel export has Safe and Last reminded');
     // settings are saved through settings_set
     await nav(g, 'settings');
     const rc = await g.$eval('#view', v => { const c = [...v.querySelectorAll('.card')].find(x => /Rotation reminders/.test(x.querySelector('h2').innerText)); return c ? c.innerText : null; });
