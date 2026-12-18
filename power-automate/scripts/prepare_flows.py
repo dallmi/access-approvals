@@ -341,6 +341,27 @@ def get_team_mailbox(local_file):
     return mailbox
 
 
+def get_gaps_to(local_file, suggested=""):
+    """Who gets the mail about gaps in the data (accounts without an Access Admin and the like), in test and live."""
+    data = load_settings(local_file)
+    saved = data.get("gaps_to") or ""
+    if EMAIL.match(saved):
+        print(f"   Gespeichert: Mail zu Luecken in den Daten geht an {saved}")
+        if ask("   Weiter damit? [J/n]").lower() not in ("n", "nein"):
+            return saved
+    print("\n   Wer bekommt die Mail zu Luecken in den Daten (Konten ohne Access Admin, Berechtigungen ohne Safe)?")
+    print("   Sie geht auch im Echtbetrieb nur an diese eine Adresse." + (f" Enter = {suggested}" if suggested else ""))
+    while True:
+        email = ask("   E-Mail:").lower() or suggested.lower()
+        if EMAIL.match(email):
+            break
+        print("   Das ist keine gueltige E-Mail-Adresse (genau eine Adresse).")
+    data["gaps_to"] = email
+    local_file.parent.mkdir(exist_ok=True)
+    local_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return email
+
+
 def mode_values(live):
     """Test and live differ in the window, the send log and the flow's name; a test never marks anybody as reminded."""
     return {"__MODE__": "live" if live else "test", "__LEAD_DAYS__": str(LEAD_DAYS if live else TEST_LEAD_DAYS),
@@ -400,6 +421,7 @@ def main(argv=None, root=None, now=None):
         values.update(mode_values(live))
         values["__TEAM_MAILBOX__"] = get_team_mailbox(local_file)
         values["__TEST_TO__"] = "" if live else values.get("__TEST_TO__") or get_test_email(local_file)
+        values["__GAPS_TO__"] = get_gaps_to(local_file, load_settings(local_file).get("test_email") or "")
         print("   ECHTBETRIEB: Die Mails gehen an die Access Admins." if live else "   Testmodus: Alle Mails gehen nur an dich.")
     if "test-mail" in wanted:
         print(f"   Der Test-Flow schickt bis {values['__STOP_AT__']} (UTC, also {STOP_HOURS} Stunden ab jetzt) Mails, danach nichts mehr.")

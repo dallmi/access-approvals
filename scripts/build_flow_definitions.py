@@ -752,7 +752,8 @@ def rotation_exports(monday):
     }
     actions = {
         "Settings": compose({"mode": "__MODE__", "leadDays": "@int('__LEAD_DAYS__')", "repeatDays": 7, "maxAgeDays": 14,
-                             "team": "__TEAM_MAILBOX__", "testTo": "__TEST_TO__"}, {}),
+                             "team": "__TEAM_MAILBOX__", "testTo": "__TEST_TO__",
+                             "gapsTo": "__GAPS_TO__"}, {}),
         "Today": compose("@convertTimeZone(utcNow(), 'UTC', 'W. Europe Standard Time', 'yyyy-MM-dd')", after("Settings")),
         "Reports": variable("Reports", "array", [], after("Today")),
         "Sent": variable("Sent", "array", [], after("Reports")),

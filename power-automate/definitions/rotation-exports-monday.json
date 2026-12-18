@@ -57,7 +57,8 @@
           "repeatDays": 7,
           "maxAgeDays": 14,
           "team": "__TEAM_MAILBOX__",
-          "testTo": "__TEST_TO__"
+          "testTo": "__TEST_TO__",
+          "gapsTo": "__GAPS_TO__"
         },
         "runAfter": {}
       },

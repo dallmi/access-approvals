@@ -1,6 +1,6 @@
 # Passwort-Erinnerungen direkt aus den Exporten
 
-Stand: 17.12.2026. Als Ganzes lokal durchgespielt (Flow im Simulator mit dem echten Office Script), in der echten Umgebung noch nicht gelaufen. Voraussetzung ist der bestandene Test aus `TEST-EXPORT-ORDNER.md`: Ordner, Office Script und Probe-Flow gibt es dann schon.
+Stand: 18.12.2026. Version 2 lief am 18.12.2026 in der echten Umgebung im Testmodus (echte Exporte, Mails nur an den Tester). Version 3 (Mail zu Lücken in den Daten, Übersicht pro Konto) ist lokal durchgespielt, in der echten Umgebung noch nicht gelaufen. Voraussetzung ist der bestandene Test aus `TEST-EXPORT-ORDNER.md`: Ordner, Office Script und Probe-Flow gibt es dann schon.
 
 ## Was passiert
 
@@ -12,10 +12,13 @@ Stand: 17.12.2026. Als Ganzes lokal durchgespielt (Flow im Simulator mit dem ech
 
 Dasselbe läuft zusätzlich **jeden Montag um 8 Uhr**, auch ohne neuen Export.
 
+Beide Flows rufen dieselbe Planung im Office Script auf. Was ein Lauf verschickt, steht im Versandprotokoll; der andere Flow schickt es deshalb nicht noch einmal.
+
 | Regel | Im Einzelnen |
 |---|---|
 | Wer ist Access Admin? | Pro Person und Berechtigung zählt nur die neueste Zeile (`UpdateDate`). Sie muss *Active* und gültig sein und eine E-Mail-Adresse haben |
-| Konto ohne Access Admin oder ohne Datum | Mail an das Team-Postfach |
+| Konto ohne Access Admin oder ohne Datum, fällig | Mail an das Team-Postfach |
+| Lücken in den Daten | Eine Mail an **eine** feste Adresse (Frage in `prepare_flows.py`), unabhängig von der Fälligkeit: Konten ohne Access Admin (mit der gesuchten Berechtigung), Konten ohne Fälligkeitsdatum, `_PWADM`-Berechtigungen ohne Safe in CyberArk (oft der Gegenpart eines Kontos ohne Admin), aktive Access Admins ohne E-Mail. Sie kommt sofort, wenn eine Lücke neu ist, sonst höchstens einmal pro Woche, solange Lücken bestehen. Neue Lücken sind mit *new* markiert |
 | Es geht keine Erinnerung raus, nur ein Hinweis ans Team | Ein Export fehlt, ist älter als 14 Tage, unvollständig oder nicht lesbar, oder weniger als die Hälfte der Konten findet einen Access Admin |
 | Versandprotokoll | `state/password-reminder-log.json` im Daten-Ordner: wann, an wen, CC, welche Konten, welches Fälligkeitsdatum. Im Testmodus getrennt: `password-reminder-log-test.json` |
 
@@ -27,7 +30,7 @@ Erinnerungen können bis zu 13 Tage auseinanderliegen, wenn ein Export mitten in
 
 1. `install_access_approvals.py` von GitHub kopieren (**Copy raw file**), über die alte Datei speichern, ausführen.
 2. Eine Excel-Datei im Export-Ordner im Browser öffnen → **Automatisieren** → **`Access Approvals read export`** → **Bearbeiten**.
-3. Den ganzen Code **ersetzen** durch den Inhalt von `power-automate\office-scripts\read-export.ts` (erste Zeile: `// VERSION 2`). **Kein neues Skript anlegen und nicht umbenennen**, sonst findet der Flow es nicht.
+3. Den ganzen Code **ersetzen** durch den Inhalt von `power-automate\office-scripts\read-export.ts` (erste Zeile: `// VERSION 3`). **Kein neues Skript anlegen und nicht umbenennen**, sonst findet der Flow es nicht.
 4. **Skript speichern** → **Ausführen**. Fragt Excel nach Werten, nichts ändern und bestätigen. Es darf kein Fehler erscheinen. Danach die Datei schließen.
 
 ## 2. Flows im Testmodus erzeugen (5 Minuten)
@@ -36,7 +39,7 @@ Erinnerungen können bis zu 13 Tage auseinanderliegen, wenn ein Export mitten in
    ```
    python power-automate\scripts\prepare_flows.py rotation-exports rotation-exports-monday
    ```
-2. Gespeicherte Antworten mit **Enter** bestätigen. Neu ist das **Team-Postfach**. Absender-Adresse: leer lassen, bis die Berechtigung da ist (`ABSENDER.md`).
+2. Gespeicherte Antworten mit **Enter** bestätigen. Neu ist das **Team-Postfach** und die Adresse für die **Mail zu Lücken in den Daten** (Enter = deine Testadresse). Absender-Adresse: leer lassen, bis die Berechtigung da ist (`ABSENDER.md`).
 3. Im Fenster steht **Testmodus: Alle Mails gehen nur an dich.** Dann nacheinander beide Flows in **„ZZ Flow factory“** einfügen und ausführen.
 
 ## 3. Testen (10 Minuten)
@@ -44,13 +47,21 @@ Erinnerungen können bis zu 13 Tage auseinanderliegen, wenn ein Export mitten in
 Der Test schaut **60 statt 30 Tage** voraus, damit es etwas zu sehen gibt.
 
 1. **Meine Flows** → **„Approval Desk - password reminders on Mondays (test)“** → **Einschalten** → **Ausführen**. Das geht sofort, ohne Upload.
-2. Nach etwa 2 Minuten kommen eine Übersicht **`[TEST] Password reminders: … would go out now`** und bis zu 5 Beispielmails. Prüfen:
-   - Stimmen Konten, Fälligkeit und Empfänger in der Übersicht? Ein oder zwei Konten im Entitlements Log nachsehen.
+2. Nach etwa 2 Minuten kommen eine Übersicht **`[TEST] Password reminders: … would go out now`**, die Mail zu Lücken in den Daten und bis zu 5 Beispielmails. Prüfen:
+   - Die Übersicht hat eine Zeile **pro Konto**: Fälligkeit, alle Access Admins mit Anzahl, wer jetzt eine Mail bekäme. Stimmt das? Ein oder zwei Konten im Entitlements Log nachsehen.
+   - Stehen in der Lücken-Mail die erwarteten Konten ohne Admin?
    - Passt der Text der Beispielmails?
 3. Noch einmal **Ausführen**: Die Übersicht meldet jetzt **0**, weil alle gerade erinnert wurden.
 4. **„Approval Desk - password reminders on new export (test)“** → **Einschalten**, dann einen Export unter neuem Namen hochladen. Nach 5 bis 10 Minuten kommt wieder eine Übersicht.
 
 Soll der Test von vorn beginnen: `password-reminder-log-test.json` im Ordner `state` löschen.
+
+### Von Version 2 auf Version 3
+
+1. Installer holen und ausführen, Office Script ersetzen (Schritt 1, erste Zeile jetzt `// VERSION 3`).
+2. Die beiden Flows mit „(test)“ unter **Meine Flows** löschen, dann Schritt 2 wiederholen.
+3. `password-reminder-log-test.json` im Ordner `state` löschen. Sonst gelten alle im letzten Test erinnerten Personen 7 Tage lang als erinnert, und die Übersicht zeigt bei ihnen nur *already reminded*.
+4. Schritt 3 wiederholen.
 
 ## 4. Scharf schalten (erst nach geprüftem Test)
 

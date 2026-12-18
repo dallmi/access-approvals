@@ -1,7 +1,8 @@
-// VERSION 2 - Access Approvals: read export (Office Script)
+// VERSION 3 - Access Approvals: read export (Office Script)
 // mode "check":   says what is in this workbook, counts only (test flow).
 // mode "extract": the accounts (CyberArk) or the Access Admins (entitlements log) in this workbook.
-// mode "plan":    from the extracts of the newest files and the send log: which reminder mails go out now.
+// mode "plan":    from the extracts of the newest files and the send log: which reminder mails go out now,
+//                  and one mail about gaps in the data (accounts without an Access Admin and the like).
 // The script changes nothing in the workbook and sends nothing; the flow does the sending.
 // Rules for changes (learned in the real environment): read the workbook only in main, no try...catch
 // outside main, no own function that takes a function. Excel rewrites such places before the run.
@@ -10,7 +11,7 @@ type Cell = string | number | boolean;
 
 interface Account { key: string; safe: string; join: string; account: string; platform: string; due: string; }
 interface Holder { join: string; name: string; email: string; }
-interface ExportData { exportDay: string; accounts: Account[]; holders: Holder[]; }
+interface ExportData { exportDay: string; accounts: Account[]; holders: Holder[]; withoutEmail?: Holder[]; }
 
 interface LogAccount { key: string; due: string; }
 interface LogEntry { to: string; cc: string; accounts: LogAccount[]; }
@@ -29,10 +30,14 @@ interface ScriptResult {
 
 /** One file of the exports folder as the flow hands it over; report is missing when it could not be read. */
 interface FileReport { file: string; created: string; report?: ScriptResult; }
-interface Settings { mode: string; leadDays: number; repeatDays: number; maxAgeDays: number; team: string; testTo: string; }
+interface Settings { mode: string; leadDays: number; repeatDays: number; maxAgeDays: number; team: string; testTo: string; gapsTo?: string; }
 interface Due { account: Account; daysLeft: number; }
 interface Group { email: string; name: string; items: Due[]; }
 interface SentRun { at: string; kind: string; entries: LogEntry[]; }
+/** One account in the window: its Access Admins, who gets a mail now and who was reminded lately. */
+interface Row { item: Due; admins: string[]; now: string[]; waiting: string[]; }
+/** Something missing in the data; key is what the send log remembers. */
+interface Gap { key: string; kind: string; cells: string[]; isNew: boolean; }
 
 const EXCEL_EPOCH = 25569; // 1970-01-01 as Excel counts days
 const TEST_SAMPLES = 5;
@@ -142,7 +147,7 @@ function readVault(header: string[], rows: Cell[][], today: string, result: Scri
 function readEntitlements(header: string[], rows: Cell[][], today: string, result: ScriptResult): void {
   const right = header.indexOf("AccessRightName"), mail = header.indexOf("Email Address"), status = header.indexOf("Status");
   const from = header.indexOf("VALIDFROM"), until = header.indexOf("VALIDTO"), updated = header.indexOf("UpdateDate");
-  const gpn = header.indexOf("Identity GPN"), first = header.indexOf("First Name");
+  const gpn = header.indexOf("Identity GPN"), first = header.indexOf("First Name"), last = header.indexOf("Last Name");
   const missing = ["Status", "UpdateDate", "VALIDTO"].filter((n) => header.indexOf(n) < 0);
   if (missing.length) {
     result.lines.push("Missing column: " + missing.join(", "));
@@ -159,16 +164,21 @@ function readEntitlements(header: string[], rows: Cell[][], today: string, resul
     const known = newest.get(key);
     if (known === undefined || moment(row[updated]) >= moment(known[updated])) newest.set(key, row);
   }
-  const extract: ExportData = { exportDay: "", accounts: [], holders: [] };
+  const extract: ExportData = { exportDay: "", accounts: [], holders: [], withoutEmail: [] };
   const joins: string[] = [];
   let ended = 0, noMail = 0;
   for (const row of Array.from(newest.values())) {
     if (text(row[status]).toLowerCase() !== "active") continue;
     const start = from < 0 ? "" : isoDay(row[from]), end = isoDay(row[until]);
     if ((end !== "" && end < today) || (start !== "" && start > today)) { ended++; continue; }
-    if (!/^[^@\s;,]+@[^@\s;,]+$/.test(text(row[mail]))) { noMail++; continue; }
     const join = text(row[right]).replace(/_PWADM$/i, "").toUpperCase();
-    extract.holders.push({ join: join, name: first < 0 ? "" : text(row[first]), email: text(row[mail]).toLowerCase() });
+    const name = first < 0 ? "" : text(row[first]);
+    if (!/^[^@\s;,]+@[^@\s;,]+$/.test(text(row[mail]))) {
+      noMail++;
+      (extract.withoutEmail as Holder[]).push({ join: join, name: [name, last < 0 ? "" : text(row[last])].join(" ").trim(), email: "" });
+      continue;
+    }
+    extract.holders.push({ join: join, name: name, email: text(row[mail]).toLowerCase() });
     if (joins.indexOf(join) < 0) joins.push(join);
   }
   result.kept = extract.holders.length;
@@ -231,18 +241,21 @@ function plan(today: string, files: FileReport[], sent: SentRun[], settings: Set
 
   const groups = new Map<string, Group>();
   const orphans: Group = { email: settings.team, name: "", items: [] };
-  let inWindow = 0, waiting = 0;
+  const rows: Row[] = [];
+  let waiting = 0;
   for (const account of accounts) {
     const daysLeft = account.due === "" ? 0 : daysBetween(today, account.due);
     if (account.due !== "" && daysLeft > settings.leadDays) continue;
-    inWindow++;
     const admins = byJoin.get(account.join.toUpperCase()) || [];
     // no Access Admin, or no due date to remind of: the team has to look at it
     const forTeam = admins.length === 0 || account.due === "";
     const people: Holder[] = forTeam ? [{ join: "", name: "", email: settings.team }] : admins;
+    const row: Row = { item: { account: account, daysLeft: daysLeft }, admins: admins.map((h) => h.email), now: [], waiting: [] };
+    rows.push(row);
     for (const person of people) {
       const last = lastSent.get(person.email + "|" + account.key + "|" + account.due);
-      if (last !== undefined && daysBetween(last, today) < settings.repeatDays) { waiting++; continue; }
+      if (last !== undefined && daysBetween(last, today) < settings.repeatDays) { waiting++; row.waiting.push(person.email); continue; }
+      row.now.push(person.email);
       const group = forTeam ? orphans : groups.get(person.email) || { email: person.email, name: person.name, items: [] };
       group.items.push({ account: account, daysLeft: daysLeft });
       if (!forTeam) groups.set(person.email, group);
@@ -252,18 +265,90 @@ function plan(today: string, files: FileReport[], sent: SentRun[], settings: Set
   for (const group of list.concat([orphans])) {
     group.items.sort((a, b) => a.daysLeft - b.daysLeft || (a.account.key < b.account.key ? -1 : 1));
   }
+  rows.sort((a, b) => a.item.daysLeft - b.item.daysLeft || (a.item.account.key < b.item.account.key ? -1 : 1));
   const mails = list.map((g) => personMail(g, test, settings));
   if (orphans.items.length) mails.push(teamMail(orphans, test, settings));
 
+  const gapsTo = settings.gapsTo || "";
+  const withoutEmail = (JSON.parse((rights.report as ScriptResult).data) as ExportData).withoutEmail || [];
+  const gaps = findGaps(accounts, byJoin, withoutEmail);
+  for (const gap of gaps) gap.isNew = !lastSent.has(gapsTo + "|" + gap.key + "|");
+  // the whole list goes out when something is new, or when the last mail is a week old
+  const gapsDue = gapsTo !== "" && gaps.some((g) => {
+    const last = lastSent.get(gapsTo + "|" + g.key + "|");
+    return last === undefined || daysBetween(last, today) >= settings.repeatDays;
+  });
+  const gapsMail = gapsDue ? gapMail(gaps, gapsTo, test, settings) : undefined;
+
   result.ok = true;
   result.rows = accounts.length;
-  result.kept = mails.length;
+  result.kept = mails.length + (gapsMail ? 1 : 0);
   result.lines.push("Accounts: " + accounts.length + ", with an Access Admin: " + withAdmin);
-  result.lines.push("Due within " + settings.leadDays + " days or overdue: " + inWindow);
-  result.lines.push("Mails now: " + mails.length);
+  result.lines.push("Due within " + settings.leadDays + " days or overdue: " + rows.length);
+  result.lines.push("Reminder mails now: " + mails.length);
   if (waiting) result.lines.push("Already reminded in the last " + settings.repeatDays + " days (person and account): " + waiting);
-  result.mails = test ? testMails(mails, list, orphans, [vault.file, rights.file], settings, result.lines) : mails;
+  result.lines.push("Gaps in the data: " + gaps.length + (gapsTo === "" ? " (no recipient set, no mail)" : gapsMail ? ", mail now" : ", already reported in the last " + settings.repeatDays + " days"));
+  if (gapsMail) mails.push(gapsMail);
+  result.mails = test ? testMails(mails, rows, [vault.file, rights.file], settings, result.lines) : mails;
   return result;
+}
+
+/** Accounts nobody can be reminded about, and admin rights that lead nowhere: whatever stops a reminder from reaching the right people. */
+function findGaps(accounts: Account[], byJoin: Map<string, Holder[]>, withoutEmail: Holder[]): Gap[] {
+  const gaps: Gap[] = [];
+  const joins = new Set<string>();
+  for (const account of accounts) {
+    const join = account.join.toUpperCase();
+    joins.add(join);
+    if (!byJoin.has(join)) {
+      gaps.push({ key: "gap:admin:" + account.key, kind: "admin", isNew: false,
+        cells: [account.account, account.platform, account.safe, account.due === "" ? "no date" : account.due, join + "_PWADM"] });
+    }
+    if (account.due === "") {
+      gaps.push({ key: "gap:date:" + account.key, kind: "date", isNew: false, cells: [account.account, account.platform, account.safe] });
+    }
+  }
+  for (const join of Array.from(byJoin.keys()).sort()) {
+    if (joins.has(join)) continue;
+    gaps.push({ key: "gap:safe:" + join, kind: "safe", isNew: false, cells: [join + "_PWADM", String((byJoin.get(join) as Holder[]).length)] });
+  }
+  for (const holder of withoutEmail) {
+    gaps.push({ key: "gap:email:" + holder.join + "|" + holder.name, kind: "email", isNew: false, cells: [holder.join + "_PWADM", holder.name] });
+  }
+  return gaps;
+}
+
+const GAP_PARTS: { kind: string; title: string; note: string; heads: string[] }[] = [
+  { kind: "admin", title: "Accounts without an Access Admin",
+    note: "Nobody gets a reminder for these accounts. The entitlement in the last column was not found active in the entitlements export.",
+    heads: ["Account", "Platform", "Safe", "Due", "Looked for"] },
+  { kind: "date", title: "Accounts without a due date", note: "CyberArk has no rotation date for these accounts, so nobody can be reminded in time.",
+    heads: ["Account", "Platform", "Safe"] },
+  { kind: "safe", title: "Entitlements without a safe in CyberArk",
+    note: "These Access Admin rights match no social media safe. One of them may belong to an account above under another name.",
+    heads: ["Entitlement", "Access Admins"] },
+  { kind: "email", title: "Active Access Admins without an e-mail address", note: "These people cannot be reminded.",
+    heads: ["Entitlement", "Name"] }
+];
+
+function gapMail(gaps: Gap[], to: string, test: boolean, settings: Settings): Mail {
+  const fresh = gaps.filter((g) => g.isNew).length;
+  let html = (test ? wouldGo(to, "") : "") +
+    "<p>The password reminders found gaps in the exports. Please clear them up with the social media team; " +
+    "this mail comes again when something new shows up, otherwise about once a week while gaps remain.</p>";
+  for (const part of GAP_PARTS) {
+    const mine = gaps.filter((g) => g.kind === part.kind);
+    if (!mine.length) continue;
+    html += "<h3>" + part.title + " (" + mine.length + ")</h3><p>" + part.note + "</p>" + TABLE +
+      "<tr>" + part.heads.map((h) => head(h)).join("") + head("") + "</tr>" +
+      mine.map((g) => "<tr>" + g.cells.map((c) => cell(c)).join("") + cell(g.isNew ? "new" : "") + "</tr>").join("") + "</table>";
+  }
+  return {
+    to: test ? settings.testTo : to, cc: "",
+    subject: (test ? "[TEST] " : "") + "Social media passwords: " + count(gaps.length, "gap") + " in the data" + (fresh ? ", " + fresh + " new" : ""),
+    html: html,
+    log: { kind: "gaps", entries: [{ to: to, cc: "", accounts: gaps.map((g) => ({ key: g.key, due: "" })) }] }
+  };
 }
 
 /** Nothing may go out on data that cannot be trusted: one mail to the team says why. */
@@ -304,23 +389,27 @@ function teamMail(group: Group, test: boolean, settings: Settings): Mail {
   };
 }
 
-/** Test: one overview of everything that would go out, and the first few mails as they would look. */
-function testMails(mails: Mail[], groups: Group[], orphans: Group, files: string[], settings: Settings, lines: string[]): Mail[] {
-  const all = orphans.items.length ? groups.concat([orphans]) : groups;
+/** Test: one overview per account of everything that would go out, then the gap mail and the first few reminders as they would look. */
+function testMails(mails: Mail[], rows: Row[], files: string[], settings: Settings, lines: string[]): Mail[] {
   const entries: LogEntry[] = [];
   for (const mail of mails) for (const entry of mail.log.entries) entries.push(entry);
-  const rows = all.map((g) => "<tr>" + cell(g.email + (g === orphans ? " (team)" : "")) +
-    cell(g.items.map((i) => i.account.account + " (" + dueText(i) + ")").join("; ")) + "</tr>").join("");
+  const table = rows.map((r) => "<tr>" + cell(r.item.account.account) + cell(r.item.account.safe) + cell(dueText(r.item)) +
+    cell(r.admins.length ? r.admins.length + ": " + r.admins.join(", ") : "none") +
+    cell((r.now.length ? r.now.map((e) => e === settings.team ? e + " (team)" : e).join(", ") : "nobody now") +
+      (r.waiting.length ? "; already reminded: " + r.waiting.join(", ") : "")) + "</tr>").join("");
+  const gaps = mails.filter((m) => m.log.kind === "gaps");
+  const reminders = mails.filter((m) => m.log.kind !== "gaps");
   const overview: Mail = {
     to: settings.testTo, cc: "",
     subject: "[TEST] Password reminders: " + mails.length + " would go out now",
     html: "<p><b>Test: nobody else got a mail.</b> The test looks " + settings.leadDays + " days ahead.</p>" +
       "<p>Read: " + files.map((f) => escapeHtml(f)).join(", ") + "</p><p>" + lines.map((l) => escapeHtml(l)).join("<br>") + "</p>" +
-      (rows === "" ? "" : TABLE + "<tr>" + head("Would go to") + head("Accounts") + "</tr>" + rows + "</table>") +
-      (mails.length ? "<p>The next " + Math.min(mails.length, TEST_SAMPLES) + " mails show what the recipients would see.</p>" : ""),
+      (table === "" ? "" : TABLE + "<tr>" + ["Account", "Safe", "Due", "Access Admins", "Would go to now"].map((h) => head(h)).join("") + "</tr>" + table + "</table>") +
+      (mails.length ? "<p>The next mails show what the recipients would see" + (gaps.length ? ": first the gap mail, then " : ": ") +
+        "the first " + Math.min(reminders.length, TEST_SAMPLES) + " reminders.</p>" : ""),
     log: { kind: "test", entries: entries }
   };
-  const samples = mails.slice(0, TEST_SAMPLES).map((m): Mail => ({ to: m.to, cc: m.cc, subject: m.subject, html: m.html, log: { kind: "sample", entries: [] } }));
+  const samples = gaps.concat(reminders.slice(0, TEST_SAMPLES)).map((m): Mail => ({ to: m.to, cc: m.cc, subject: m.subject, html: m.html, log: { kind: "sample", entries: [] } }));
   return [overview].concat(samples);
 }
 

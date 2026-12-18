@@ -20,7 +20,7 @@ import prepare_flows as pf  # noqa: E402
 from flow_simulator import ConnectorError, Simulator, Terminated  # noqa: E402
 
 SITE, LIB = "https://contoso.sharepoint.com/teams/X", "1a2b3c4d-0000-4000-8000-1234567890ab"
-TEAM, TESTER = "team@example.org", "tester@example.org"
+TEAM, TESTER, GAPS = "team@example.org", "tester@example.org", "gaps@example.org"
 NOW = datetime(2026, 12, 21, 7, 0, 5, tzinfo=timezone.utc)
 TODAY = date(2026, 12, 21)
 
@@ -101,10 +101,10 @@ class Tenant:
         return [json.loads(v) for v in self.stored.values()][0] if self.stored else None
 
 
-def definition(key="rotation-exports-monday", live=False, sender=""):
+def definition(key="rotation-exports-monday", live=False, sender="", gaps=""):
     values = {"__SITE_URL__": SITE, "__FOLDER__": "/Shared Documents/Desk", "__LIBRARY__": LIB, "__EXPORT_SITE__": SITE, "__EXPORT_LIBRARY__": LIB,
               "__EXPORT_FOLDER__": "/Shared Documents/Exports", "__LABEL_ID__": "label", "__SEND_FROM__": sender, "__TEAM_MAILBOX__": TEAM,
-              "__TEST_TO__": "" if live else TESTER, **pf.mode_values(live),
+              "__TEST_TO__": "" if live else TESTER, "__GAPS_TO__": gaps, **pf.mode_values(live),
               "__RUN_SCRIPT__": {"operation": "RunScriptProd", "parameters": {"source": "groups/1", "drive": "b!d", "scriptId": "ms-officescript%3A%2F%2Fx"}}}
     return pf.fill((pf.DEFINITIONS / f"{key}.json").read_text(), values)
 
@@ -113,8 +113,8 @@ def files(v=VAULT, r=RIGHTS):
     return {"v.xlsx": (v, "2026-12-21T06:00:00Z"), "r.xlsx": (r, "2026-12-21T06:01:00Z"), "notes.docx": (None, "2026-12-21T06:02:00Z")}
 
 
-def run(tenant, live=True, now=NOW, key="rotation-exports-monday", trigger=None):
-    Simulator(definition(key, live), tenant, now, trigger).run()
+def run(tenant, live=True, now=NOW, key="rotation-exports-monday", trigger=None, gaps=""):
+    Simulator(definition(key, live, gaps=gaps), tenant, now, trigger).run()
     return tenant
 
 
@@ -225,7 +225,7 @@ class TestMode(unittest.TestCase):
         self.assertTrue(all(m["Subject"].startswith("[TEST] ") for m in t.mails))
         self.assertEqual(t.mails[0]["Subject"], "[TEST] Password reminders: 4 would go out now")
         self.assertEqual(len(t.mails), 5)
-        for name in ("ann@example.org", "Later (due 2027-01-27)", TEAM + " (team)", "v.xlsx, r.xlsx"):
+        for name in ("2: ann@example.org, dan@example.org", "Later", "due 2027-01-27", TEAM + " (team)", "v.xlsx, r.xlsx", "Would go to now"):
             self.assertIn(name, t.mails[0]["Body"])
         self.assertIn("Would go to: ann@example.org, copy: " + TEAM, t.mails[1]["Body"])
         self.assertEqual(list(t.stored), ["/Shared Documents/Desk/state/password-reminder-log-test.json"])
@@ -245,6 +245,50 @@ class TestMode(unittest.TestCase):
     def test_hold_goes_to_the_tester_too(self):
         t = run(Tenant({"v.xlsx": files()["v.xlsx"]}), live=False)
         self.assertEqual([m["To"] for m in t.mails], [TESTER])
+
+
+class Gaps(unittest.TestCase):
+    RIGHTS = RIGHTS + [["00007", "Hal", "", "A_B_PWADM", serial(inn(-99)), 2958465, "Active", serial(inn(-1))],
+                       ["00008", "Ivy", "ivy@example.org", "WECHAT_PWADM", serial(inn(-99)), 2958465, "Active", serial(inn(-1))]]
+
+    def gap_mails(self, t):
+        return [m for m in t.mails if "in the data" in m["Subject"]]
+
+    def test_one_mail_with_every_gap(self):
+        t = run(Tenant(files(r=self.RIGHTS)), gaps=GAPS)
+        [mail] = self.gap_mails(t)
+        self.assertEqual((mail["To"], mail["Cc"], mail["Subject"]), (GAPS, None, "Social media passwords: 3 gaps in the data, 3 new"))
+        for text in ("Accounts without an Access Admin (1)", "Orphan", "LOST_PWADM", "Entitlements without a safe in CyberArk (1)",
+                     "WECHAT_PWADM", "Active Access Admins without an e-mail address (1)", "Hal"):
+            self.assertIn(text, mail["Body"])
+        self.assertEqual(len(t.mails), 5)  # the four reminders stay as they were
+
+    def test_new_gaps_at_once_old_ones_weekly(self):
+        t = run(Tenant(files(r=self.RIGHTS)), gaps=GAPS)
+        t.mails.clear()
+        run(t, now=NOW + timedelta(days=3), gaps=GAPS)
+        self.assertEqual(self.gap_mails(t), [])
+        more = vault([("SM-00345678-OZM", "Profile One", 20), ("SM-A_B-OZM", "Brand, <b>", -2), ("SM-LOST-OZM", "Orphan", 5), ("SM-GONE-OZM", "Ghost", 90)])
+        t.files["v2.xlsx"] = (more, "2026-12-25T06:00:00Z")
+        run(t, now=NOW + timedelta(days=4), gaps=GAPS)
+        [mail] = self.gap_mails(t)
+        self.assertTrue(mail["Subject"].endswith("4 gaps in the data, 1 new"))
+        t.mails.clear()
+        run(t, now=NOW + timedelta(days=11), gaps=GAPS)
+        [mail] = self.gap_mails(t)
+        self.assertTrue(mail["Subject"].endswith("4 gaps in the data"))
+
+    def test_no_recipient_no_gap_mail(self):
+        t = run(Tenant(files(r=self.RIGHTS)))
+        self.assertEqual(self.gap_mails(t), [])
+
+    def test_in_a_test_the_gap_mail_comes_second(self):
+        t = run(Tenant(files(r=self.RIGHTS)), live=False, gaps=GAPS)
+        self.assertEqual({m["To"] for m in t.mails}, {TESTER})
+        self.assertIn("Gaps in the data: 3, mail now", t.mails[0]["Body"])
+        self.assertIn("Would go to: " + GAPS, t.mails[1]["Body"])
+        self.assertTrue(t.mails[1]["Subject"].startswith("[TEST] Social media passwords"))
+        self.assertEqual(len(t.mails), 6)  # overview, gap mail, the four reminders
 
 
 class NewFile(unittest.TestCase):
@@ -289,7 +333,8 @@ class Prepare(unittest.TestCase):
         _, clips, out = self.prepare(["rotation-exports-monday", "--live"])
         s = json.loads(clips[0])["definition"]["actions"]["Settings"]["inputs"]
         self.assertEqual((s["mode"], s["leadDays"], s["testTo"]), ("live", "@int('30')", ""))
-        self.assertNotIn(TESTER, clips[0])
+        self.assertEqual(s["gapsTo"], TESTER)  # the gap mail goes to the tester's address unless another is given
+        self.assertNotIn(TESTER, json.dumps({k: v for k, v in s.items() if k != "gapsTo"}))
         self.assertIn("ECHTBETRIEB", out)
         for args in (["reminder", "--live"], ["--live"], ["rotation-exports", "--liv"]):
             self.assertEqual(self.prepare(args)[0], 2)

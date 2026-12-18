@@ -9672,7 +9672,7 @@ Voraussetzung: neuer Installer ist geladen, das Verzeichnis ist importiert (sieh
 
 FILES['power-automate/ERINNERUNGEN-AUS-EXPORTEN.md'] = '''# Passwort-Erinnerungen direkt aus den Exporten
 
-Stand: 17.12.2026. Als Ganzes lokal durchgespielt (Flow im Simulator mit dem echten Office Script), in der echten Umgebung noch nicht gelaufen. Voraussetzung ist der bestandene Test aus `TEST-EXPORT-ORDNER.md`: Ordner, Office Script und Probe-Flow gibt es dann schon.
+Stand: 18.12.2026. Version 2 lief am 18.12.2026 in der echten Umgebung im Testmodus (echte Exporte, Mails nur an den Tester). Version 3 (Mail zu L\u00fccken in den Daten, \u00dcbersicht pro Konto) ist lokal durchgespielt, in der echten Umgebung noch nicht gelaufen. Voraussetzung ist der bestandene Test aus `TEST-EXPORT-ORDNER.md`: Ordner, Office Script und Probe-Flow gibt es dann schon.
 
 ## Was passiert
 
@@ -9684,10 +9684,13 @@ Stand: 17.12.2026. Als Ganzes lokal durchgespielt (Flow im Simulator mit dem ech
 
 Dasselbe l\u00e4uft zus\u00e4tzlich **jeden Montag um 8 Uhr**, auch ohne neuen Export.
 
+Beide Flows rufen dieselbe Planung im Office Script auf. Was ein Lauf verschickt, steht im Versandprotokoll; der andere Flow schickt es deshalb nicht noch einmal.
+
 | Regel | Im Einzelnen |
 |---|---|
 | Wer ist Access Admin? | Pro Person und Berechtigung z\u00e4hlt nur die neueste Zeile (`UpdateDate`). Sie muss *Active* und g\u00fcltig sein und eine E-Mail-Adresse haben |
-| Konto ohne Access Admin oder ohne Datum | Mail an das Team-Postfach |
+| Konto ohne Access Admin oder ohne Datum, f\u00e4llig | Mail an das Team-Postfach |
+| L\u00fccken in den Daten | Eine Mail an **eine** feste Adresse (Frage in `prepare_flows.py`), unabh\u00e4ngig von der F\u00e4lligkeit: Konten ohne Access Admin (mit der gesuchten Berechtigung), Konten ohne F\u00e4lligkeitsdatum, `_PWADM`-Berechtigungen ohne Safe in CyberArk (oft der Gegenpart eines Kontos ohne Admin), aktive Access Admins ohne E-Mail. Sie kommt sofort, wenn eine L\u00fccke neu ist, sonst h\u00f6chstens einmal pro Woche, solange L\u00fccken bestehen. Neue L\u00fccken sind mit *new* markiert |
 | Es geht keine Erinnerung raus, nur ein Hinweis ans Team | Ein Export fehlt, ist \u00e4lter als 14 Tage, unvollst\u00e4ndig oder nicht lesbar, oder weniger als die H\u00e4lfte der Konten findet einen Access Admin |
 | Versandprotokoll | `state/password-reminder-log.json` im Daten-Ordner: wann, an wen, CC, welche Konten, welches F\u00e4lligkeitsdatum. Im Testmodus getrennt: `password-reminder-log-test.json` |
 
@@ -9699,7 +9702,7 @@ Erinnerungen k\u00f6nnen bis zu 13 Tage auseinanderliegen, wenn ein Export mitte
 
 1. `install_access_approvals.py` von GitHub kopieren (**Copy raw file**), \u00fcber die alte Datei speichern, ausf\u00fchren.
 2. Eine Excel-Datei im Export-Ordner im Browser \u00f6ffnen \u2192 **Automatisieren** \u2192 **`Access Approvals read export`** \u2192 **Bearbeiten**.
-3. Den ganzen Code **ersetzen** durch den Inhalt von `power-automate\\office-scripts\\read-export.ts` (erste Zeile: `// VERSION 2`). **Kein neues Skript anlegen und nicht umbenennen**, sonst findet der Flow es nicht.
+3. Den ganzen Code **ersetzen** durch den Inhalt von `power-automate\\office-scripts\\read-export.ts` (erste Zeile: `// VERSION 3`). **Kein neues Skript anlegen und nicht umbenennen**, sonst findet der Flow es nicht.
 4. **Skript speichern** \u2192 **Ausf\u00fchren**. Fragt Excel nach Werten, nichts \u00e4ndern und best\u00e4tigen. Es darf kein Fehler erscheinen. Danach die Datei schlie\u00dfen.
 
 ## 2. Flows im Testmodus erzeugen (5 Minuten)
@@ -9708,7 +9711,7 @@ Erinnerungen k\u00f6nnen bis zu 13 Tage auseinanderliegen, wenn ein Export mitte
    ```
    python power-automate\\scripts\\prepare_flows.py rotation-exports rotation-exports-monday
    ```
-2. Gespeicherte Antworten mit **Enter** best\u00e4tigen. Neu ist das **Team-Postfach**. Absender-Adresse: leer lassen, bis die Berechtigung da ist (`ABSENDER.md`).
+2. Gespeicherte Antworten mit **Enter** best\u00e4tigen. Neu ist das **Team-Postfach** und die Adresse f\u00fcr die **Mail zu L\u00fccken in den Daten** (Enter = deine Testadresse). Absender-Adresse: leer lassen, bis die Berechtigung da ist (`ABSENDER.md`).
 3. Im Fenster steht **Testmodus: Alle Mails gehen nur an dich.** Dann nacheinander beide Flows in **\u201eZZ Flow factory\u201c** einf\u00fcgen und ausf\u00fchren.
 
 ## 3. Testen (10 Minuten)
@@ -9716,13 +9719,21 @@ Erinnerungen k\u00f6nnen bis zu 13 Tage auseinanderliegen, wenn ein Export mitte
 Der Test schaut **60 statt 30 Tage** voraus, damit es etwas zu sehen gibt.
 
 1. **Meine Flows** \u2192 **\u201eApproval Desk - password reminders on Mondays (test)\u201c** \u2192 **Einschalten** \u2192 **Ausf\u00fchren**. Das geht sofort, ohne Upload.
-2. Nach etwa 2 Minuten kommen eine \u00dcbersicht **`[TEST] Password reminders: \u2026 would go out now`** und bis zu 5 Beispielmails. Pr\u00fcfen:
-   - Stimmen Konten, F\u00e4lligkeit und Empf\u00e4nger in der \u00dcbersicht? Ein oder zwei Konten im Entitlements Log nachsehen.
+2. Nach etwa 2 Minuten kommen eine \u00dcbersicht **`[TEST] Password reminders: \u2026 would go out now`**, die Mail zu L\u00fccken in den Daten und bis zu 5 Beispielmails. Pr\u00fcfen:
+   - Die \u00dcbersicht hat eine Zeile **pro Konto**: F\u00e4lligkeit, alle Access Admins mit Anzahl, wer jetzt eine Mail bek\u00e4me. Stimmt das? Ein oder zwei Konten im Entitlements Log nachsehen.
+   - Stehen in der L\u00fccken-Mail die erwarteten Konten ohne Admin?
    - Passt der Text der Beispielmails?
 3. Noch einmal **Ausf\u00fchren**: Die \u00dcbersicht meldet jetzt **0**, weil alle gerade erinnert wurden.
 4. **\u201eApproval Desk - password reminders on new export (test)\u201c** \u2192 **Einschalten**, dann einen Export unter neuem Namen hochladen. Nach 5 bis 10 Minuten kommt wieder eine \u00dcbersicht.
 
 Soll der Test von vorn beginnen: `password-reminder-log-test.json` im Ordner `state` l\u00f6schen.
+
+### Von Version 2 auf Version 3
+
+1. Installer holen und ausf\u00fchren, Office Script ersetzen (Schritt 1, erste Zeile jetzt `// VERSION 3`).
+2. Die beiden Flows mit \u201e(test)\u201c unter **Meine Flows** l\u00f6schen, dann Schritt 2 wiederholen.
+3. `password-reminder-log-test.json` im Ordner `state` l\u00f6schen. Sonst gelten alle im letzten Test erinnerten Personen 7 Tage lang als erinnert, und die \u00dcbersicht zeigt bei ihnen nur *already reminded*.
+4. Schritt 3 wiederholen.
 
 ## 4. Scharf schalten (erst nach gepr\u00fcftem Test)
 
@@ -11692,7 +11703,8 @@ FILES['power-automate/definitions/rotation-exports-monday.json'] = '''{
           "repeatDays": 7,
           "maxAgeDays": 14,
           "team": "__TEAM_MAILBOX__",
-          "testTo": "__TEST_TO__"
+          "testTo": "__TEST_TO__",
+          "gapsTo": "__GAPS_TO__"
         },
         "runAfter": {}
       },
@@ -12357,7 +12369,8 @@ FILES['power-automate/definitions/rotation-exports.json'] = '''{
           "repeatDays": 7,
           "maxAgeDays": 14,
           "team": "__TEAM_MAILBOX__",
-          "testTo": "__TEST_TO__"
+          "testTo": "__TEST_TO__",
+          "gapsTo": "__GAPS_TO__"
         },
         "runAfter": {}
       },
@@ -14371,10 +14384,11 @@ Whoever owns the flow's account could write stamps. Acceptable and documented fo
 6. Import into a **new** source (a new subfolder of `imports/`). Its stamp must appear too; if it does not, the trigger does not cover subfolders in your tenant (see *Second folder*).
 '''
 
-FILES['power-automate/office-scripts/read-export.ts'] = '''// VERSION 2 - Access Approvals: read export (Office Script)
+FILES['power-automate/office-scripts/read-export.ts'] = '''// VERSION 3 - Access Approvals: read export (Office Script)
 // mode "check":   says what is in this workbook, counts only (test flow).
 // mode "extract": the accounts (CyberArk) or the Access Admins (entitlements log) in this workbook.
-// mode "plan":    from the extracts of the newest files and the send log: which reminder mails go out now.
+// mode "plan":    from the extracts of the newest files and the send log: which reminder mails go out now,
+//                  and one mail about gaps in the data (accounts without an Access Admin and the like).
 // The script changes nothing in the workbook and sends nothing; the flow does the sending.
 // Rules for changes (learned in the real environment): read the workbook only in main, no try...catch
 // outside main, no own function that takes a function. Excel rewrites such places before the run.
@@ -14383,7 +14397,7 @@ type Cell = string | number | boolean;
 
 interface Account { key: string; safe: string; join: string; account: string; platform: string; due: string; }
 interface Holder { join: string; name: string; email: string; }
-interface ExportData { exportDay: string; accounts: Account[]; holders: Holder[]; }
+interface ExportData { exportDay: string; accounts: Account[]; holders: Holder[]; withoutEmail?: Holder[]; }
 
 interface LogAccount { key: string; due: string; }
 interface LogEntry { to: string; cc: string; accounts: LogAccount[]; }
@@ -14402,10 +14416,14 @@ interface ScriptResult {
 
 /** One file of the exports folder as the flow hands it over; report is missing when it could not be read. */
 interface FileReport { file: string; created: string; report?: ScriptResult; }
-interface Settings { mode: string; leadDays: number; repeatDays: number; maxAgeDays: number; team: string; testTo: string; }
+interface Settings { mode: string; leadDays: number; repeatDays: number; maxAgeDays: number; team: string; testTo: string; gapsTo?: string; }
 interface Due { account: Account; daysLeft: number; }
 interface Group { email: string; name: string; items: Due[]; }
 interface SentRun { at: string; kind: string; entries: LogEntry[]; }
+/** One account in the window: its Access Admins, who gets a mail now and who was reminded lately. */
+interface Row { item: Due; admins: string[]; now: string[]; waiting: string[]; }
+/** Something missing in the data; key is what the send log remembers. */
+interface Gap { key: string; kind: string; cells: string[]; isNew: boolean; }
 
 const EXCEL_EPOCH = 25569; // 1970-01-01 as Excel counts days
 const TEST_SAMPLES = 5;
@@ -14515,7 +14533,7 @@ function readVault(header: string[], rows: Cell[][], today: string, result: Scri
 function readEntitlements(header: string[], rows: Cell[][], today: string, result: ScriptResult): void {
   const right = header.indexOf("AccessRightName"), mail = header.indexOf("Email Address"), status = header.indexOf("Status");
   const from = header.indexOf("VALIDFROM"), until = header.indexOf("VALIDTO"), updated = header.indexOf("UpdateDate");
-  const gpn = header.indexOf("Identity GPN"), first = header.indexOf("First Name");
+  const gpn = header.indexOf("Identity GPN"), first = header.indexOf("First Name"), last = header.indexOf("Last Name");
   const missing = ["Status", "UpdateDate", "VALIDTO"].filter((n) => header.indexOf(n) < 0);
   if (missing.length) {
     result.lines.push("Missing column: " + missing.join(", "));
@@ -14532,16 +14550,21 @@ function readEntitlements(header: string[], rows: Cell[][], today: string, resul
     const known = newest.get(key);
     if (known === undefined || moment(row[updated]) >= moment(known[updated])) newest.set(key, row);
   }
-  const extract: ExportData = { exportDay: "", accounts: [], holders: [] };
+  const extract: ExportData = { exportDay: "", accounts: [], holders: [], withoutEmail: [] };
   const joins: string[] = [];
   let ended = 0, noMail = 0;
   for (const row of Array.from(newest.values())) {
     if (text(row[status]).toLowerCase() !== "active") continue;
     const start = from < 0 ? "" : isoDay(row[from]), end = isoDay(row[until]);
     if ((end !== "" && end < today) || (start !== "" && start > today)) { ended++; continue; }
-    if (!/^[^@\\s;,]+@[^@\\s;,]+$/.test(text(row[mail]))) { noMail++; continue; }
     const join = text(row[right]).replace(/_PWADM$/i, "").toUpperCase();
-    extract.holders.push({ join: join, name: first < 0 ? "" : text(row[first]), email: text(row[mail]).toLowerCase() });
+    const name = first < 0 ? "" : text(row[first]);
+    if (!/^[^@\\s;,]+@[^@\\s;,]+$/.test(text(row[mail]))) {
+      noMail++;
+      (extract.withoutEmail as Holder[]).push({ join: join, name: [name, last < 0 ? "" : text(row[last])].join(" ").trim(), email: "" });
+      continue;
+    }
+    extract.holders.push({ join: join, name: name, email: text(row[mail]).toLowerCase() });
     if (joins.indexOf(join) < 0) joins.push(join);
   }
   result.kept = extract.holders.length;
@@ -14604,18 +14627,21 @@ function plan(today: string, files: FileReport[], sent: SentRun[], settings: Set
 
   const groups = new Map<string, Group>();
   const orphans: Group = { email: settings.team, name: "", items: [] };
-  let inWindow = 0, waiting = 0;
+  const rows: Row[] = [];
+  let waiting = 0;
   for (const account of accounts) {
     const daysLeft = account.due === "" ? 0 : daysBetween(today, account.due);
     if (account.due !== "" && daysLeft > settings.leadDays) continue;
-    inWindow++;
     const admins = byJoin.get(account.join.toUpperCase()) || [];
     // no Access Admin, or no due date to remind of: the team has to look at it
     const forTeam = admins.length === 0 || account.due === "";
     const people: Holder[] = forTeam ? [{ join: "", name: "", email: settings.team }] : admins;
+    const row: Row = { item: { account: account, daysLeft: daysLeft }, admins: admins.map((h) => h.email), now: [], waiting: [] };
+    rows.push(row);
     for (const person of people) {
       const last = lastSent.get(person.email + "|" + account.key + "|" + account.due);
-      if (last !== undefined && daysBetween(last, today) < settings.repeatDays) { waiting++; continue; }
+      if (last !== undefined && daysBetween(last, today) < settings.repeatDays) { waiting++; row.waiting.push(person.email); continue; }
+      row.now.push(person.email);
       const group = forTeam ? orphans : groups.get(person.email) || { email: person.email, name: person.name, items: [] };
       group.items.push({ account: account, daysLeft: daysLeft });
       if (!forTeam) groups.set(person.email, group);
@@ -14625,18 +14651,90 @@ function plan(today: string, files: FileReport[], sent: SentRun[], settings: Set
   for (const group of list.concat([orphans])) {
     group.items.sort((a, b) => a.daysLeft - b.daysLeft || (a.account.key < b.account.key ? -1 : 1));
   }
+  rows.sort((a, b) => a.item.daysLeft - b.item.daysLeft || (a.item.account.key < b.item.account.key ? -1 : 1));
   const mails = list.map((g) => personMail(g, test, settings));
   if (orphans.items.length) mails.push(teamMail(orphans, test, settings));
 
+  const gapsTo = settings.gapsTo || "";
+  const withoutEmail = (JSON.parse((rights.report as ScriptResult).data) as ExportData).withoutEmail || [];
+  const gaps = findGaps(accounts, byJoin, withoutEmail);
+  for (const gap of gaps) gap.isNew = !lastSent.has(gapsTo + "|" + gap.key + "|");
+  // the whole list goes out when something is new, or when the last mail is a week old
+  const gapsDue = gapsTo !== "" && gaps.some((g) => {
+    const last = lastSent.get(gapsTo + "|" + g.key + "|");
+    return last === undefined || daysBetween(last, today) >= settings.repeatDays;
+  });
+  const gapsMail = gapsDue ? gapMail(gaps, gapsTo, test, settings) : undefined;
+
   result.ok = true;
   result.rows = accounts.length;
-  result.kept = mails.length;
+  result.kept = mails.length + (gapsMail ? 1 : 0);
   result.lines.push("Accounts: " + accounts.length + ", with an Access Admin: " + withAdmin);
-  result.lines.push("Due within " + settings.leadDays + " days or overdue: " + inWindow);
-  result.lines.push("Mails now: " + mails.length);
+  result.lines.push("Due within " + settings.leadDays + " days or overdue: " + rows.length);
+  result.lines.push("Reminder mails now: " + mails.length);
   if (waiting) result.lines.push("Already reminded in the last " + settings.repeatDays + " days (person and account): " + waiting);
-  result.mails = test ? testMails(mails, list, orphans, [vault.file, rights.file], settings, result.lines) : mails;
+  result.lines.push("Gaps in the data: " + gaps.length + (gapsTo === "" ? " (no recipient set, no mail)" : gapsMail ? ", mail now" : ", already reported in the last " + settings.repeatDays + " days"));
+  if (gapsMail) mails.push(gapsMail);
+  result.mails = test ? testMails(mails, rows, [vault.file, rights.file], settings, result.lines) : mails;
   return result;
+}
+
+/** Accounts nobody can be reminded about, and admin rights that lead nowhere: whatever stops a reminder from reaching the right people. */
+function findGaps(accounts: Account[], byJoin: Map<string, Holder[]>, withoutEmail: Holder[]): Gap[] {
+  const gaps: Gap[] = [];
+  const joins = new Set<string>();
+  for (const account of accounts) {
+    const join = account.join.toUpperCase();
+    joins.add(join);
+    if (!byJoin.has(join)) {
+      gaps.push({ key: "gap:admin:" + account.key, kind: "admin", isNew: false,
+        cells: [account.account, account.platform, account.safe, account.due === "" ? "no date" : account.due, join + "_PWADM"] });
+    }
+    if (account.due === "") {
+      gaps.push({ key: "gap:date:" + account.key, kind: "date", isNew: false, cells: [account.account, account.platform, account.safe] });
+    }
+  }
+  for (const join of Array.from(byJoin.keys()).sort()) {
+    if (joins.has(join)) continue;
+    gaps.push({ key: "gap:safe:" + join, kind: "safe", isNew: false, cells: [join + "_PWADM", String((byJoin.get(join) as Holder[]).length)] });
+  }
+  for (const holder of withoutEmail) {
+    gaps.push({ key: "gap:email:" + holder.join + "|" + holder.name, kind: "email", isNew: false, cells: [holder.join + "_PWADM", holder.name] });
+  }
+  return gaps;
+}
+
+const GAP_PARTS: { kind: string; title: string; note: string; heads: string[] }[] = [
+  { kind: "admin", title: "Accounts without an Access Admin",
+    note: "Nobody gets a reminder for these accounts. The entitlement in the last column was not found active in the entitlements export.",
+    heads: ["Account", "Platform", "Safe", "Due", "Looked for"] },
+  { kind: "date", title: "Accounts without a due date", note: "CyberArk has no rotation date for these accounts, so nobody can be reminded in time.",
+    heads: ["Account", "Platform", "Safe"] },
+  { kind: "safe", title: "Entitlements without a safe in CyberArk",
+    note: "These Access Admin rights match no social media safe. One of them may belong to an account above under another name.",
+    heads: ["Entitlement", "Access Admins"] },
+  { kind: "email", title: "Active Access Admins without an e-mail address", note: "These people cannot be reminded.",
+    heads: ["Entitlement", "Name"] }
+];
+
+function gapMail(gaps: Gap[], to: string, test: boolean, settings: Settings): Mail {
+  const fresh = gaps.filter((g) => g.isNew).length;
+  let html = (test ? wouldGo(to, "") : "") +
+    "<p>The password reminders found gaps in the exports. Please clear them up with the social media team; " +
+    "this mail comes again when something new shows up, otherwise about once a week while gaps remain.</p>";
+  for (const part of GAP_PARTS) {
+    const mine = gaps.filter((g) => g.kind === part.kind);
+    if (!mine.length) continue;
+    html += "<h3>" + part.title + " (" + mine.length + ")</h3><p>" + part.note + "</p>" + TABLE +
+      "<tr>" + part.heads.map((h) => head(h)).join("") + head("") + "</tr>" +
+      mine.map((g) => "<tr>" + g.cells.map((c) => cell(c)).join("") + cell(g.isNew ? "new" : "") + "</tr>").join("") + "</table>";
+  }
+  return {
+    to: test ? settings.testTo : to, cc: "",
+    subject: (test ? "[TEST] " : "") + "Social media passwords: " + count(gaps.length, "gap") + " in the data" + (fresh ? ", " + fresh + " new" : ""),
+    html: html,
+    log: { kind: "gaps", entries: [{ to: to, cc: "", accounts: gaps.map((g) => ({ key: g.key, due: "" })) }] }
+  };
 }
 
 /** Nothing may go out on data that cannot be trusted: one mail to the team says why. */
@@ -14677,23 +14775,27 @@ function teamMail(group: Group, test: boolean, settings: Settings): Mail {
   };
 }
 
-/** Test: one overview of everything that would go out, and the first few mails as they would look. */
-function testMails(mails: Mail[], groups: Group[], orphans: Group, files: string[], settings: Settings, lines: string[]): Mail[] {
-  const all = orphans.items.length ? groups.concat([orphans]) : groups;
+/** Test: one overview per account of everything that would go out, then the gap mail and the first few reminders as they would look. */
+function testMails(mails: Mail[], rows: Row[], files: string[], settings: Settings, lines: string[]): Mail[] {
   const entries: LogEntry[] = [];
   for (const mail of mails) for (const entry of mail.log.entries) entries.push(entry);
-  const rows = all.map((g) => "<tr>" + cell(g.email + (g === orphans ? " (team)" : "")) +
-    cell(g.items.map((i) => i.account.account + " (" + dueText(i) + ")").join("; ")) + "</tr>").join("");
+  const table = rows.map((r) => "<tr>" + cell(r.item.account.account) + cell(r.item.account.safe) + cell(dueText(r.item)) +
+    cell(r.admins.length ? r.admins.length + ": " + r.admins.join(", ") : "none") +
+    cell((r.now.length ? r.now.map((e) => e === settings.team ? e + " (team)" : e).join(", ") : "nobody now") +
+      (r.waiting.length ? "; already reminded: " + r.waiting.join(", ") : "")) + "</tr>").join("");
+  const gaps = mails.filter((m) => m.log.kind === "gaps");
+  const reminders = mails.filter((m) => m.log.kind !== "gaps");
   const overview: Mail = {
     to: settings.testTo, cc: "",
     subject: "[TEST] Password reminders: " + mails.length + " would go out now",
     html: "<p><b>Test: nobody else got a mail.</b> The test looks " + settings.leadDays + " days ahead.</p>" +
       "<p>Read: " + files.map((f) => escapeHtml(f)).join(", ") + "</p><p>" + lines.map((l) => escapeHtml(l)).join("<br>") + "</p>" +
-      (rows === "" ? "" : TABLE + "<tr>" + head("Would go to") + head("Accounts") + "</tr>" + rows + "</table>") +
-      (mails.length ? "<p>The next " + Math.min(mails.length, TEST_SAMPLES) + " mails show what the recipients would see.</p>" : ""),
+      (table === "" ? "" : TABLE + "<tr>" + ["Account", "Safe", "Due", "Access Admins", "Would go to now"].map((h) => head(h)).join("") + "</tr>" + table + "</table>") +
+      (mails.length ? "<p>The next mails show what the recipients would see" + (gaps.length ? ": first the gap mail, then " : ": ") +
+        "the first " + Math.min(reminders.length, TEST_SAMPLES) + " reminders.</p>" : ""),
     log: { kind: "test", entries: entries }
   };
-  const samples = mails.slice(0, TEST_SAMPLES).map((m): Mail => ({ to: m.to, cc: m.cc, subject: m.subject, html: m.html, log: { kind: "sample", entries: [] } }));
+  const samples = gaps.concat(reminders.slice(0, TEST_SAMPLES)).map((m): Mail => ({ to: m.to, cc: m.cc, subject: m.subject, html: m.html, log: { kind: "sample", entries: [] } }));
   return [overview].concat(samples);
 }
 
@@ -15382,6 +15484,27 @@ def get_team_mailbox(local_file):
     return mailbox
 
 
+def get_gaps_to(local_file, suggested=""):
+    """Who gets the mail about gaps in the data (accounts without an Access Admin and the like), in test and live."""
+    data = load_settings(local_file)
+    saved = data.get("gaps_to") or ""
+    if EMAIL.match(saved):
+        print(f"   Gespeichert: Mail zu Luecken in den Daten geht an {saved}")
+        if ask("   Weiter damit? [J/n]").lower() not in ("n", "nein"):
+            return saved
+    print("\\n   Wer bekommt die Mail zu Luecken in den Daten (Konten ohne Access Admin, Berechtigungen ohne Safe)?")
+    print("   Sie geht auch im Echtbetrieb nur an diese eine Adresse." + (f" Enter = {suggested}" if suggested else ""))
+    while True:
+        email = ask("   E-Mail:").lower() or suggested.lower()
+        if EMAIL.match(email):
+            break
+        print("   Das ist keine gueltige E-Mail-Adresse (genau eine Adresse).")
+    data["gaps_to"] = email
+    local_file.parent.mkdir(exist_ok=True)
+    local_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return email
+
+
 def mode_values(live):
     """Test and live differ in the window, the send log and the flow's name; a test never marks anybody as reminded."""
     return {"__MODE__": "live" if live else "test", "__LEAD_DAYS__": str(LEAD_DAYS if live else TEST_LEAD_DAYS),
@@ -15441,6 +15564,7 @@ def main(argv=None, root=None, now=None):
         values.update(mode_values(live))
         values["__TEAM_MAILBOX__"] = get_team_mailbox(local_file)
         values["__TEST_TO__"] = "" if live else values.get("__TEST_TO__") or get_test_email(local_file)
+        values["__GAPS_TO__"] = get_gaps_to(local_file, load_settings(local_file).get("test_email") or "")
         print("   ECHTBETRIEB: Die Mails gehen an die Access Admins." if live else "   Testmodus: Alle Mails gehen nur an dich.")
     if "test-mail" in wanted:
         print(f"   Der Test-Flow schickt bis {values['__STOP_AT__']} (UTC, also {STOP_HOURS} Stunden ab jetzt) Mails, danach nichts mehr.")

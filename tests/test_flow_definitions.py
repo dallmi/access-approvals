@@ -58,7 +58,7 @@ for path in sorted(DEFS.glob("*.json")):
     known = ({"__TEST_TO__", "__STOP_AT__"} if n == "test-mail" else
              {"__TEST_TO__", "__EXPORT_SITE__", "__EXPORT_LIBRARY__", "__EXPORT_FOLDER__", "__RUN_SCRIPT__"} if n == "test-export" else
              {"__SITE_URL__", "__FOLDER__", "__EXPORT_SITE__", "__EXPORT_LIBRARY__", "__EXPORT_FOLDER__", "__RUN_SCRIPT__", "__TEST_TO__",
-              "__MODE__", "__LEAD_DAYS__", "__LOG_FILE__", "__SUFFIX__", "__TEAM_MAILBOX__"} if n.startswith("rotation-exports") else {"__SITE_URL__", "__LIBRARY__", "__FOLDER__"}) | {"__LABEL_ID__", "__SEND_FROM__"}
+              "__MODE__", "__LEAD_DAYS__", "__LOG_FILE__", "__SUFFIX__", "__TEAM_MAILBOX__", "__GAPS_TO__"} if n.startswith("rotation-exports") else {"__SITE_URL__", "__LIBRARY__", "__FOLDER__"}) | {"__LABEL_ID__", "__SEND_FROM__"}
     ok(set(re.findall(r"__[A-Z_]+__", text)) <= known, f"{n}: only known placeholders")
     defn = d["definition"]
     acts = walk_actions(defn["actions"], {})
