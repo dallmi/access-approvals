@@ -399,16 +399,30 @@ function pickStep(i) {
 pickStep(0);
 
 /* ------------------------------------------------------------------ embedded flows */
+// In the single-file build the designer view is inside this page (window.DESIGNER_HTML); otherwise it is its own file.
 const frame = document.getElementById("flowframe"), openfull = document.getElementById("openfull");
 const page = "password-reminders-designer.html";
-function openBox(id) {
-  frame.src = `${page}?embed=1#${id}`;
-  openfull.href = `${page}#${id}`;
-  document.getElementById("flows").scrollIntoView();
+const SINGLE = typeof window.DESIGNER_HTML === "string";
+let currentBox = "", frameReady = false, pendingBox = "";
+if (SINGLE) { frame.removeAttribute("src"); frame.srcdoc = window.DESIGNER_HTML; }
+frame.addEventListener("load", () => { frameReady = true; if (pendingBox) openBox(pendingBox, false); });
+function openBox(id, scroll = true) {
+  currentBox = id;
+  if (!SINGLE) openfull.href = `${page}#${id}`;
+  if (frameReady) frame.contentWindow.postMessage({ flowGuideSelect: id }, "*"); else pendingBox = id;
+  if (scroll) document.getElementById("flows").scrollIntoView();
 }
 // the embedded flow says which box is open, so "Full screen" opens right there
 window.addEventListener("message", (e) => {
-  if (e.source === frame.contentWindow && e.data && e.data.flowGuideBox) openfull.href = `${page}#${e.data.flowGuideBox}`;
+  if (e.source !== frame.contentWindow || !e.data || !e.data.flowGuideBox) return;
+  currentBox = e.data.flowGuideBox;
+  if (!SINGLE) openfull.href = `${page}#${currentBox}`;
+});
+openfull.addEventListener("click", (e) => {
+  if (!SINGLE) return;
+  e.preventDefault();   // no second file to open: show the embedded copy in a window of its own
+  const url = URL.createObjectURL(new Blob([window.DESIGNER_HTML], { type: "text/html" }));
+  window.open(url + (currentBox ? "#" + currentBox : ""), "_blank");
 });
 if (location.hash.startsWith("#box=")) openBox(location.hash.slice(5));
 
