@@ -70,12 +70,12 @@ class FolderStore {
     try { dh = await this.dir('state', false); } catch { return undefined; }
     const out = {}, seen = this.flowSeen = this.flowSeen || {};
     let changed = false;
-    for (const [k, name] of [['live', 'password-reminder-log.json'], ['test', 'password-reminder-log-test.json']]) {
+    for (const [k, name] of [['live', 'password-reminder-log.json'], ['test', 'password-reminder-log-test.json'], ['admins', 'access-admins.json']]) {
       try {
         const f = await (await dh.getFileHandle(name)).getFile();
         if (seen[k] && seen[k].stamp === f.lastModified) { out[k] = seen[k].runs; continue; }
         const runs = JSON.parse(await f.text());
-        seen[k] = { stamp: f.lastModified, runs: Array.isArray(runs) ? runs : [] };
+        seen[k] = { stamp: f.lastModified, runs: k === 'admins' ? (runs && typeof runs === 'object' ? runs : null) : Array.isArray(runs) ? runs : [] };
         out[k] = seen[k].runs; changed = true;
       } catch (e) {
         if (e && e.name === 'NotFoundError') { if (seen[k]) { delete seen[k]; changed = true; } }

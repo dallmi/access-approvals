@@ -45,9 +45,17 @@ function keyOf(index, a) {
  * Returns what was read: { runs, tests, last, lastTest, reminders, unmatched: [safe/account] }.
  */
 export function applyFlowLog(c, v, log, showTests) {
-  const out = { runs: 0, tests: 0, last: null, lastTest: null, reminders: 0, unmatched: [], stages: null, sent: {} };
+  const out = { runs: 0, tests: 0, last: null, lastTest: null, reminders: 0, unmatched: [], stages: null, sent: {}, admins: null, adminsAsOf: null, adminsAt: null };
   if (!log) return out;
   const index = itemIndex(c, v), missing = new Set();
+  // who each account's reminders go to, as the flow joined them on its last run (state/access-admins.json)
+  if (log.admins && Array.isArray(log.admins.accounts)) {
+    out.admins = {}; out.adminsAsOf = log.admins.asOf || null; out.adminsAt = log.admins.at || null;
+    for (const a of log.admins.accounts) {
+      const k = a && keyOf(index, a);
+      if (k) out.admins[k] = list(a.admins).filter(x => x && x.email).map(x => ({ email: String(x.email).toLowerCase(), name: String(x.name || '') }));
+    }
+  }
   const add = (runs, test) => {
     for (const run of Array.isArray(runs) ? runs : []) {
       if (!run || typeof run !== 'object' || !run.at) continue;

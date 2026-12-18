@@ -671,6 +671,7 @@ def rotation_exports():
     writing, so that a run in between does not lose entries."""
     it = "items('Each_file')?['{0}']".format
     log_path = "__FOLDER__/state/__LOG_FILE__"
+    admins_path = "__FOLDER__/state/access-admins.json"
     log_text = "@base64ToString(body('{0}')?['$content'])".format
 
     def variable(name, kind, value, run_after):
@@ -732,6 +733,20 @@ def rotation_exports():
                       "Send_reminder": send_mail("@items('Mails')?['to']", "@items('Mails')?['subject']", "@items('Mails')?['html']", {},
                                                  cc="@if(empty(items('Mails')?['cc']), null, items('Mails')?['cc'])"),
                       "Keep_sent": append("Sent", "@setProperty(items('Mails')?['log'], 'at', utcNow())", after("Send_reminder"))}},
+        # who each account's reminders go to, for the tool: overwritten on every run that was not held
+        "Roster": condition("@not(empty(body('Plan')?['result']?['data']))", {
+            "Find_admins": conn("shared_sharepointonline", "GetFileMetadataByPath", {"dataset": "__SITE_URL__", "path": admins_path}),
+            "Admins_there": condition({"and": [status("Find_admins", 200)]}, {
+                "Update_admins": conn("shared_sharepointonline", "UpdateFile",
+                                      {"dataset": "__SITE_URL__", "id": "@body('Find_admins')?['Id']", "body": "@body('Plan')?['result']?['data']"}),
+            }, {
+                "Admins_missing": condition({"and": [status("Find_admins", 404)]}, {
+                    "Create_admins": conn("shared_sharepointonline", "CreateFile",
+                                          {"dataset": "__SITE_URL__", "folderPath": "__FOLDER__/state", "name": "access-admins.json",
+                                           "body": "@body('Plan')?['result']?['data']"}),
+                }, {}, {}),
+            }, {"Find_admins": either}),
+        }, {}, after("Plan")),
         "Something_sent": condition({"and": [{"greater": ["@length(variables('Sent'))", 0]}]}, {
             "Find_log_again": conn("shared_sharepointonline", "GetFileMetadataByPath", {"dataset": "__SITE_URL__", "path": log_path}),
             "Log_there": condition({"and": [status("Find_log_again", 200)]}, {

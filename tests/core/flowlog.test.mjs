@@ -98,3 +98,16 @@ test('flow stages: the tool foresees the next mail of the flow', () => {
   assert.deepEqual([nx.date, nx.stage], ['2026-12-28', 'overdue']);   // a week after the last overdue mail
   assert.equal(flowNextReminder(after.info, { key: 'x', due: '' }, [], now), null);
 });
+
+test('flow admins: who each account goes to, from the list the flow writes', () => {
+  const admins = { asOf: '2026-12-17', at: '2026-12-21', accounts: [
+    { safe: 'SM-00345678-OZM', account: 'Profile One', admins: [{ email: 'ANN@example.org', name: 'Ann Lee' }, { email: 'bob@example.org', name: 'Bob' }] },
+    { safe: 'SM-A_B-OZM', account: 'Brand', admins: [] },
+    { safe: 'SM-NEW-OZM', account: 'Not imported', admins: [{ email: 'x@example.org', name: 'X' }] }] };
+  const { info } = world({ admins });
+  assert.deepEqual(info.admins[ONE], [{ email: 'ann@example.org', name: 'Ann Lee' }, { email: 'bob@example.org', name: 'Bob' }]);
+  assert.deepEqual(info.admins[BRAND], []);
+  assert.equal(info.admins[LATER], undefined, 'an account the flow did not list');
+  assert.deepEqual([info.adminsAsOf, info.adminsAt, info.runs], ['2026-12-17', '2026-12-21', 0]);
+  assert.equal(world({}).info.admins, null, 'no list: the tool falls back to its own recipients');
+});

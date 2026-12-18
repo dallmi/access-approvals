@@ -98,7 +98,11 @@ class Tenant:
         raise AssertionError(op)
 
     def log(self):
-        return [json.loads(v) for v in self.stored.values()][0] if self.stored else None
+        logs = [json.loads(v) for k, v in self.stored.items() if "password-reminder-log" in k]
+        return logs[0] if logs else None
+
+    def admins(self):
+        return json.loads(self.stored["/Shared Documents/Desk/state/access-admins.json"])
 
 
 def definition(key="rotation-exports", live=False, sender="", gaps=""):
@@ -208,6 +212,23 @@ class Live(unittest.TestCase):
                          "stages": [28, 14, 7]})
         self.assertTrue(entry["at"].startswith("2026-12-21T07:00:05"))
 
+    def test_the_tool_learns_who_each_account_goes_to(self):
+        t = run(Tenant(files()))
+        roster = t.admins()
+        self.assertEqual((roster["asOf"], roster["at"], len(roster["accounts"])), ("2026-12-21", "2026-12-21", 4))
+        one = [a for a in roster["accounts"] if a["account"] == "Profile One"][0]
+        self.assertEqual((one["safe"], [x["email"] for x in one["admins"]]), ("SM-00345678-OZM", ["ann@example.org", "bob@example.org"]))
+        self.assertEqual([a["admins"] for a in roster["accounts"] if a["account"] == "Orphan"], [[]])
+        t.mails.clear()
+        run(t, now=NOW + timedelta(days=1))  # a run that sends nothing still brings the list up to date
+        self.assertEqual((t.mails, t.admins()["at"]), ([], "2026-12-22"))
+
+    def test_a_held_run_leaves_the_list_alone(self):
+        t = run(Tenant(files()))
+        t.files = {"v.xlsx": t.files["v.xlsx"]}
+        run(t, now=NOW + timedelta(days=1))
+        self.assertEqual(t.admins()["at"], "2026-12-21")
+
     def test_unreadable_log_sends_nothing(self):
         t = Tenant(files())
         t.find_status = 500
@@ -253,7 +274,7 @@ class TestMode(unittest.TestCase):
         for name in ("2: ann@example.org, dan@example.org", "Later", "2027-01-27", "Days left", TEAM + " (team)", "v.xlsx, r.xlsx", "Would go to now"):
             self.assertIn(name, t.mails[0]["Body"])
         self.assertIn("Would go to: ann@example.org, copy: " + TEAM, t.mails[1]["Body"])
-        self.assertEqual(list(t.stored), ["/Shared Documents/Desk/state/password-reminder-log-test.json"])
+        self.assertEqual(sorted(t.stored), ["/Shared Documents/Desk/state/access-admins.json", "/Shared Documents/Desk/state/password-reminder-log-test.json"])
 
     def test_again_the_same_day_says_zero(self):
         t = run(Tenant(files()), live=False)

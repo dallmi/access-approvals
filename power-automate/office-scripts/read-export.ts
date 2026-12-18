@@ -1,4 +1,4 @@
-// VERSION 5 - Access Approvals: read export (Office Script)
+// VERSION 6 - Access Approvals: read export (Office Script)
 // mode "check":   says what is in this workbook, counts only (test flow).
 // mode "extract": the accounts (CyberArk) or the Access Admins (entitlements log) in this workbook.
 // mode "plan":    from the extracts of the newest files and the send log: which reminder mails go out now,
@@ -10,7 +10,9 @@
 type Cell = string | number | boolean;
 
 interface Account { key: string; safe: string; join: string; account: string; platform: string; due: string; }
-interface Holder { join: string; name: string; email: string; }
+interface Holder { join: string; name: string; email: string; full?: string; }
+/** Who the reminders of each account go to, for the tool (state/access-admins.json): written on every run that is not held. */
+interface Roster { asOf: string; at: string; accounts: { safe: string; account: string; admins: { email: string; name: string }[] }[]; }
 interface ExportData { exportDay: string; accounts: Account[]; holders: Holder[]; withoutEmail?: Holder[]; }
 
 /** safe and account since version 4: the tool (core/flowlog.js) finds the account of its own import by them. */
@@ -180,7 +182,7 @@ function readEntitlements(header: string[], rows: Cell[][], today: string, resul
       (extract.withoutEmail as Holder[]).push({ join: join, name: [name, last < 0 ? "" : text(row[last])].join(" ").trim(), email: "" });
       continue;
     }
-    extract.holders.push({ join: join, name: name, email: text(row[mail]).toLowerCase() });
+    extract.holders.push({ join: join, name: name, email: text(row[mail]).toLowerCase(), full: [name, last < 0 ? "" : text(row[last])].join(" ").trim() });
     if (joins.indexOf(join) < 0) joins.push(join);
   }
   result.kept = extract.holders.length;
@@ -295,6 +297,9 @@ function plan(today: string, files: FileReport[], sent: SentRun[], settings: Set
   });
   const gapsMail = gapsDue ? gapMail(gaps, gapsTo, test, settings) : undefined;
 
+  const roster: Roster = { asOf: vaultDay, at: today, accounts: accounts.map((a) => ({ safe: a.safe, account: a.account,
+    admins: (byJoin.get(a.join.toUpperCase()) || []).map((h) => ({ email: h.email, name: h.full || h.name })) })) };
+  result.data = JSON.stringify(roster);
   result.ok = true;
   result.rows = accounts.length;
   result.kept = mails.length + (gapsMail ? 1 : 0);

@@ -484,6 +484,115 @@
           }
         }
       },
+      "Roster": {
+        "type": "If",
+        "expression": "@not(empty(body('Plan')?['result']?['data']))",
+        "actions": {
+          "Find_admins": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_sharepointonline",
+                "connectionName": "shared_sharepointonline",
+                "operationId": "GetFileMetadataByPath",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+              },
+              "parameters": {
+                "dataset": "__SITE_URL__",
+                "path": "__FOLDER__/state/access-admins.json"
+              }
+            },
+            "runAfter": {}
+          },
+          "Admins_there": {
+            "type": "If",
+            "expression": {
+              "and": [
+                {
+                  "equals": [
+                    "@outputs('Find_admins')?['statusCode']",
+                    200
+                  ]
+                }
+              ]
+            },
+            "actions": {
+              "Update_admins": {
+                "type": "OpenApiConnection",
+                "inputs": {
+                  "host": {
+                    "connectionReferenceName": "shared_sharepointonline",
+                    "connectionName": "shared_sharepointonline",
+                    "operationId": "UpdateFile",
+                    "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                  },
+                  "parameters": {
+                    "dataset": "__SITE_URL__",
+                    "id": "@body('Find_admins')?['Id']",
+                    "body": "@body('Plan')?['result']?['data']"
+                  }
+                },
+                "runAfter": {}
+              }
+            },
+            "else": {
+              "actions": {
+                "Admins_missing": {
+                  "type": "If",
+                  "expression": {
+                    "and": [
+                      {
+                        "equals": [
+                          "@outputs('Find_admins')?['statusCode']",
+                          404
+                        ]
+                      }
+                    ]
+                  },
+                  "actions": {
+                    "Create_admins": {
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionReferenceName": "shared_sharepointonline",
+                          "connectionName": "shared_sharepointonline",
+                          "operationId": "CreateFile",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                        },
+                        "parameters": {
+                          "dataset": "__SITE_URL__",
+                          "folderPath": "__FOLDER__/state",
+                          "name": "access-admins.json",
+                          "body": "@body('Plan')?['result']?['data']"
+                        }
+                      },
+                      "runAfter": {}
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  },
+                  "runAfter": {}
+                }
+              }
+            },
+            "runAfter": {
+              "Find_admins": [
+                "Succeeded",
+                "Failed"
+              ]
+            }
+          }
+        },
+        "else": {
+          "actions": {}
+        },
+        "runAfter": {
+          "Plan": [
+            "Succeeded"
+          ]
+        }
+      },
       "Something_sent": {
         "type": "If",
         "expression": {

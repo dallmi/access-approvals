@@ -1,6 +1,6 @@
 # Passwort-Erinnerungen direkt aus den Exporten
 
-Stand: 18.12.2026. Versionen 2 bis 4 liefen am 18.12.2026 in der echten Umgebung im Testmodus (echte Exporte, Mails nur an den Tester). Version 5 (Stufen 4, 2 und 1 Woche, ein Flow an Werktagen, Hinweis auf den Stand des Exports) ist lokal durchgespielt, in der echten Umgebung noch nicht gelaufen. Voraussetzung ist der bestandene Test aus `TEST-EXPORT-ORDNER.md`: Ordner, Office Script und Probe-Flow gibt es dann schon.
+Stand: 18.12.2026. Versionen 2 bis 4 liefen am 18.12.2026 in der echten Umgebung im Testmodus (echte Exporte, Mails nur an den Tester). Version 5 (Stufen 4, 2 und 1 Woche, ein Flow an Werktagen, Hinweis auf den Stand des Exports) lief am 18.12.2026 im Testmodus. Version 6 (die Liste der Access Admins pro Konto für das Tool) ist lokal durchgespielt, in der echten Umgebung noch nicht gelaufen. Voraussetzung ist der bestandene Test aus `TEST-EXPORT-ORDNER.md`: Ordner, Office Script und Probe-Flow gibt es dann schon.
 
 ## Was passiert
 
@@ -21,6 +21,7 @@ Stand: 18.12.2026. Versionen 2 bis 4 liefen am 18.12.2026 in der echten Umgebung
 | Konto ohne Access Admin oder ohne Datum, ab der ersten Stufe | Mail an das Team-Postfach, einmal pro Woche |
 | Lücken in den Daten | Eine Mail an **eine** feste Adresse (Frage in `prepare_flows.py`), unabhängig von der Fälligkeit: Konten ohne Access Admin (mit der gesuchten Berechtigung), Konten ohne Fälligkeitsdatum, `_PWADM`-Berechtigungen ohne Safe in CyberArk (oft der Gegenpart eines Kontos ohne Admin), aktive Access Admins ohne E-Mail. Sie kommt sofort, wenn eine Lücke neu ist, sonst höchstens einmal pro Woche, solange Lücken bestehen. Neue Lücken sind mit *new* markiert |
 | Es geht keine Erinnerung raus, nur ein Hinweis ans Team | Ein Export fehlt, ist älter als 14 Tage, unvollständig oder nicht lesbar, oder weniger als die Hälfte der Konten findet einen Access Admin |
+| Access Admins pro Konto | `state/access-admins.json` im Daten-Ordner, bei jedem Lauf neu geschrieben, der nicht angehalten wurde: für jedes Konto die Access Admins, an die seine Erinnerungen gehen. Das Tool zeigt sie in der Übersicht (Spalte *Reminder to*, Filter *Reminder to*, Schnellsuche) und im Datensatz eines Kontos |
 | Versandprotokoll | `state/password-reminder-log.json` im Daten-Ordner: wann, an wen, CC, welche Konten, welches Fälligkeitsdatum, welche Stufe. Im Testmodus getrennt: `password-reminder-log-test.json` |
 
 **Im Tool (seit 18.12.2026):** Das Tool liest das Versandprotokoll im Ordnermodus und zeigt die Erinnerungen in der Übersicht, im Datensatz eines Kontos und im Audit Report. Voraussetzung: Im Tool ist derselbe CyberArk-Export importiert, den der Flow gelesen hat. Das Tool findet die Konten über Safe und Konto (Office Script ab Version 4); Konten, die es nicht findet, nennt **Set-up › Reminder flows from the exports folder**.
@@ -31,7 +32,7 @@ Stand: 18.12.2026. Versionen 2 bis 4 liefen am 18.12.2026 in der echten Umgebung
 
 1. `install_access_approvals.py` von GitHub kopieren (**Copy raw file**), über die alte Datei speichern, ausführen.
 2. Eine Excel-Datei im Export-Ordner im Browser öffnen → **Automatisieren** → **`Access Approvals read export`** → **Bearbeiten**.
-3. Den ganzen Code **ersetzen** durch den Inhalt von `power-automate\office-scripts\read-export.ts` (erste Zeile: `// VERSION 5`). **Kein neues Skript anlegen und nicht umbenennen**, sonst findet der Flow es nicht.
+3. Den ganzen Code **ersetzen** durch den Inhalt von `power-automate\office-scripts\read-export.ts` (erste Zeile: `// VERSION 6`). **Kein neues Skript anlegen und nicht umbenennen**, sonst findet der Flow es nicht.
 4. **Skript speichern** → **Ausführen**. Fragt Excel nach Werten, nichts ändern und bestätigen. Es darf kein Fehler erscheinen. Danach die Datei schließen.
 
 ## 2. Flows im Testmodus erzeugen (5 Minuten)
@@ -56,9 +57,13 @@ Der Test rechnet nach denselben Regeln wie der echte Betrieb. Seine Übersicht s
 
 Soll der Test von vorn beginnen: `password-reminder-log-test.json` im Ordner `state` löschen.
 
-### Auf Version 5 umstellen (ein Flow an Werktagen)
+### Auf Version 6 umstellen
 
-1. Installer holen und ausführen, Office Script ersetzen (Schritt 1, erste Zeile jetzt `// VERSION 5`).
+Das Office Script **nicht** in einer Datei des Export-Ordners bearbeiten: Eine dort offene Arbeitsmappe kann der Flow nicht lesen (BadGateway, 18.12.2026). Am besten eine beliebige andere Excel-Datei öffnen, das Script ist in jeder Datei dasselbe.
+
+Von Version 5 aus: Schritt 1, den Flow mit „(test)“ löschen und Schritt 2 wiederholen. Das Protokoll bleibt stehen. Von älteren Versionen aus:
+
+1. Installer holen und ausführen, Office Script ersetzen (Schritt 1, erste Zeile jetzt `// VERSION 6`).
 2. Unter **Meine Flows** beide bisherigen Test-Flows löschen: *… on Mondays (test)* und *… on new export (test)*. Den neuen Flow gibt es nur noch einmal.
 3. `password-reminder-log-test.json` in **Approval Desk data → state** löschen. Ältere Einträge kennen die Stufen noch nicht.
 4. Schritt 2 und 3 wiederholen.
