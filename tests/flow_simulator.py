@@ -162,6 +162,7 @@ class Simulator:
                     status[name] = self._action(name, action)
                 else:
                     status[name] = "Skipped"
+        self.had_failure = any(s == "Failed" for s in status.values())
         handled = {p for a in actions.values() for p, states in a.get("runAfter", {}).items() if "Failed" in states}
         failed = [n for n, s in status.items() if s == "Failed" and n not in handled]
         if failed:
@@ -223,7 +224,10 @@ class Simulator:
             states = []
             for item in self.value(action["foreach"]):
                 self.items[name] = item
-                states.append(self._inner(name, action["actions"]))  # the other items still run
+                state = self._inner(name, action["actions"])  # the other items still run
+                # Power Automate marks the loop failed when an action in it failed, even if the next action
+                # handled that failure (seen in the real environment, 2026-12-18)
+                states.append("Failed" if self.had_failure else state)
             return "Failed" if "Failed" in states else "Succeeded"
         elif kind == "Wait":
             pass

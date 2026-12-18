@@ -196,9 +196,17 @@
                 "ScriptParameters/reports": "-",
                 "ScriptParameters/log": "-",
                 "ScriptParameters/settings": "-"
+              },
+              "retryPolicy": {
+                "type": "fixed",
+                "count": 1,
+                "interval": "PT1M"
               }
             },
-            "runAfter": {}
+            "runAfter": {},
+            "limit": {
+              "timeout": "PT10M"
+            }
           },
           "Keep_report": {
             "type": "AppendToArrayVariable",
@@ -239,7 +247,8 @@
         "type": "Query",
         "runAfter": {
           "Each_file": [
-            "Succeeded"
+            "Succeeded",
+            "Failed"
           ]
         },
         "inputs": {
@@ -410,12 +419,20 @@
             "ScriptParameters/reports": "@string(variables('Reports'))",
             "ScriptParameters/log": "@variables('Log')",
             "ScriptParameters/settings": "@string(outputs('Settings'))"
+          },
+          "retryPolicy": {
+            "type": "fixed",
+            "count": 1,
+            "interval": "PT1M"
           }
         },
         "runAfter": {
           "Log_exists": [
             "Succeeded"
           ]
+        },
+        "limit": {
+          "timeout": "PT10M"
         }
       },
       "Mails": {

@@ -707,7 +707,9 @@ def rotation_exports():
                           "Keep_unreadable": append("Reports", {
                               "file": "@" + it("{FilenameWithExtension}"), "created": "@" + it("Created")},
                               {"Read_file": ["Failed", "TimedOut"]})}},
-        "Readable": {"type": "Query", "runAfter": after("Each_file"),
+        # Power Automate marks the loop failed when one file could not be read, even though Keep_unreadable noted it:
+        # go on, the plan holds the reminders when an unreadable file is newer than the exports (seen 2026-12-18)
+        "Readable": {"type": "Query", "runAfter": {"Each_file": ["Succeeded", "Failed"]},
                      "inputs": {"from": "@variables('Reports')", "where": "@not(empty(item()?['id']))"}},
         "Something_readable": condition({"and": [{"greater": ["@length(body('Readable'))", 0]}]}, {},
                                         stop(("NoExport", "No readable Excel file in the exports folder.")), after("Readable")),
@@ -761,6 +763,10 @@ def rotation_exports():
         "Sent": variable("Sent", "array", [], after("Reports")),
         "Log": variable("Log", "string", "[]", after("Sent")),
     }
+    # a workbook Excel cannot open made the default retries take 23 minutes (502, 2026-12-18): one retry, 10 minutes each
+    for action in (steps["Each_file"]["actions"]["Read_file"], steps["Plan"]):
+        action["inputs"]["retryPolicy"] = {"type": "fixed", "count": 1, "interval": "PT1M"}
+        action["limit"] = {"timeout": "PT10M"}
     steps["List_files"]["runAfter"] = after("Log")
     actions.update(steps)
     trigger = {"Weekdays_at_8": {"type": "Recurrence", "recurrence": {
