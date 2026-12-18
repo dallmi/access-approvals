@@ -1,4 +1,4 @@
-// VERSION 4 - Access Approvals: read export (Office Script)
+// VERSION 5 - Access Approvals: read export (Office Script)
 // mode "check":   says what is in this workbook, counts only (test flow).
 // mode "extract": the accounts (CyberArk) or the Access Admins (entitlements log) in this workbook.
 // mode "plan":    from the extracts of the newest files and the send log: which reminder mails go out now,
@@ -14,9 +14,9 @@ interface Holder { join: string; name: string; email: string; }
 interface ExportData { exportDay: string; accounts: Account[]; holders: Holder[]; withoutEmail?: Holder[]; }
 
 /** safe and account since version 4: the tool (core/flowlog.js) finds the account of its own import by them. */
-interface LogAccount { key: string; due: string; safe?: string; account?: string; }
+interface LogAccount { key: string; due: string; safe?: string; account?: string; stage?: string; }
 interface LogEntry { to: string; cc: string; accounts: LogAccount[]; }
-interface MailLog { kind: string; entries: LogEntry[]; }
+interface MailLog { kind: string; entries: LogEntry[]; stages?: number[]; }
 interface Mail { to: string; cc: string; subject: string; html: string; log: MailLog; }
 
 interface ScriptResult {
@@ -31,12 +31,13 @@ interface ScriptResult {
 
 /** One file of the exports folder as the flow hands it over; report is missing when it could not be read. */
 interface FileReport { file: string; created: string; report?: ScriptResult; }
-interface Settings { mode: string; leadDays: number; repeatDays: number; maxAgeDays: number; team: string; testTo: string; gapsTo?: string; }
-interface Due { account: Account; daysLeft: number; }
+/** stages: reminders this many days before the due date (on a weekend: the Friday before); leadDays: how far the test overview looks. */
+interface Settings { mode: string; leadDays: number; repeatDays: number; maxAgeDays: number; team: string; testTo: string; gapsTo?: string; stages?: number[]; }
+interface Due { account: Account; daysLeft: number; stage?: string; }
 interface Group { email: string; name: string; items: Due[]; }
 interface SentRun { at: string; kind: string; entries: LogEntry[]; }
 /** One account in the window: its Access Admins, who gets a mail now and who was reminded lately. */
-interface Row { item: Due; admins: string[]; now: string[]; waiting: string[]; }
+interface Row { item: Due; admins: string[]; now: string[]; waiting: string[]; stage: string; next: string[]; }
 /** Something missing in the data; key is what the send log remembers. */
 interface Gap { key: string; kind: string; cells: string[]; isNew: boolean; }
 
@@ -206,6 +207,7 @@ function plan(today: string, files: FileReport[], sent: SentRun[], settings: Set
     const newer = (!vault || file.created > vault.created) || (!rights || file.created > rights.created);
     if (!file.report && newer) hold.push("A new file could not be read (is it still open in Excel?): " + file.file);
   }
+  let vaultDay = "";   // the day of the CyberArk export: the mails say how current they are
   for (const file of [vault, rights]) {
     if (!file || !file.report) continue;
     if (!file.report.ok) hold.push("The newest " + file.report.kind + " export cannot be used: " + file.file + ". " + file.report.lines.filter((l) => /^(INCOMPLETE|Missing)/.test(l)).join(" "));
@@ -213,6 +215,7 @@ function plan(today: string, files: FileReport[], sent: SentRun[], settings: Set
     const written = file.report.data === "" ? "" : (JSON.parse(file.report.data) as ExportData).exportDay;
     const day = written !== "" && written < uploaded ? written : uploaded;
     const age = daysBetween(day, today);
+    if (file === vault) vaultDay = day;
     if (age > settings.maxAgeDays) hold.push("The newest " + file.report.kind + " export is " + age + " days old: " + file.file + ".");
   }
   if (hold.length) return held(hold, test, settings, result);
@@ -234,31 +237,42 @@ function plan(today: string, files: FileReport[], sent: SentRun[], settings: Set
   for (const run of sent) {
     for (const entry of run.entries) {
       for (const a of entry.accounts) {
-        const key = entry.to + "|" + a.key + "|" + a.due, day = run.at.substring(0, 10);
-        if ((lastSent.get(key) || "") < day) lastSent.set(key, day);
+        const day = run.at.substring(0, 10);
+        for (const key of [entry.to + "|" + a.key + "|" + a.due, entry.to + "|" + a.key + "|" + a.due + "|" + (a.stage || "")]) {
+          if ((lastSent.get(key) || "") < day) lastSent.set(key, day);
+        }
       }
     }
   }
 
+  const stages = stagesOf(settings);
   const groups = new Map<string, Group>();
   const orphans: Group = { email: settings.team, name: "", items: [] };
   const rows: Row[] = [];
-  let waiting = 0;
+  let waiting = 0, atStage = 0;
   for (const account of accounts) {
     const daysLeft = account.due === "" ? 0 : daysBetween(today, account.due);
-    if (account.due !== "" && daysLeft > settings.leadDays) continue;
+    const stage = stageNow(account.due, today, stages);
     const admins = byJoin.get(account.join.toUpperCase()) || [];
     // no Access Admin, or no due date to remind of: the team has to look at it
     const forTeam = admins.length === 0 || account.due === "";
-    const people: Holder[] = forTeam ? [{ join: "", name: "", email: settings.team }] : admins;
-    const row: Row = { item: { account: account, daysLeft: daysLeft }, admins: admins.map((h) => h.email), now: [], waiting: [] };
+    const inView = account.due === "" || daysLeft <= settings.leadDays;
+    if (!inView && stage === "") continue;
+    const row: Row = { item: { account: account, daysLeft: daysLeft }, admins: admins.map((h) => h.email), now: [], waiting: [],
+      stage: stage, next: account.due === "" ? [] : stages.map((st) => stageDay(account.due, st)).filter((d) => d > today) };
     rows.push(row);
+    if (stage === "" && account.due !== "") continue;   // not at a reminder stage yet
+    atStage++;
+    const people: Holder[] = forTeam ? [{ join: "", name: "", email: settings.team }] : admins;
     for (const person of people) {
-      const last = lastSent.get(person.email + "|" + account.key + "|" + account.due);
-      if (last !== undefined && daysBetween(last, today) < settings.repeatDays) { waiting++; row.waiting.push(person.email); continue; }
+      const base = person.email + "|" + account.key + "|" + account.due;
+      // the team hears weekly; an Access Admin once per stage, and weekly once the password is overdue
+      const last = forTeam || stage === "overdue" ? lastSent.get(forTeam ? base : base + "|overdue") : lastSent.get(base + "|" + stage);
+      const again = forTeam || stage === "overdue" ? last !== undefined && daysBetween(last, today) < settings.repeatDays : last !== undefined;
+      if (again) { waiting++; row.waiting.push(person.email); continue; }
       row.now.push(person.email);
       const group = forTeam ? orphans : groups.get(person.email) || { email: person.email, name: person.name, items: [] };
-      group.items.push({ account: account, daysLeft: daysLeft });
+      group.items.push({ account: account, daysLeft: daysLeft, stage: forTeam ? "team" : stage });
       if (!forTeam) groups.set(person.email, group);
     }
   }
@@ -267,7 +281,7 @@ function plan(today: string, files: FileReport[], sent: SentRun[], settings: Set
     group.items.sort((a, b) => a.daysLeft - b.daysLeft || (a.account.key < b.account.key ? -1 : 1));
   }
   rows.sort((a, b) => a.item.daysLeft - b.item.daysLeft || (a.item.account.key < b.item.account.key ? -1 : 1));
-  const mails = list.map((g) => personMail(g, test, settings));
+  const mails = list.map((g) => personMail(g, test, settings, vaultDay));
   if (orphans.items.length) mails.push(teamMail(orphans, test, settings));
 
   const gapsTo = settings.gapsTo || "";
@@ -285,9 +299,10 @@ function plan(today: string, files: FileReport[], sent: SentRun[], settings: Set
   result.rows = accounts.length;
   result.kept = mails.length + (gapsMail ? 1 : 0);
   result.lines.push("Accounts: " + accounts.length + ", with an Access Admin: " + withAdmin);
-  result.lines.push("Due within " + settings.leadDays + " days or overdue: " + rows.length);
+  result.lines.push("Reminders " + stagesText(stages) + " before the due date (on a weekend: the Friday before), then weekly while overdue");
+  result.lines.push("At a reminder stage today: " + atStage + " of " + count(rows.length, "account") + " due within " + settings.leadDays + " days or overdue");
   result.lines.push("Reminder mails now: " + mails.length);
-  if (waiting) result.lines.push("Already reminded in the last " + settings.repeatDays + " days (person and account): " + waiting);
+  if (waiting) result.lines.push("Already reminded at this stage (person and account): " + waiting);
   result.lines.push("Gaps in the data: " + gaps.length + (gapsTo === "" ? " (no recipient set, no mail)" : gapsMail ? ", mail now" : ", already reported in the last " + settings.repeatDays + " days"));
   if (gapsMail) mails.push(gapsMail);
   result.mails = test ? testMails(mails, rows, [vault.file, rights.file], settings, result.lines) : mails;
@@ -366,7 +381,7 @@ function held(reasons: string[], test: boolean, settings: Settings, result: Scri
   return result;
 }
 
-function personMail(group: Group, test: boolean, settings: Settings): Mail {
+function personMail(group: Group, test: boolean, settings: Settings, asOf: string): Mail {
   const cc = settings.team === group.email ? "" : settings.team;
   const late = group.items.filter((i) => i.daysLeft < 0).length;
   return {
@@ -375,9 +390,11 @@ function personMail(group: Group, test: boolean, settings: Settings): Mail {
     html: (test ? wouldGo(group.email, cc) : "") + "<p>Hello" + (group.name === "" ? "" : " " + escapeHtml(group.name)) + ",</p>" +
       "<p>You are an Access Admin of the social media account" + (group.items.length === 1 ? "" : "s") + " below. The password has to be changed every 180 days. " +
       "Please change it in CyberArk by the due date.</p>" + table(group.items) +
-      "<p>If another Access Admin has already changed it, you do not need to do anything. The reminder is repeated about once a week until the change shows in the CyberArk export.</p>" +
+      "<p>This reminder is based on the CyberArk export of " + longDay(asOf) + ", which is updated once a week, so a recent change may not show yet. " +
+      "If you or another Access Admin has already changed the password, please disregard this message.</p>" +
+      "<p>The reminder comes " + stagesText(stagesOf(settings)) + " before the due date, and once a week after it, until the change shows in the CyberArk export.</p>" +
       "<p>Questions: " + escapeHtml(settings.team) + "</p>",
-    log: { kind: "reminder", entries: [logEntry(group, cc)] }
+    log: { kind: "reminder", entries: [logEntry(group, cc)], stages: stagesOf(settings) }
   };
 }
 
@@ -386,7 +403,7 @@ function teamMail(group: Group, test: boolean, settings: Settings): Mail {
     to: test ? settings.testTo : settings.team, cc: "",
     subject: (test ? "[TEST] " : "") + "No Access Admin or no due date: " + count(group.items.length, "social media account"),
     html: (test ? wouldGo(settings.team, "") : "") + "<p>Nobody could be reminded about these accounts, because no Access Admin was found in the entitlements export or the due date is missing. Please follow up.</p>" + table(group.items),
-    log: { kind: "team", entries: [logEntry(group, "")] }
+    log: { kind: "team", entries: [logEntry(group, "")], stages: stagesOf(settings) }
   };
 }
 
@@ -396,6 +413,7 @@ function testMails(mails: Mail[], rows: Row[], files: string[], settings: Settin
   for (const mail of mails) for (const entry of mail.log.entries) entries.push(entry);
   const table = rows.map((r) => "<tr>" + cell(r.item.account.account) + cellOneLine(r.item.account.safe) +
     cellOneLine(r.item.account.due === "" ? "no date" : r.item.account.due) + cellOneLine(daysLeftText(r.item)) +
+    cellOneLine(stageText(r.stage)) + cellLines(r.next) +
     cell(r.admins.length ? r.admins.length + ": " + r.admins.join(", ") : "none") +
     cell((r.now.length ? r.now.map((e) => e === settings.team ? e + " (team)" : e).join(", ") : "nobody now") +
       (r.waiting.length ? "; already reminded: " + r.waiting.join(", ") : "")) + "</tr>").join("");
@@ -406,17 +424,17 @@ function testMails(mails: Mail[], rows: Row[], files: string[], settings: Settin
     subject: "[TEST] Password reminders: " + mails.length + " would go out now",
     html: "<p><b>Test: nobody else got a mail.</b> The test looks " + settings.leadDays + " days ahead.</p>" +
       "<p>Read: " + files.map((f) => escapeHtml(f)).join(", ") + "</p><p>" + lines.map((l) => escapeHtml(l)).join("<br>") + "</p>" +
-      (table === "" ? "" : TABLE + "<tr>" + ["Account", "Safe", "Due", "Days left", "Access Admins", "Would go to now"].map((h) => head(h)).join("") + "</tr>" + table + "</table>") +
+      (table === "" ? "" : TABLE + "<tr>" + ["Account", "Safe", "Due", "Days left", "Reminder today", "Next reminders", "Access Admins", "Would go to now"].map((h) => head(h)).join("") + "</tr>" + table + "</table>") +
       (mails.length ? "<p>The next mails show what the recipients would see" + (gaps.length ? ": first the gap mail, then " : ": ") +
         "the first " + Math.min(reminders.length, TEST_SAMPLES) + " reminders.</p>" : ""),
-    log: { kind: "test", entries: entries }
+    log: { kind: "test", entries: entries, stages: stagesOf(settings) }
   };
   const samples = gaps.concat(reminders.slice(0, TEST_SAMPLES)).map((m): Mail => ({ to: m.to, cc: m.cc, subject: m.subject, html: m.html, log: { kind: "sample", entries: [] } }));
   return [overview].concat(samples);
 }
 
 function logEntry(group: Group, cc: string): LogEntry {
-  return { to: group.email, cc: cc, accounts: group.items.map((i) => ({ key: i.account.key, due: i.account.due, safe: i.account.safe, account: i.account.account })) };
+  return { to: group.email, cc: cc, accounts: group.items.map((i) => ({ key: i.account.key, due: i.account.due, safe: i.account.safe, account: i.account.account, stage: i.stage || "" })) };
 }
 
 // ------------------------------------------------------------------ mail pieces
@@ -433,6 +451,11 @@ function cell(value: string): string {
 /** A short value that must stay on one line: a date, a safe, a number. */
 function cellOneLine(value: string): string {
   return "<td style=\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;vertical-align:top;white-space:nowrap\">" + escapeHtml(value) + "</td>";
+}
+
+/** Several short values, one per line, none broken. */
+function cellLines(values: string[]): string {
+  return "<td style=\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;vertical-align:top;white-space:nowrap\">" + values.map((v) => escapeHtml(v)).join("<br>") + "</td>";
 }
 
 function daysLeftText(item: Due): string {
@@ -456,6 +479,47 @@ function count(n: number, noun: string): string {
 
 function escapeHtml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+// ------------------------------------------------------------------ reminder stages
+/** The stages of the flow's Settings, largest first; 4, 2 and 1 week when none are set. */
+function stagesOf(settings: Settings): number[] {
+  const given = (settings.stages || []).map((n) => Math.round(Number(n))).filter((n) => n > 0);
+  return (given.length ? given : [28, 14, 7]).sort((a, b) => b - a);
+}
+
+/** The day of the reminder `days` before the due date; on a Saturday or Sunday the Friday before (the flow runs on weekdays). */
+function stageDay(due: string, days: number): string {
+  const day = addDays(due, -days), weekday = new Date(day + "T00:00:00Z").getUTCDay();
+  return weekday === 6 ? addDays(day, -1) : weekday === 0 ? addDays(day, -2) : day;
+}
+
+/** "" before the first stage, "overdue" after the due date, else the most urgent stage reached ("28", "14", "7"). */
+function stageNow(due: string, today: string, stages: number[]): string {
+  if (due === "") return "";
+  if (today > due) return "overdue";
+  const reached = stages.filter((st) => today >= stageDay(due, st));
+  return reached.length ? String(Math.min(...reached)) : "";
+}
+
+function stageText(stage: string): string {
+  return stage === "" ? "" : stage === "overdue" ? "overdue (weekly)" : weeksOrDays(Number(stage)) + " before";
+}
+
+/** "17 Dec 2026" */
+function longDay(day: string): string {
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? Number(day.substring(8, 10)) + " " + months[Number(day.substring(5, 7)) - 1] + " " + day.substring(0, 4) : "the last upload";
+}
+
+function weeksOrDays(days: number): string {
+  return days % 7 === 0 ? count(days / 7, "week") : count(days, "day");
+}
+
+/** "4 weeks, 2 weeks and 1 week" */
+function stagesText(stages: number[]): string {
+  const words = stages.map((st) => weeksOrDays(st));
+  return words.length > 1 ? words.slice(0, -1).join(", ") + " and " + words[words.length - 1] : words.join("");
 }
 
 // ------------------------------------------------------------------ values

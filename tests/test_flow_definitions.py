@@ -188,11 +188,11 @@ ok(gm.get("emailMessage/Sensitivity") == "__LABEL_ID__", "person mail carries th
 all_mails = [(path.stem, a) for path in sorted(DEFS.glob("*.json"))
              for a in walk_actions(json.loads(path.read_text())["definition"]["actions"], {}).values()
              if a.get("type") == "OpenApiConnection" and a["inputs"]["host"]["operationId"] == "SendEmailV2"]
-ok(len(all_mails) == 11 and all(a["inputs"]["parameters"].get("emailMessage/Sensitivity") == "__LABEL_ID__" for _, a in all_mails),
+ok(len(all_mails) == 10 and all(a["inputs"]["parameters"].get("emailMessage/Sensitivity") == "__LABEL_ID__" for _, a in all_mails),
    "every mail (reminder, held, team, per person, escalation, by hand, from exports, both tests) carries the sensitivity label")
 # optional sender: the test flow and the three rotation flows, not the weekday reminder
 ok(sorted(n for n, a in all_mails if a["inputs"]["parameters"].get("emailMessage/From") == "__SEND_FROM__")
-   == ["rotation-escalation", "rotation-exports", "rotation-exports-monday", "rotation-reminder", "rotation-reminder", "rotation-reminder", "rotation-reminder-now", "test-mail"]
+   == ["rotation-escalation", "rotation-exports", "rotation-reminder", "rotation-reminder", "rotation-reminder", "rotation-reminder-now", "test-mail"]
    and not any("emailMessage/From" in a["inputs"]["parameters"] for n, a in all_mails if n in ("reminder", "test-export")),
    "sender placeholder in every mail of the test and rotation flows, not in the weekday reminder")
 ok(all(a["inputs"]["parameters"].get("emailMessage/Importance") == "Normal" for _, a in all_mails),

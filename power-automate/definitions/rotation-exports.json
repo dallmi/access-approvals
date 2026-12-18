@@ -1,5 +1,5 @@
 {
-  "displayName": "Approval Desk - password reminders on new export__SUFFIX__",
+  "displayName": "Approval Desk - password reminders on weekdays__SUFFIX__",
   "connectionReferences": [
     {
       "id": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
@@ -28,29 +28,26 @@
       }
     },
     "triggers": {
-      "When_an_export_arrives": {
-        "type": "OpenApiConnection",
+      "Weekdays_at_8": {
+        "type": "Recurrence",
         "recurrence": {
+          "frequency": "Week",
           "interval": 1,
-          "frequency": "Minute"
-        },
-        "splitOn": "@triggerOutputs()?['body/value']",
-        "inputs": {
-          "host": {
-            "connectionReferenceName": "shared_sharepointonline",
-            "connectionName": "shared_sharepointonline",
-            "operationId": "GetOnNewFileItems",
-            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
-          },
-          "parameters": {
-            "dataset": "__EXPORT_SITE__",
-            "table": "__EXPORT_LIBRARY__",
-            "folderPath": "__EXPORT_FOLDER__"
-          }
-        },
-        "runtimeConfiguration": {
-          "concurrency": {
-            "runs": 1
+          "timeZone": "W. Europe Standard Time",
+          "schedule": {
+            "weekDays": [
+              "Monday",
+              "Tuesday",
+              "Wednesday",
+              "Thursday",
+              "Friday"
+            ],
+            "hours": [
+              "8"
+            ],
+            "minutes": [
+              0
+            ]
           }
         }
       }
@@ -60,6 +57,11 @@
         "type": "Compose",
         "inputs": {
           "mode": "__MODE__",
+          "stages": [
+            28,
+            14,
+            7
+          ],
           "leadDays": "@int('__LEAD_DAYS__')",
           "repeatDays": 7,
           "maxAgeDays": 14,
@@ -129,171 +131,356 @@
           ]
         }
       },
-      "Is_xlsx": {
-        "type": "If",
-        "expression": "@endsWith(toLower(triggerOutputs()?['body/{FilenameWithExtension}']), '.xlsx')",
+      "List_files": {
+        "type": "OpenApiConnection",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_sharepointonline",
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetFileItems",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": {
+            "dataset": "__EXPORT_SITE__",
+            "table": "__EXPORT_LIBRARY__",
+            "folderPath": "__EXPORT_FOLDER__",
+            "$orderby": "Created desc",
+            "$top": 20
+          }
+        },
+        "runAfter": {
+          "Log": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Xlsx": {
+        "type": "Query",
+        "runAfter": {
+          "List_files": [
+            "Succeeded"
+          ]
+        },
+        "inputs": {
+          "from": "@body('List_files')?['value']",
+          "where": "@endsWith(toLower(item()?['{FilenameWithExtension}']), '.xlsx')"
+        }
+      },
+      "Each_file": {
+        "type": "Foreach",
+        "foreach": "@take(body('Xlsx'), 6)",
+        "runAfter": {
+          "Xlsx": [
+            "Succeeded"
+          ]
+        },
+        "runtimeConfiguration": {
+          "concurrency": {
+            "repetitions": 1
+          }
+        },
         "actions": {
-          "Wait_for_second_file": {
-            "type": "Wait",
-            "runAfter": {},
+          "Read_file": {
+            "type": "OpenApiConnection",
             "inputs": {
-              "interval": {
-                "count": 5,
-                "unit": "Minute"
+              "host": {
+                "connectionReferenceName": "shared_excelonlinebusiness",
+                "connectionName": "shared_excelonlinebusiness",
+                "operationId": "__RUN_SCRIPT__",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness"
+              },
+              "parameters": {
+                "file": "@items('Each_file')?['{Identifier}']",
+                "ScriptParameters/mode": "extract",
+                "ScriptParameters/today": "@outputs('Today')",
+                "ScriptParameters/reports": "-",
+                "ScriptParameters/log": "-",
+                "ScriptParameters/settings": "-"
               }
+            },
+            "runAfter": {}
+          },
+          "Keep_report": {
+            "type": "AppendToArrayVariable",
+            "inputs": {
+              "name": "Reports",
+              "value": {
+                "file": "@items('Each_file')?['{FilenameWithExtension}']",
+                "created": "@items('Each_file')?['Created']",
+                "id": "@items('Each_file')?['{Identifier}']",
+                "report": "@body('Read_file')?['result']"
+              }
+            },
+            "runAfter": {
+              "Read_file": [
+                "Succeeded"
+              ]
             }
           },
-          "List_files": {
+          "Keep_unreadable": {
+            "type": "AppendToArrayVariable",
+            "inputs": {
+              "name": "Reports",
+              "value": {
+                "file": "@items('Each_file')?['{FilenameWithExtension}']",
+                "created": "@items('Each_file')?['Created']"
+              }
+            },
+            "runAfter": {
+              "Read_file": [
+                "Failed",
+                "TimedOut"
+              ]
+            }
+          }
+        }
+      },
+      "Readable": {
+        "type": "Query",
+        "runAfter": {
+          "Each_file": [
+            "Succeeded"
+          ]
+        },
+        "inputs": {
+          "from": "@variables('Reports')",
+          "where": "@not(empty(item()?['id']))"
+        }
+      },
+      "Something_readable": {
+        "type": "If",
+        "expression": {
+          "and": [
+            {
+              "greater": [
+                "@length(body('Readable'))",
+                0
+              ]
+            }
+          ]
+        },
+        "actions": {},
+        "else": {
+          "actions": {
+            "Stop_NoExport": {
+              "type": "Terminate",
+              "runAfter": {},
+              "inputs": {
+                "runStatus": "Failed",
+                "runError": {
+                  "code": "NoExport",
+                  "message": "No readable Excel file in the exports folder."
+                }
+              }
+            }
+          }
+        },
+        "runAfter": {
+          "Readable": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Find_log": {
+        "type": "OpenApiConnection",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_sharepointonline",
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetFileMetadataByPath",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": {
+            "dataset": "__SITE_URL__",
+            "path": "__FOLDER__/state/__LOG_FILE__"
+          }
+        },
+        "runAfter": {
+          "Something_readable": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Log_known": {
+        "type": "If",
+        "expression": {
+          "or": [
+            {
+              "equals": [
+                "@outputs('Find_log')?['statusCode']",
+                200
+              ]
+            },
+            {
+              "equals": [
+                "@outputs('Find_log')?['statusCode']",
+                404
+              ]
+            }
+          ]
+        },
+        "actions": {},
+        "else": {
+          "actions": {
+            "Stop_LogUnreadable": {
+              "type": "Terminate",
+              "runAfter": {},
+              "inputs": {
+                "runStatus": "Failed",
+                "runError": {
+                  "code": "LogUnreadable",
+                  "message": "The send log could not be read. Nothing was sent."
+                }
+              }
+            }
+          }
+        },
+        "runAfter": {
+          "Find_log": [
+            "Succeeded",
+            "Failed"
+          ]
+        }
+      },
+      "Log_exists": {
+        "type": "If",
+        "expression": {
+          "and": [
+            {
+              "equals": [
+                "@outputs('Find_log')?['statusCode']",
+                200
+              ]
+            }
+          ]
+        },
+        "actions": {
+          "Get_log": {
             "type": "OpenApiConnection",
             "inputs": {
               "host": {
                 "connectionReferenceName": "shared_sharepointonline",
                 "connectionName": "shared_sharepointonline",
-                "operationId": "GetFileItems",
+                "operationId": "GetFileContent",
                 "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
               },
               "parameters": {
-                "dataset": "__EXPORT_SITE__",
-                "table": "__EXPORT_LIBRARY__",
-                "folderPath": "__EXPORT_FOLDER__",
-                "$orderby": "Created desc",
-                "$top": 20
+                "dataset": "__SITE_URL__",
+                "id": "@body('Find_log')?['Id']",
+                "inferContentType": false
               }
             },
-            "runAfter": {
-              "Wait_for_second_file": [
-                "Succeeded"
-              ]
-            }
+            "runAfter": {}
           },
-          "Xlsx": {
-            "type": "Query",
-            "runAfter": {
-              "List_files": [
-                "Succeeded"
-              ]
-            },
+          "Use_log": {
+            "type": "SetVariable",
             "inputs": {
-              "from": "@body('List_files')?['value']",
-              "where": "@endsWith(toLower(item()?['{FilenameWithExtension}']), '.xlsx')"
-            }
-          },
-          "Each_file": {
-            "type": "Foreach",
-            "foreach": "@take(body('Xlsx'), 6)",
+              "name": "Log",
+              "value": "@base64ToString(body('Get_log')?['$content'])"
+            },
             "runAfter": {
-              "Xlsx": [
+              "Get_log": [
                 "Succeeded"
               ]
-            },
-            "runtimeConfiguration": {
-              "concurrency": {
-                "repetitions": 1
-              }
-            },
-            "actions": {
-              "Read_file": {
-                "type": "OpenApiConnection",
-                "inputs": {
-                  "host": {
-                    "connectionReferenceName": "shared_excelonlinebusiness",
-                    "connectionName": "shared_excelonlinebusiness",
-                    "operationId": "__RUN_SCRIPT__",
-                    "apiId": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness"
-                  },
-                  "parameters": {
-                    "file": "@items('Each_file')?['{Identifier}']",
-                    "ScriptParameters/mode": "extract",
-                    "ScriptParameters/today": "@outputs('Today')",
-                    "ScriptParameters/reports": "-",
-                    "ScriptParameters/log": "-",
-                    "ScriptParameters/settings": "-"
-                  }
-                },
-                "runAfter": {}
-              },
-              "Keep_report": {
-                "type": "AppendToArrayVariable",
-                "inputs": {
-                  "name": "Reports",
-                  "value": {
-                    "file": "@items('Each_file')?['{FilenameWithExtension}']",
-                    "created": "@items('Each_file')?['Created']",
-                    "id": "@items('Each_file')?['{Identifier}']",
-                    "report": "@body('Read_file')?['result']"
-                  }
-                },
-                "runAfter": {
-                  "Read_file": [
-                    "Succeeded"
-                  ]
-                }
-              },
-              "Keep_unreadable": {
-                "type": "AppendToArrayVariable",
-                "inputs": {
-                  "name": "Reports",
-                  "value": {
-                    "file": "@items('Each_file')?['{FilenameWithExtension}']",
-                    "created": "@items('Each_file')?['Created']"
-                  }
-                },
-                "runAfter": {
-                  "Read_file": [
-                    "Failed",
-                    "TimedOut"
-                  ]
-                }
-              }
             }
+          }
+        },
+        "else": {
+          "actions": {}
+        },
+        "runAfter": {
+          "Log_known": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Plan": {
+        "type": "OpenApiConnection",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_excelonlinebusiness",
+            "connectionName": "shared_excelonlinebusiness",
+            "operationId": "__RUN_SCRIPT__",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness"
           },
-          "Readable": {
-            "type": "Query",
-            "runAfter": {
-              "Each_file": [
-                "Succeeded"
-              ]
-            },
+          "parameters": {
+            "file": "@first(body('Readable'))?['id']",
+            "ScriptParameters/mode": "plan",
+            "ScriptParameters/today": "@outputs('Today')",
+            "ScriptParameters/reports": "@string(variables('Reports'))",
+            "ScriptParameters/log": "@variables('Log')",
+            "ScriptParameters/settings": "@string(outputs('Settings'))"
+          }
+        },
+        "runAfter": {
+          "Log_exists": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Mails": {
+        "type": "Foreach",
+        "foreach": "@body('Plan')?['result']?['mails']",
+        "runAfter": {
+          "Plan": [
+            "Succeeded"
+          ]
+        },
+        "runtimeConfiguration": {
+          "concurrency": {
+            "repetitions": 1
+          }
+        },
+        "actions": {
+          "Send_reminder": {
+            "type": "OpenApiConnection",
             "inputs": {
-              "from": "@variables('Reports')",
-              "where": "@not(empty(item()?['id']))"
-            }
-          },
-          "Something_readable": {
-            "type": "If",
-            "expression": {
-              "and": [
-                {
-                  "greater": [
-                    "@length(body('Readable'))",
-                    0
-                  ]
-                }
-              ]
-            },
-            "actions": {},
-            "else": {
-              "actions": {
-                "Stop_NoExport": {
-                  "type": "Terminate",
-                  "runAfter": {},
-                  "inputs": {
-                    "runStatus": "Failed",
-                    "runError": {
-                      "code": "NoExport",
-                      "message": "No readable Excel file in the exports folder."
-                    }
-                  }
-                }
+              "host": {
+                "connectionReferenceName": "shared_office365",
+                "connectionName": "shared_office365",
+                "operationId": "SendEmailV2",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+              },
+              "parameters": {
+                "emailMessage/To": "@items('Mails')?['to']",
+                "emailMessage/Subject": "@items('Mails')?['subject']",
+                "emailMessage/Body": "@items('Mails')?['html']",
+                "emailMessage/Importance": "Normal",
+                "emailMessage/Sensitivity": "__LABEL_ID__",
+                "emailMessage/From": "__SEND_FROM__",
+                "emailMessage/Cc": "@if(empty(items('Mails')?['cc']), null, items('Mails')?['cc'])"
               }
             },
+            "runAfter": {}
+          },
+          "Keep_sent": {
+            "type": "AppendToArrayVariable",
+            "inputs": {
+              "name": "Sent",
+              "value": "@setProperty(items('Mails')?['log'], 'at', utcNow())"
+            },
             "runAfter": {
-              "Readable": [
+              "Send_reminder": [
                 "Succeeded"
               ]
             }
-          },
-          "Find_log": {
+          }
+        }
+      },
+      "Something_sent": {
+        "type": "If",
+        "expression": {
+          "and": [
+            {
+              "greater": [
+                "@length(variables('Sent'))",
+                0
+              ]
+            }
+          ]
+        },
+        "actions": {
+          "Find_log_again": {
             "type": "OpenApiConnection",
             "inputs": {
               "host": {
@@ -307,67 +494,22 @@
                 "path": "__FOLDER__/state/__LOG_FILE__"
               }
             },
-            "runAfter": {
-              "Something_readable": [
-                "Succeeded"
-              ]
-            }
+            "runAfter": {}
           },
-          "Log_known": {
-            "type": "If",
-            "expression": {
-              "or": [
-                {
-                  "equals": [
-                    "@outputs('Find_log')?['statusCode']",
-                    200
-                  ]
-                },
-                {
-                  "equals": [
-                    "@outputs('Find_log')?['statusCode']",
-                    404
-                  ]
-                }
-              ]
-            },
-            "actions": {},
-            "else": {
-              "actions": {
-                "Stop_LogUnreadable": {
-                  "type": "Terminate",
-                  "runAfter": {},
-                  "inputs": {
-                    "runStatus": "Failed",
-                    "runError": {
-                      "code": "LogUnreadable",
-                      "message": "The send log could not be read. Nothing was sent."
-                    }
-                  }
-                }
-              }
-            },
-            "runAfter": {
-              "Find_log": [
-                "Succeeded",
-                "Failed"
-              ]
-            }
-          },
-          "Log_exists": {
+          "Log_there": {
             "type": "If",
             "expression": {
               "and": [
                 {
                   "equals": [
-                    "@outputs('Find_log')?['statusCode']",
+                    "@outputs('Find_log_again')?['statusCode']",
                     200
                   ]
                 }
               ]
             },
             "actions": {
-              "Get_log": {
+              "Get_log_again": {
                 "type": "OpenApiConnection",
                 "inputs": {
                   "host": {
@@ -378,298 +520,91 @@
                   },
                   "parameters": {
                     "dataset": "__SITE_URL__",
-                    "id": "@body('Find_log')?['Id']",
+                    "id": "@body('Find_log_again')?['Id']",
                     "inferContentType": false
                   }
                 },
                 "runAfter": {}
               },
-              "Use_log": {
-                "type": "SetVariable",
-                "inputs": {
-                  "name": "Log",
-                  "value": "@base64ToString(body('Get_log')?['$content'])"
-                },
-                "runAfter": {
-                  "Get_log": [
-                    "Succeeded"
-                  ]
-                }
-              }
-            },
-            "else": {
-              "actions": {}
-            },
-            "runAfter": {
-              "Log_known": [
-                "Succeeded"
-              ]
-            }
-          },
-          "Plan": {
-            "type": "OpenApiConnection",
-            "inputs": {
-              "host": {
-                "connectionReferenceName": "shared_excelonlinebusiness",
-                "connectionName": "shared_excelonlinebusiness",
-                "operationId": "__RUN_SCRIPT__",
-                "apiId": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness"
-              },
-              "parameters": {
-                "file": "@first(body('Readable'))?['id']",
-                "ScriptParameters/mode": "plan",
-                "ScriptParameters/today": "@outputs('Today')",
-                "ScriptParameters/reports": "@string(variables('Reports'))",
-                "ScriptParameters/log": "@variables('Log')",
-                "ScriptParameters/settings": "@string(outputs('Settings'))"
-              }
-            },
-            "runAfter": {
-              "Log_exists": [
-                "Succeeded"
-              ]
-            }
-          },
-          "Mails": {
-            "type": "Foreach",
-            "foreach": "@body('Plan')?['result']?['mails']",
-            "runAfter": {
-              "Plan": [
-                "Succeeded"
-              ]
-            },
-            "runtimeConfiguration": {
-              "concurrency": {
-                "repetitions": 1
-              }
-            },
-            "actions": {
-              "Send_reminder": {
-                "type": "OpenApiConnection",
-                "inputs": {
-                  "host": {
-                    "connectionReferenceName": "shared_office365",
-                    "connectionName": "shared_office365",
-                    "operationId": "SendEmailV2",
-                    "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
-                  },
-                  "parameters": {
-                    "emailMessage/To": "@items('Mails')?['to']",
-                    "emailMessage/Subject": "@items('Mails')?['subject']",
-                    "emailMessage/Body": "@items('Mails')?['html']",
-                    "emailMessage/Importance": "Normal",
-                    "emailMessage/Sensitivity": "__LABEL_ID__",
-                    "emailMessage/From": "__SEND_FROM__",
-                    "emailMessage/Cc": "@if(empty(items('Mails')?['cc']), null, items('Mails')?['cc'])"
-                  }
-                },
-                "runAfter": {}
-              },
-              "Keep_sent": {
-                "type": "AppendToArrayVariable",
-                "inputs": {
-                  "name": "Sent",
-                  "value": "@setProperty(items('Mails')?['log'], 'at', utcNow())"
-                },
-                "runAfter": {
-                  "Send_reminder": [
-                    "Succeeded"
-                  ]
-                }
-              }
-            }
-          },
-          "Something_sent": {
-            "type": "If",
-            "expression": {
-              "and": [
-                {
-                  "greater": [
-                    "@length(variables('Sent'))",
-                    0
-                  ]
-                }
-              ]
-            },
-            "actions": {
-              "Find_log_again": {
+              "Update_log": {
                 "type": "OpenApiConnection",
                 "inputs": {
                   "host": {
                     "connectionReferenceName": "shared_sharepointonline",
                     "connectionName": "shared_sharepointonline",
-                    "operationId": "GetFileMetadataByPath",
+                    "operationId": "UpdateFile",
                     "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
                   },
                   "parameters": {
                     "dataset": "__SITE_URL__",
-                    "path": "__FOLDER__/state/__LOG_FILE__"
+                    "id": "@body('Find_log_again')?['Id']",
+                    "body": "@string(union(json(base64ToString(body('Get_log_again')?['$content'])), variables('Sent')))"
                   }
                 },
-                "runAfter": {}
-              },
-              "Log_there": {
-                "type": "If",
-                "expression": {
-                  "and": [
-                    {
-                      "equals": [
-                        "@outputs('Find_log_again')?['statusCode']",
-                        200
-                      ]
-                    }
+                "runAfter": {
+                  "Get_log_again": [
+                    "Succeeded"
                   ]
-                },
-                "actions": {
-                  "Get_log_again": {
-                    "type": "OpenApiConnection",
-                    "inputs": {
-                      "host": {
-                        "connectionReferenceName": "shared_sharepointonline",
-                        "connectionName": "shared_sharepointonline",
-                        "operationId": "GetFileContent",
-                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
-                      },
-                      "parameters": {
-                        "dataset": "__SITE_URL__",
-                        "id": "@body('Find_log_again')?['Id']",
-                        "inferContentType": false
-                      }
-                    },
-                    "runAfter": {}
-                  },
-                  "Update_log": {
-                    "type": "OpenApiConnection",
-                    "inputs": {
-                      "host": {
-                        "connectionReferenceName": "shared_sharepointonline",
-                        "connectionName": "shared_sharepointonline",
-                        "operationId": "UpdateFile",
-                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
-                      },
-                      "parameters": {
-                        "dataset": "__SITE_URL__",
-                        "id": "@body('Find_log_again')?['Id']",
-                        "body": "@string(union(json(base64ToString(body('Get_log_again')?['$content'])), variables('Sent')))"
-                      }
-                    },
-                    "runAfter": {
-                      "Get_log_again": [
-                        "Succeeded"
-                      ]
-                    }
-                  }
-                },
-                "else": {
-                  "actions": {
-                    "Log_missing": {
-                      "type": "If",
-                      "expression": {
-                        "and": [
-                          {
-                            "equals": [
-                              "@outputs('Find_log_again')?['statusCode']",
-                              404
-                            ]
-                          }
+                }
+              }
+            },
+            "else": {
+              "actions": {
+                "Log_missing": {
+                  "type": "If",
+                  "expression": {
+                    "and": [
+                      {
+                        "equals": [
+                          "@outputs('Find_log_again')?['statusCode']",
+                          404
                         ]
-                      },
-                      "actions": {
-                        "Create_log": {
-                          "type": "OpenApiConnection",
-                          "inputs": {
-                            "host": {
-                              "connectionReferenceName": "shared_sharepointonline",
-                              "connectionName": "shared_sharepointonline",
-                              "operationId": "CreateFile",
-                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
-                            },
-                            "parameters": {
-                              "dataset": "__SITE_URL__",
-                              "folderPath": "__FOLDER__/state",
-                              "name": "__LOG_FILE__",
-                              "body": "@string(variables('Sent'))"
-                            }
-                          },
-                          "runAfter": {}
-                        }
-                      },
-                      "else": {
-                        "actions": {
-                          "Stop_LogNotWritten": {
-                            "type": "Terminate",
-                            "runAfter": {},
-                            "inputs": {
-                              "runStatus": "Failed",
-                              "runError": {
-                                "code": "LogNotWritten",
-                                "message": "Mails were sent, but the send log could not be written."
-                              }
-                            }
-                          }
+                      }
+                    ]
+                  },
+                  "actions": {
+                    "Create_log": {
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionReferenceName": "shared_sharepointonline",
+                          "connectionName": "shared_sharepointonline",
+                          "operationId": "CreateFile",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                        },
+                        "parameters": {
+                          "dataset": "__SITE_URL__",
+                          "folderPath": "__FOLDER__/state",
+                          "name": "__LOG_FILE__",
+                          "body": "@string(variables('Sent'))"
                         }
                       },
                       "runAfter": {}
                     }
-                  }
-                },
-                "runAfter": {
-                  "Find_log_again": [
-                    "Succeeded",
-                    "Failed"
-                  ]
-                }
-              }
-            },
-            "else": {
-              "actions": {}
-            },
-            "runAfter": {
-              "Mails": [
-                "Succeeded",
-                "Failed",
-                "TimedOut",
-                "Skipped"
-              ]
-            }
-          },
-          "All_sent": {
-            "type": "If",
-            "expression": {
-              "and": [
-                {
-                  "equals": [
-                    "@length(variables('Sent'))",
-                    "@length(coalesce(body('Plan')?['result']?['mails'], json('[]')))"
-                  ]
-                },
-                {
-                  "equals": [
-                    "@empty(body('Plan')?['result'])",
-                    false
-                  ]
-                }
-              ]
-            },
-            "actions": {},
-            "else": {
-              "actions": {
-                "Stop_NotAllSent": {
-                  "type": "Terminate",
-                  "runAfter": {},
-                  "inputs": {
-                    "runStatus": "Failed",
-                    "runError": {
-                      "code": "NotAllSent",
-                      "message": "Not every reminder could be sent. The next run tries the missing ones again."
+                  },
+                  "else": {
+                    "actions": {
+                      "Stop_LogNotWritten": {
+                        "type": "Terminate",
+                        "runAfter": {},
+                        "inputs": {
+                          "runStatus": "Failed",
+                          "runError": {
+                            "code": "LogNotWritten",
+                            "message": "Mails were sent, but the send log could not be written."
+                          }
+                        }
+                      }
                     }
-                  }
+                  },
+                  "runAfter": {}
                 }
               }
             },
             "runAfter": {
-              "Something_sent": [
-                "Succeeded"
+              "Find_log_again": [
+                "Succeeded",
+                "Failed"
               ]
             }
           }
@@ -678,7 +613,50 @@
           "actions": {}
         },
         "runAfter": {
-          "Log": [
+          "Mails": [
+            "Succeeded",
+            "Failed",
+            "TimedOut",
+            "Skipped"
+          ]
+        }
+      },
+      "All_sent": {
+        "type": "If",
+        "expression": {
+          "and": [
+            {
+              "equals": [
+                "@length(variables('Sent'))",
+                "@length(coalesce(body('Plan')?['result']?['mails'], json('[]')))"
+              ]
+            },
+            {
+              "equals": [
+                "@empty(body('Plan')?['result'])",
+                false
+              ]
+            }
+          ]
+        },
+        "actions": {},
+        "else": {
+          "actions": {
+            "Stop_NotAllSent": {
+              "type": "Terminate",
+              "runAfter": {},
+              "inputs": {
+                "runStatus": "Failed",
+                "runError": {
+                  "code": "NotAllSent",
+                  "message": "Not every reminder could be sent. The next run tries the missing ones again."
+                }
+              }
+            }
+          }
+        },
+        "runAfter": {
+          "Something_sent": [
             "Succeeded"
           ]
         }

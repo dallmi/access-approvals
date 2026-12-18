@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { replay } from '../../core/replay.js';
 import { deriveAccess } from '../../core/access.js';
 import { rotationHistory } from '../../core/history.js';
-import { applyFlowLog } from '../../core/flowlog.js';
+import { applyFlowLog, flowNextReminder, stageDay, flowRunOnOrAfter } from '../../core/flowlog.js';
 
 const bundled = [JSON.parse(readFileSync(new URL('../../workflows/access-approvals.json', import.meta.url), 'utf8'))];
 const ev = (id, at, type, payload, by = 'Anna Keller') => ({ id, at, type, by, payload });
@@ -70,4 +70,31 @@ test('flow log: an account the tool has not imported is named, a broken log is i
   assert.deepEqual(info.unmatched, ['SM-NEW-OZM / New']);
   assert.equal(c.reminders.length, 0);
   assert.equal(world({ live: 'not a list' }).info.runs, 0);
+});
+
+test('flow stages: a day on a weekend moves to the Friday before', () => {
+  assert.equal(stageDay('2027-02-10', 7), '2027-02-03');   // Wednesday stays Wednesday
+  assert.equal(stageDay('2027-02-14', 7), '2027-02-05');   // Sunday due: Friday before
+  assert.equal(stageDay('2027-02-13', 28), '2027-01-15');  // Saturday due: Friday before
+  assert.equal(flowRunOnOrAfter('2026-12-19', new Date('2026-12-18T10:00:00Z')), '2026-12-21');   // Saturday: Monday's run
+  assert.equal(flowRunOnOrAfter('2026-12-21', new Date('2026-12-21T06:00:00Z')), '2026-12-21');   // before 08:00: today
+  assert.equal(flowRunOnOrAfter('2026-12-21', new Date('2026-12-21T09:00:00Z')), '2026-12-22');   // after 08:00: tomorrow
+});
+
+test('flow stages: the tool foresees the next mail of the flow', () => {
+  const at = '2026-12-21T07:00:05Z', now = new Date('2026-12-21T06:00:00Z');
+  const sentRun = { at, kind: 'reminder', stages: [28, 14, 7], entries: [{ to: 'ann@example.org', cc: '', accounts: [
+    { ...acct('SM-00345678-OZM', 'Profile One', '2027-01-10'), stage: '28' }, { ...acct('SM-A_B-OZM', 'Brand', '2026-12-19'), stage: 'overdue' }] }] };
+  const before = world({ live: [] });
+  const item = (c, key, due) => ({ key, due });
+  // nothing sent yet: Profile One (due Sun 10 Jan) is at its 4-week stage today
+  let nx = flowNextReminder(before.info, item(before.c, ONE, '2027-01-10'), before.hist.get(ONE), now);
+  assert.deepEqual([nx.date, nx.stage, nx.label], ['2026-12-21', '28', '4-week reminder']);
+  const after = world({ live: [sentRun] });
+  assert.deepEqual(after.info.stages, [28, 14, 7]);
+  nx = flowNextReminder(after.info, item(after.c, ONE, '2027-01-10'), after.hist.get(ONE), new Date('2026-12-21T09:00:00Z'));
+  assert.deepEqual([nx.date, nx.stage], ['2026-12-25', '14']);   // 2 weeks before a Sunday: the Friday before
+  nx = flowNextReminder(after.info, item(after.c, BRAND, '2026-12-19'), after.hist.get(BRAND), new Date('2026-12-21T09:00:00Z'));
+  assert.deepEqual([nx.date, nx.stage], ['2026-12-28', 'overdue']);   // a week after the last overdue mail
+  assert.equal(flowNextReminder(after.info, { key: 'x', due: '' }, [], now), null);
 });

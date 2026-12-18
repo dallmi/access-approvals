@@ -101,7 +101,7 @@ class Tenant:
         return [json.loads(v) for v in self.stored.values()][0] if self.stored else None
 
 
-def definition(key="rotation-exports-monday", live=False, sender="", gaps=""):
+def definition(key="rotation-exports", live=False, sender="", gaps=""):
     values = {"__SITE_URL__": SITE, "__FOLDER__": "/Shared Documents/Desk", "__LIBRARY__": LIB, "__EXPORT_SITE__": SITE, "__EXPORT_LIBRARY__": LIB,
               "__EXPORT_FOLDER__": "/Shared Documents/Exports", "__LABEL_ID__": "label", "__SEND_FROM__": sender, "__TEAM_MAILBOX__": TEAM,
               "__TEST_TO__": "" if live else TESTER, "__GAPS_TO__": gaps, **pf.mode_values(live),
@@ -113,7 +113,7 @@ def files(v=VAULT, r=RIGHTS):
     return {"v.xlsx": (v, "2026-12-21T06:00:00Z"), "r.xlsx": (r, "2026-12-21T06:01:00Z"), "notes.docx": (None, "2026-12-21T06:02:00Z")}
 
 
-def run(tenant, live=True, now=NOW, key="rotation-exports-monday", trigger=None, gaps=""):
+def run(tenant, live=True, now=NOW, key="rotation-exports", trigger=None, gaps=""):
     Simulator(definition(key, live, gaps=gaps), tenant, now, trigger).run()
     return tenant
 
@@ -129,6 +129,9 @@ class Live(unittest.TestCase):
         self.assertLess(ann["Body"].index("overdue by 2 days"), ann["Body"].index("2027-01-10"))
         self.assertNotIn("Later", ann["Body"])
         self.assertNotIn("Test", ann["Body"])
+        self.assertIn("based on the CyberArk export of 21 Dec 2026", ann["Body"])  # a change since then may not show yet
+        self.assertIn("please disregard this message", ann["Body"])
+        self.assertIn("4 weeks, 2 weeks and 1 week before the due date", ann["Body"])
         self.assertIn("Orphan", t.mails[3]["Body"])
         self.assertTrue(all(m["Sensitivity"] == "label" and m["Importance"] == "Normal" and "From" not in m for m in t.mails))
 
@@ -140,20 +143,41 @@ class Live(unittest.TestCase):
         self.assertNotIn("fay@example.org", told)  # another entitlement
         self.assertEqual([m["To"] for m in t.mails].count("dan@example.org"), 1)  # two active rows, one mail
 
-    def test_weekly_not_more_often_and_until_changed(self):
-        t = run(Tenant(files()))
+    def test_once_per_stage_friday_before_a_weekend_then_weekly_overdue(self):
+        t = run(Tenant(files()))  # Mon 21 Dec: Profile One (due Sun 10 Jan) at the 4-week stage, Brand overdue, Orphan to the team
         t.mails.clear()
-        run(t, now=NOW + timedelta(days=3))
+        for d in (1, 2, 3):  # Tue to Thu: nothing new
+            run(t, now=NOW + timedelta(days=d))
         self.assertEqual(t.mails, [])
-        run(t, now=NOW + timedelta(days=7, seconds=-30))  # the next Monday, a few seconds earlier in the day
-        self.assertEqual(len([m for m in t.mails if m["To"] == "bob@example.org"]), 1)
-        self.assertIn("Later", [m for m in t.mails if m["To"] == "ann@example.org"][0]["Body"])
-        self.assertEqual(len(t.log()), 8)
+        run(t, now=NOW + timedelta(days=4))  # 2 weeks before Sun 10 Jan is Sun 27 Dec: the Friday before, 25 Dec
+        self.assertEqual(sorted(m["To"] for m in t.mails), ["ann@example.org", "bob@example.org"])
+        ann = [m for m in t.mails if m["To"] == "ann@example.org"][0]["Body"]
+        self.assertIn("Profile One", ann)
+        self.assertNotIn("Brand", ann)  # overdue: weekly, the last mail was 4 days ago
+        t.mails.clear()
+        run(t, now=NOW + timedelta(days=7))  # Mon 28 Dec: overdue a week again; Profile One waits for its 1-week stage (Fri 1 Jan)
+        self.assertEqual(sorted(m["To"] for m in t.mails), ["ann@example.org", "dan@example.org", TEAM])
+        self.assertNotIn("Profile One", [m for m in t.mails if m["To"] == "ann@example.org"][0]["Body"])
+        t.mails.clear()
+        run(t, now=NOW + timedelta(days=11))  # Fri 1 Jan: Profile One's 1-week stage, and Later (due Wed 27 Jan) reached 4 weeks
+        self.assertEqual(sorted(m["To"] for m in t.mails), ["ann@example.org", "bob@example.org", "dan@example.org"])
+        self.assertNotIn("Profile One", [m for m in t.mails if m["To"] == "dan@example.org"][0]["Body"])
         t.mails.clear()
         changed = vault([("SM-00345678-OZM", "Profile One", 180), ("SM-A_B-OZM", "Brand, <b>", 180)])
         t.files["v2.xlsx"] = (changed, "2026-12-30T06:00:00Z")
         run(t, now=NOW + timedelta(days=14))
         self.assertEqual(t.mails, [])
+
+    def test_an_account_seen_late_gets_one_mail_then_the_next_stage(self):
+        late = vault([("SM-00345678-OZM", "Profile One", 10)])  # due Thu 31 Dec: the 4- and 2-week stages have passed
+        t = run(Tenant(files(v=late)))
+        self.assertEqual(sorted(m["To"] for m in t.mails), ["ann@example.org", "bob@example.org"])
+        self.assertEqual([a["stage"] for a in t.log()[0]["entries"][0]["accounts"]], ["14"])
+        t.mails.clear()
+        run(t, now=NOW + timedelta(days=2))
+        self.assertEqual(t.mails, [])
+        run(t, now=NOW + timedelta(days=3))  # Thu 24 Dec: 1 week before
+        self.assertEqual(sorted(m["To"] for m in t.mails), ["ann@example.org", "bob@example.org"])
 
     def test_new_admin_is_told_at_the_next_run(self):
         t = run(Tenant(files()))
@@ -180,7 +204,8 @@ class Live(unittest.TestCase):
     def test_log_holds_who_got_what_and_when(self):
         entry = run(Tenant(files())).log()[1]
         self.assertEqual(entry, {"kind": "reminder", "at": entry["at"], "entries": [{"to": "bob@example.org", "cc": TEAM,
-                         "accounts": [{"key": "SM-00345678-OZM/Wallet-Profile One", "due": "2027-01-10", "safe": "SM-00345678-OZM", "account": "Profile One"}]}]})
+                         "accounts": [{"key": "SM-00345678-OZM/Wallet-Profile One", "due": "2027-01-10", "safe": "SM-00345678-OZM", "account": "Profile One", "stage": "28"}]}],
+                         "stages": [28, 14, 7]})
         self.assertTrue(entry["at"].startswith("2026-12-21T07:00:05"))
 
     def test_unreadable_log_sends_nothing(self):
@@ -291,16 +316,21 @@ class Gaps(unittest.TestCase):
         self.assertEqual(len(t.mails), 6)  # overview, gap mail, the four reminders
 
 
-class NewFile(unittest.TestCase):
-    def test_only_excel_files_start_it(self):
-        t = run(Tenant(files()), key="rotation-exports", trigger={"{FilenameWithExtension}": "notes.docx"})
-        self.assertEqual(t.mails, [])
-        run(t, key="rotation-exports", trigger={"{FilenameWithExtension}": "r.XLSX"})
-        self.assertEqual(len(t.mails), 4)
+class Schedule(unittest.TestCase):
+    def test_weekdays_at_8_with_the_stages_in_settings(self):
+        d = definition()["definition"]
+        [trigger] = d["triggers"].values()
+        self.assertEqual(trigger["recurrence"]["schedule"], {"weekDays": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"], "hours": ["8"], "minutes": [0]})
+        self.assertEqual(d["actions"]["Settings"]["inputs"]["stages"], [28, 14, 7])
 
-    def test_one_run_after_the_other(self):
-        trigger = list(definition("rotation-exports")["definition"]["triggers"].values())[0]
-        self.assertEqual(trigger["runtimeConfiguration"], {"concurrency": {"runs": 1}})
+    def test_other_stages_are_set_in_the_flow(self):
+        d = definition(live=True)
+        d["definition"]["actions"]["Settings"]["inputs"]["stages"] = [21]
+        t = Tenant(files())
+        Simulator(d, t, NOW, None).run()
+        ann = [m for m in t.mails if m["To"] == "ann@example.org"][0]["Body"]
+        self.assertIn("Profile One", ann)  # 3 weeks before Sun 10 Jan: Fri 18 Dec, passed
+        self.assertIn("This reminder comes 3 weeks before the due date", ann.replace("<p>The reminder comes", "This reminder comes"))
 
 
 class Prepare(unittest.TestCase):
@@ -319,8 +349,8 @@ class Prepare(unittest.TestCase):
         return code, clips, out.getvalue()
 
     def test_test_mode_is_the_default(self):
-        code, clips, out = self.prepare(["rotation-exports", "rotation-exports-monday"])
-        self.assertEqual((code, len(clips)), (0, 2))
+        code, clips, out = self.prepare(["rotation-exports"])
+        self.assertEqual((code, len(clips)), (0, 1))
         for clip in clips:
             d = json.loads(clip)
             s = d["definition"]["actions"]["Settings"]["inputs"]
@@ -330,9 +360,9 @@ class Prepare(unittest.TestCase):
         self.assertIn("Testmodus", out)
 
     def test_live_only_when_asked(self):
-        _, clips, out = self.prepare(["rotation-exports-monday", "--live"])
+        _, clips, out = self.prepare(["rotation-exports", "--live"])
         s = json.loads(clips[0])["definition"]["actions"]["Settings"]["inputs"]
-        self.assertEqual((s["mode"], s["leadDays"], s["testTo"]), ("live", "@int('30')", ""))
+        self.assertEqual((s["mode"], s["leadDays"], s["testTo"]), ("live", "@int('28')", ""))
         self.assertEqual(s["gapsTo"], TESTER)  # the gap mail goes to the tester's address unless another is given
         self.assertNotIn(TESTER, json.dumps({k: v for k, v in s.items() if k != "gapsTo"}))
         self.assertIn("ECHTBETRIEB", out)

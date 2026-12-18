@@ -662,12 +662,13 @@ def run_script(file_expr, values, run_after):
 
 
 # ------------------------------------------------------------------ reminders straight from the exports folder
-def rotation_exports(monday):
+def rotation_exports():
     """Password reminders from the two exports in the exports folder, without the tool being opened.
-    Same steps for both triggers: a new file (waits for the second one first), and every Monday.
-    The Office Script decides who is reminded (office-scripts/read-export.ts, mode plan); this flow
-    reads, sends and keeps the send log in state/. The log is read again right before writing, so
-    that a run in between does not lose entries."""
+    Runs every weekday at 08:00 (not on Saturday or Sunday) and always reads the newest export of each kind.
+    The Office Script decides who is reminded (office-scripts/read-export.ts, mode plan): 4, 2 and 1 week
+    before the due date (the stages in Settings; on a weekend the Friday before), then weekly while
+    overdue. This flow reads, sends and keeps the send log in state/. The log is read again right before
+    writing, so that a run in between does not lose entries."""
     it = "items('Each_file')?['{0}']".format
     log_path = "__FOLDER__/state/__LOG_FILE__"
     log_text = "@base64ToString(body('{0}')?['$content'])".format
@@ -751,7 +752,8 @@ def rotation_exports(monday):
                               stop(("NotAllSent", "Not every reminder could be sent. The next run tries the missing ones again.")), after("Something_sent")),
     }
     actions = {
-        "Settings": compose({"mode": "__MODE__", "leadDays": "@int('__LEAD_DAYS__')", "repeatDays": 7, "maxAgeDays": 14,
+        # stages: days before the due date; a change of the rule is made here, in the flow, without new code
+        "Settings": compose({"mode": "__MODE__", "stages": [28, 14, 7], "leadDays": "@int('__LEAD_DAYS__')", "repeatDays": 7, "maxAgeDays": 14,
                              "team": "__TEAM_MAILBOX__", "testTo": "__TEST_TO__",
                              "gapsTo": "__GAPS_TO__"}, {}),
         "Today": compose("@convertTimeZone(utcNow(), 'UTC', 'W. Europe Standard Time', 'yyyy-MM-dd')", after("Settings")),
@@ -759,24 +761,12 @@ def rotation_exports(monday):
         "Sent": variable("Sent", "array", [], after("Reports")),
         "Log": variable("Log", "string", "[]", after("Sent")),
     }
-    if monday:
-        steps["List_files"]["runAfter"] = after("Log")
-        actions.update(steps)
-        trigger = {"Mondays_at_8": {"type": "Recurrence", "recurrence": {
-            "frequency": "Week", "interval": 1, "timeZone": "W. Europe Standard Time",
-            "schedule": {"weekDays": ["Monday"], "hours": ["8"], "minutes": [0]}}}}
-        name = "Approval Desk - password reminders on Mondays"
-    else:
-        # both files usually arrive together; without the pause the first run would see one old file
-        steps = dict({"Wait_for_second_file": {"type": "Wait", "runAfter": {}, "inputs": {"interval": {"count": 5, "unit": "Minute"}}}}, **steps)
-        steps["List_files"]["runAfter"] = after("Wait_for_second_file")
-        actions["Is_xlsx"] = condition("@endsWith(toLower(triggerOutputs()?['body/{FilenameWithExtension}']), '.xlsx')",
-                                       steps, {}, after("Log"))
-        new_file = sp_file_trigger("GetOnNewFileItems", "")
-        new_file["inputs"]["parameters"] = {"dataset": "__EXPORT_SITE__", "table": "__EXPORT_LIBRARY__", "folderPath": "__EXPORT_FOLDER__"}
-        new_file["runtimeConfiguration"] = {"concurrency": {"runs": 1}}  # one after the other: the second run sees the first one's log
-        trigger = {"When_an_export_arrives": new_file}
-        name = "Approval Desk - password reminders on new export"
+    steps["List_files"]["runAfter"] = after("Log")
+    actions.update(steps)
+    trigger = {"Weekdays_at_8": {"type": "Recurrence", "recurrence": {
+        "frequency": "Week", "interval": 1, "timeZone": "W. Europe Standard Time",
+        "schedule": {"weekDays": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"], "hours": ["8"], "minutes": [0]}}}}
+    name = "Approval Desk - password reminders on weekdays"
     return flow(name + "__SUFFIX__", ["shared_sharepointonline", "shared_excelonlinebusiness", "shared_office365"], trigger, actions)
 
 
@@ -820,8 +810,7 @@ def render():
         "rotation-reminder-now": rotation_reminder_now(),
         "test-mail": test_mail(),
         "test-export": test_export(),
-        "rotation-exports": rotation_exports(monday=False),
-        "rotation-exports-monday": rotation_exports(monday=True),
+        "rotation-exports": rotation_exports(),
     }
 
 

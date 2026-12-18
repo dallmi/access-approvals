@@ -18,14 +18,16 @@ const sentTo = r => `to ${esc(r.to.map(mailName).join(', ') || '—')}${r.cc.len
 const respOf = it => { const r = resolveRecipients(cfg, view, it); return r.to.length ? r.to.map(p => p.name || p.email).join(', ') : 'Team mailbox'; };
 // the reminder flows from the exports folder write to the Access Admins of the entitlements export, which the tool does not hold
 const byExportFlows = () => !!(flowInfo.runs || (showFlowTests() && flowInfo.tests));
+const flowStagesText = () => { const w = [...(flowInfo.stages || FLOW_STAGES)].sort((x, y) => y - x).map(n => (n % 7 ? plural(n, 'day') : plural(n / 7, 'week'))); return w.length > 1 ? w.slice(0, -1).join(', ') + ' and ' + w[w.length - 1] : w.join(''); };
 const remindedWho = it => (byExportFlows() ? 'the Access Admins' : remNow().mode === 'person' && resolveRecipients(cfg, view, it).to.length ? respOf(it) : 'the team mailbox');
-const nextOf = it => nextReminder(cfg, it, cyclesOf(it), new Date(), remNow().freshUntil);
+const nextOf = it => (byExportFlows() ? flowNextReminder(flowInfo, it, cyclesOf(it), new Date()) : nextReminder(cfg, it, cyclesOf(it), new Date(), remNow().freshUntil));
 // escalation: the highest level a due date reached, and the level the next run would have
 const levelOfCycle = cy => (cy ? cy.escalations.reduce((m, e) => Math.max(m, e.level), 1) : 1);
 const hasManager = it => resolveRecipients(cfg, view, it).to.some(p => !!lineManagerOf(view, p.email));
 const nextLevel = (it, nx) => escalationLevel(cfg, daysBetween(it.due, nx.date), hasManager(it));
 const nextText = (it, nx) => {
   const c = cyclesOf(it), had = levelOfCycle(c[c.length - 1]), lv = nextLevel(it, nx);
+  if (nx.label) return `${nx.label} to ${remindedWho(it)}`;
   return `${nx.first ? 'first reminder' : 'reminder ' + nx.n} to ${remindedWho(it)}` + (lv > had ? ` · level ${lv}: adds ${lv === 3 ? 'the head of team' : 'the line manager'}` : lv > 1 ? ` · level ${lv}` : '');
 };
 const DUE_NOW = ['overdue', 'week', 'month'];
@@ -78,13 +80,13 @@ function vOverview() {
   const title = over || due ? [over ? `${plural(over, 'password')} ${over === 1 ? 'is' : 'are'} overdue` : '', due ? `${over ? due + ' more' : plural(due, 'password')} ${due === 1 ? 'is' : 'are'} due within ${s.dueSoonDays} days` : ''].filter(Boolean).join(', ')
     : `No password is due within ${s.dueSoonDays} days`;
   const latest = view.sources.filter(x => x.src.kind === 'rotation' && x.latest).map(x => x.latest.importedAt).sort().pop();
-  const today = isoDate(new Date()), run = nextRun(cfg, new Date()), inRun = rot.filter(i => { const nx = nextOf(i); return nx && nx.date === run; });
+  const today = isoDate(new Date()), run = byExportFlows() ? flowRunOnOrAfter(today, new Date()) : nextRun(cfg, new Date()), inRun = rot.filter(i => { const nx = nextOf(i); return nx && nx.date === run; });
   const staleNow = !(rr.freshUntil && rr.freshUntil >= today), heldNext = !staleNow && inRun.some(i => nextOf(i).held);
   const people = new Set(inRun.map(remindedWho));
   const auto = !inRun.length ? `<b>Runs by itself.</b> No reminder is due on ${fmtDay(run, true)}.`
     : staleNow ? `<b>On hold.</b> The reminders for ${plural(inRun.length, 'account')} wait for a fresh export.`
     : heldNext ? `<b>On hold from ${fmtDay(run, true)}.</b> By then the export is older than ${rr.maxImportAgeDays} days, so the reminders for ${plural(inRun.length, 'account')} would not go out. Import a fresh export before then.`
-    : `<b>Runs by itself.</b> On ${fmtDay(run, true)} the weekly reminder goes out for ${plural(inRun.length, 'account')}, to ${byExportFlows() ? 'their Access Admins (the flow reads them from the entitlements export), at most once a week per person and account' : rr.mode === 'person' && !(people.size === 1 && people.has('the team mailbox')) ? plural(people.size, 'recipient') : 'the team mailbox'}.`;
+    : `<b>Runs by itself.</b> On ${fmtDay(run, true)} ${byExportFlows() ? 'reminders go out' : 'the weekly reminder goes out'} for ${plural(inRun.length, 'account')}, to ${byExportFlows() ? `their Access Admins (from the entitlements export). The flow runs every weekday at 08:00 and writes ${flowStagesText()} before the due date (on a weekend the Friday before), then weekly while overdue` : rr.mode === 'person' && !(people.size === 1 && people.has('the team mailbox')) ? plural(people.size, 'recipient') : 'the team mailbox'}.`;
   const warn = flowTestBanner() + (coordinator() ? holdBanner() + shrunkImports().map(x => `<div class="banner warn">${esc(x.name)} lost ${x.removed} of ${plural(x.before, 'account')} against the import before. Check that the export was complete.</div>`).join('') : '');
   return `${warn}<h1 class="page-title">${esc(title)}</h1>
     <p class="subtitle">Where every password stands today · ${plural(rot.length, 'account')}${latest ? ' · last export ' + ago(latest) : ''}</p>

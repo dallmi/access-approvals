@@ -1733,7 +1733,7 @@ function keyOf(index, a) {
  * Returns what was read: { runs, tests, last, lastTest, reminders, unmatched: [safe/account] }.
  */
 function applyFlowLog(c, v, log, showTests) {
-  const out = { runs: 0, tests: 0, last: null, lastTest: null, reminders: 0, unmatched: [] };
+  const out = { runs: 0, tests: 0, last: null, lastTest: null, reminders: 0, unmatched: [], stages: null, sent: {} };
   if (!log) return out;
   const index = itemIndex(c, v), missing = new Set();
   const add = (runs, test) => {
@@ -1743,6 +1743,7 @@ function applyFlowLog(c, v, log, showTests) {
       if (test) { out.tests++; if (!out.lastTest || at > out.lastTest) out.lastTest = at; }
       else { out.runs++; if (!out.last || at > out.last) out.last = at; }
       if (test && !showTests) continue;
+      if (Array.isArray(run.stages) && run.stages.length) out.stages = run.stages.map(Number).filter(n => n > 0);
       if (run.kind === 'held') { c.reminders.push({ at, kind: 'held', group: null, to: [], cc: [], itemKeys: [], eventId: 'flowlog:' + at, flow: true, test }); continue; }
       if (!REMINDER_KINDS.includes(run.kind)) continue;
       list(run.entries).forEach((e, i) => {
@@ -1750,7 +1751,13 @@ function applyFlowLog(c, v, log, showTests) {
         list(e && e.accounts).forEach(a => {
           if (a && /^gap:/.test(String(a.key || ''))) return;   // the gap mail's entries name gaps, not accounts
           const k = keyOf(index, a || {});
-          if (k) { if (!keys.includes(k)) keys.push(k); } else missing.add(safeOf(a || {}) + (a && a.account ? ' / ' + a.account : ''));
+          if (k) {
+            if (!keys.includes(k)) keys.push(k);
+            // what the flow sent per account and due date: the stages, and the last mail after the due date
+            const s = out.sent[k + '|' + (a.due || '')] = out.sent[k + '|' + (a.due || '')] || { stages: [], lastOverdue: null };
+            if (a.stage === 'overdue') { if (!s.lastOverdue || s.lastOverdue < at) s.lastOverdue = at; }
+            else if (a.stage && !s.stages.includes(String(a.stage))) s.stages.push(String(a.stage));
+          } else missing.add(safeOf(a || {}) + (a && a.account ? ' / ' + a.account : ''));
         });
         if (!keys.length) return;
         c.reminders.push({ at, kind: 'flow', group: null, to: list(e.to).map(String), cc: e.cc ? list(e.cc).map(String) : [], itemKeys: keys,
@@ -1764,6 +1771,41 @@ function applyFlowLog(c, v, log, showTests) {
   add(log.test, true);
   out.unmatched = [...missing].sort();
   return out;
+}
+
+// ------------------------------------------------------------------ what the flow will do next
+// The same rule as the Office Script (power-automate/office-scripts/read-export.ts, "reminder stages"): one mail per
+// stage, `days` before the due date, on a weekend the Friday before; after the due date once a week. The flow runs on
+// weekdays at 08:00 (W. Europe).
+const FLOW_STAGES = [28, 14, 7], FLOW_HOUR = 8;
+const weekday = day => new Date(day + 'T00:00:00Z').getUTCDay();
+function stageDay(due, days) {
+  const d = addDays(due, -days), w = weekday(d);
+  return w === 6 ? addDays(d, -1) : w === 0 ? addDays(d, -2) : d;
+}
+// the first weekday run on or after `day` (today only while 08:00 has not passed)
+function flowRunOnOrAfter(day, now) {
+  let d = day;
+  if (d === isoDate(now) && now.getHours() >= FLOW_HOUR) d = addDays(d, 1);
+  while (weekday(d) === 0 || weekday(d) === 6) d = addDays(d, 1);
+  return d;
+}
+const weeksOrDays = n => (n % 7 === 0 ? `${n / 7}-week` : `${n}-day`);
+/** The next mail of the flow for a rotation item: { date, n, first, held, stage, label }, or null without a due date. */
+function flowNextReminder(info, it, cycles, now) {
+  if (!it || !it.due) return null;
+  const stages = [...((info && info.stages) || FLOW_STAGES)].sort((a, b) => b - a), today = isoDate(now);
+  const sent = (info && info.sent && info.sent[it.key + '|' + it.due]) || { stages: [], lastOverdue: null };
+  const cy = cycles && cycles[cycles.length - 1], n = cy ? cy.reminders.length : 0;
+  const make = (day, stage, label) => ({ date: flowRunOnOrAfter(day < today ? today : day, now), n: n + 1, first: n === 0, held: false, stage, label });
+  if (today > it.due) {
+    const last = sent.lastOverdue ? isoTime(sent.lastOverdue).slice(0, 10) : null;
+    return make(last ? addDays(last, 7) : addDays(it.due, 1), 'overdue', 'weekly reminder (overdue)');
+  }
+  const reached = stages.filter(s => today >= stageDay(it.due, s)), current = reached.length ? Math.min(...reached) : null;
+  if (current != null && !sent.stages.includes(String(current))) return make(today, String(current), weeksOrDays(current) + ' reminder');
+  const next = stages.filter(s => current == null || s < current).map(s => [s, stageDay(it.due, s)]).filter(([, d]) => d > today).sort((a, b) => (a[1] < b[1] ? -1 : 1))[0];
+  return next ? make(next[1], String(next[0]), weeksOrDays(next[0]) + ' reminder') : make(addDays(it.due, 1), 'overdue', 'weekly reminder (overdue)');
 }
 
 function approverEmailsFor(c, req) {
@@ -4219,14 +4261,16 @@ const sentTo = r => `to ${esc(r.to.map(mailName).join(', ') || '—')}${r.cc.len
 const respOf = it => { const r = resolveRecipients(cfg, view, it); return r.to.length ? r.to.map(p => p.name || p.email).join(', ') : 'Team mailbox'; };
 // the reminder flows from the exports folder write to the Access Admins of the entitlements export, which the tool does not hold
 const byExportFlows = () => !!(flowInfo.runs || (showFlowTests() && flowInfo.tests));
+const flowStagesText = () => { const w = [...(flowInfo.stages || FLOW_STAGES)].sort((x, y) => y - x).map(n => (n % 7 ? plural(n, 'day') : plural(n / 7, 'week'))); return w.length > 1 ? w.slice(0, -1).join(', ') + ' and ' + w[w.length - 1] : w.join(''); };
 const remindedWho = it => (byExportFlows() ? 'the Access Admins' : remNow().mode === 'person' && resolveRecipients(cfg, view, it).to.length ? respOf(it) : 'the team mailbox');
-const nextOf = it => nextReminder(cfg, it, cyclesOf(it), new Date(), remNow().freshUntil);
+const nextOf = it => (byExportFlows() ? flowNextReminder(flowInfo, it, cyclesOf(it), new Date()) : nextReminder(cfg, it, cyclesOf(it), new Date(), remNow().freshUntil));
 // escalation: the highest level a due date reached, and the level the next run would have
 const levelOfCycle = cy => (cy ? cy.escalations.reduce((m, e) => Math.max(m, e.level), 1) : 1);
 const hasManager = it => resolveRecipients(cfg, view, it).to.some(p => !!lineManagerOf(view, p.email));
 const nextLevel = (it, nx) => escalationLevel(cfg, daysBetween(it.due, nx.date), hasManager(it));
 const nextText = (it, nx) => {
   const c = cyclesOf(it), had = levelOfCycle(c[c.length - 1]), lv = nextLevel(it, nx);
+  if (nx.label) return `${nx.label} to ${remindedWho(it)}`;
   return `${nx.first ? 'first reminder' : 'reminder ' + nx.n} to ${remindedWho(it)}` + (lv > had ? ` · level ${lv}: adds ${lv === 3 ? 'the head of team' : 'the line manager'}` : lv > 1 ? ` · level ${lv}` : '');
 };
 const DUE_NOW = ['overdue', 'week', 'month'];
@@ -4279,13 +4323,13 @@ function vOverview() {
   const title = over || due ? [over ? `${plural(over, 'password')} ${over === 1 ? 'is' : 'are'} overdue` : '', due ? `${over ? due + ' more' : plural(due, 'password')} ${due === 1 ? 'is' : 'are'} due within ${s.dueSoonDays} days` : ''].filter(Boolean).join(', ')
     : `No password is due within ${s.dueSoonDays} days`;
   const latest = view.sources.filter(x => x.src.kind === 'rotation' && x.latest).map(x => x.latest.importedAt).sort().pop();
-  const today = isoDate(new Date()), run = nextRun(cfg, new Date()), inRun = rot.filter(i => { const nx = nextOf(i); return nx && nx.date === run; });
+  const today = isoDate(new Date()), run = byExportFlows() ? flowRunOnOrAfter(today, new Date()) : nextRun(cfg, new Date()), inRun = rot.filter(i => { const nx = nextOf(i); return nx && nx.date === run; });
   const staleNow = !(rr.freshUntil && rr.freshUntil >= today), heldNext = !staleNow && inRun.some(i => nextOf(i).held);
   const people = new Set(inRun.map(remindedWho));
   const auto = !inRun.length ? `<b>Runs by itself.</b> No reminder is due on ${fmtDay(run, true)}.`
     : staleNow ? `<b>On hold.</b> The reminders for ${plural(inRun.length, 'account')} wait for a fresh export.`
     : heldNext ? `<b>On hold from ${fmtDay(run, true)}.</b> By then the export is older than ${rr.maxImportAgeDays} days, so the reminders for ${plural(inRun.length, 'account')} would not go out. Import a fresh export before then.`
-    : `<b>Runs by itself.</b> On ${fmtDay(run, true)} the weekly reminder goes out for ${plural(inRun.length, 'account')}, to ${byExportFlows() ? 'their Access Admins (the flow reads them from the entitlements export), at most once a week per person and account' : rr.mode === 'person' && !(people.size === 1 && people.has('the team mailbox')) ? plural(people.size, 'recipient') : 'the team mailbox'}.`;
+    : `<b>Runs by itself.</b> On ${fmtDay(run, true)} ${byExportFlows() ? 'reminders go out' : 'the weekly reminder goes out'} for ${plural(inRun.length, 'account')}, to ${byExportFlows() ? `their Access Admins (from the entitlements export). The flow runs every weekday at 08:00 and writes ${flowStagesText()} before the due date (on a weekend the Friday before), then weekly while overdue` : rr.mode === 'person' && !(people.size === 1 && people.has('the team mailbox')) ? plural(people.size, 'recipient') : 'the team mailbox'}.`;
   const warn = flowTestBanner() + (coordinator() ? holdBanner() + shrunkImports().map(x => `<div class="banner warn">${esc(x.name)} lost ${x.removed} of ${plural(x.before, 'account')} against the import before. Check that the export was complete.</div>`).join('') : '');
   return `${warn}<h1 class="page-title">${esc(title)}</h1>
     <p class="subtitle">Where every password stands today · ${plural(rot.length, 'account')}${latest ? ' · last export ' + ago(latest) : ''}</p>

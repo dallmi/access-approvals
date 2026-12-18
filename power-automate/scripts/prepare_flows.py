@@ -11,7 +11,7 @@ Run in the Anaconda Prompt, from anywhere:
   python <install folder>\\power-automate\\scripts\\prepare_flows.py approval   only these
   python <install folder>\\power-automate\\scripts\\prepare_flows.py test-mail  the throwaway test flow
   python <install folder>\\power-automate\\scripts\\prepare_flows.py test-export  test: read a new export
-  python <install folder>\\power-automate\\scripts\\prepare_flows.py rotation-exports rotation-exports-monday
+  python <install folder>\\power-automate\\scripts\\prepare_flows.py rotation-exports
                                                   reminders from the exports folder, test mode; --live for real
 
 The answers are kept only on this machine, in _diagnostics\\automation.local.json.
@@ -47,10 +47,9 @@ EXTRA_FLOWS = [
 # Only by name: reminders straight from the two exports in a SharePoint folder. Test mode unless --live
 # is given: every mail goes to the tester, with its own send log (power-automate/ERINNERUNGEN-AUS-EXPORTEN.md).
 EXPORT_FLOWS = [
-    ("rotation-exports", "Passwort-Erinnerungen bei neuem Export"),
-    ("rotation-exports-monday", "Passwort-Erinnerungen jeden Montag 8 Uhr"),
+    ("rotation-exports", "Passwort-Erinnerungen werktags 8 Uhr (4, 2, 1 Woche vor Faelligkeit)"),
 ]
-LEAD_DAYS, TEST_LEAD_DAYS = 30, 60                       # the test looks further ahead, to have something to show
+LEAD_DAYS, TEST_LEAD_DAYS = 28, 60                       # how far the overview of a test looks ahead; live sends no overview
 # Only by name, never in "all flows": throwaway flows that mail only the tester. test-mail every
 # 5 minutes until STOP_HOURS after it was prepared (power-automate/TEST-ERINNERUNG.md); test-export
 # for every new .xlsx in the exports folder (power-automate/TEST-EXPORT-ORDNER.md).

@@ -1,6 +1,6 @@
 """Writes flow-guide/code.js: the code behind every box of the flow guide.
 
-Flow steps get their action JSON from definitions/rotation-exports-monday.json (nested actions shortened to their
+Flow steps get their action JSON from definitions/rotation-exports.json (nested actions shortened to their
 names); Office Script boxes get the matching part of office-scripts/read-export.ts. Run again after either changes:
 
     python power-automate/scripts/build_flow_guide_code.py
@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFINITION = ROOT / "definitions" / "rotation-exports-monday.json"
+DEFINITION = ROOT / "definitions" / "rotation-exports.json"
 SCRIPT = ROOT / "office-scripts" / "read-export.ts"
 OUT = ROOT / "flow-guide" / "code.js"
 
