@@ -2,7 +2,10 @@
    State: events are replayed into configuration; imports give the records
    ========================================================================= */
 let store = null;
-const data = { events: [], imports: [], stamps: {} };  // stamps: eventId -> identity stamp (folder mode)
+const data = { events: [], imports: [], stamps: {}, flowLog: null };  // stamps: eventId -> identity stamp (folder mode); flowLog: core/flowlog.js
+// Show the test runs of the reminder flows as if they were sent (this browser only, never written anywhere)
+const showFlowTests = () => localStorage.getItem('aa_flow_tests') === '1';
+let flowInfo = applyFlowLog({ reminders: [], lastReminded: {} }, null, null, false);
 let cfg = null, view = null;
 const BUNDLED_WORKFLOWS = [];  // filled by scripts/build_app.py from workflows/*.json
 const ui = { tab: 'home', f: {}, sort: {}, drawer: null, showAll: false, sheet: 0, rejecting: null, pending: null, more: false, navMore: false, cycle: null, rows: [], tlOpen: null, acctMore: false, send: null, sel: new Set() };
@@ -73,6 +76,7 @@ function derive() {
   cfg = replay(data.events, BUNDLED_WORKFLOWS, data.stamps, store ? store.identity : 'demo', data.imports);
   // the display uses State.imports: in folder mode the content the stamp carries (R13) instead of a changed file
   view = deriveAccess(cfg, cfg.imports, new Date());
+  flowInfo = applyFlowLog(cfg, view, data.flowLog, showFlowTests());
   syncIdentity();
   return view;
 }

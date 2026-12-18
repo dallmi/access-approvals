@@ -1012,9 +1012,10 @@ function exportCSV(tab) {
    ========================================================================= */
 let pollTimer = null;
 async function useStore(s) {
-  store = s; data.events = []; data.imports = []; data.stamps = {}; lastDigest = null; closeDrawer();
+  store = s; data.events = []; data.imports = []; data.stamps = {}; data.flowLog = null; lastDigest = null; closeDrawer();
   const n = await store.loadNew();
   data.events.push(...n.events); data.imports.push(...n.imports); Object.assign(data.stamps, n.stamps);
+  if (n.flowLog) data.flowLog = n.flowLog;
   ui.tab = 'home'; ui.rejecting = null; ui.pending = null;
   // the demo has no sign-in: start as the persona with the most to decide
   if (store.identity === 'demo') { derive(); if (!me()) { const best = Object.values(cfg.people).map(p => [openRequests().filter(r => mayDecide(r, p)).length, p]).sort((a, b) => b[0] - a[0] || a[1].name.localeCompare(b[1].name))[0]; if (best) localStorage.setItem('aa_me', best[1].id); } }
@@ -1030,7 +1031,8 @@ async function poll() {
     const info = document.getElementById('syncInfo');
     if (info) info.textContent = 'synced ' + new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
     const ns = Object.keys(n.stamps || {}).length;
-    if (n.events.length || n.imports.length || ns) {
+    if (n.flowLog) data.flowLog = n.flowLog;
+    if (n.events.length || n.imports.length || ns || n.flowLog) {
       data.events.push(...n.events); data.imports.push(...n.imports); Object.assign(data.stamps, n.stamps);
       if (!$('#overlay').classList.contains('open')) refresh(); else derive();  // an open dialog is not re-rendered
       // in folder mode an import or decision counts only once its stamp arrives: the digest follows every change
@@ -1120,6 +1122,7 @@ document.addEventListener('click', async e => {
       case 'openCycle': ui.cycle = { key: a.dataset.key, i: +a.dataset.cycle }; renderDrawer(a.dataset.key); break;
       case 'otherCycle': ui.cycle = { key: a.dataset.key, i: +a.dataset.i }; renderDrawer(a.dataset.key); break;
       case 'tlOpen': ui.tlOpen = a.dataset.k; renderDrawer(ui.drawer); break;
+      case 'flowTests': localStorage.setItem('aa_flow_tests', showFlowTests() ? '0' : '1'); refresh(); break;
       case 'exportRecord': exportRecord(); break;
       case 'sendNow': openSend(); break;
       case 'sendCancel': ui.send = null; renderDrawer(ui.drawer); break;

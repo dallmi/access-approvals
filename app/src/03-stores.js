@@ -61,7 +61,28 @@ class FolderStore {
     await this.readNew(await this.dir('events'), 'events/', events);
     const imp = await this.dir('imports');
     for await (const [n, h] of imp.entries()) if (h.kind === 'directory') await this.readNew(h, 'imports/' + n + '/', imports);
-    return { events, imports, stamps: await this.readStamps() };
+    return { events, imports, stamps: await this.readStamps(), flowLog: await this.readFlowLog() };
+  }
+  // The send log of the reminder flows that read the exports folder (core/flowlog.js); written by the flows,
+  // overwritten on every run. Returned only when one of the two files changed, else undefined.
+  async readFlowLog() {
+    let dh;
+    try { dh = await this.dir('state', false); } catch { return undefined; }
+    const out = {}, seen = this.flowSeen = this.flowSeen || {};
+    let changed = false;
+    for (const [k, name] of [['live', 'password-reminder-log.json'], ['test', 'password-reminder-log-test.json']]) {
+      try {
+        const f = await (await dh.getFileHandle(name)).getFile();
+        if (seen[k] && seen[k].stamp === f.lastModified) { out[k] = seen[k].runs; continue; }
+        const runs = JSON.parse(await f.text());
+        seen[k] = { stamp: f.lastModified, runs: Array.isArray(runs) ? runs : [] };
+        out[k] = seen[k].runs; changed = true;
+      } catch (e) {
+        if (e && e.name === 'NotFoundError') { if (seen[k]) { delete seen[k]; changed = true; } }
+        else if (seen[k]) out[k] = seen[k].runs;   // being written or not fully synced: keep the last good copy
+      }
+    }
+    return changed ? out : undefined;
   }
   fileName(by, id) { return `${new Date().toISOString().replace(/[:.]/g, '-')}_${slug(by)}_${id}.json`; }
   async write(path, name, obj) {

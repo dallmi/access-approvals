@@ -1771,7 +1771,7 @@ const firstRunFor = (due, leadDays) => runOnOrAfter(addDays(due, -leadDays));
 const rotated = (cur, r, due) => (r.lastRotated && cur.lastRotated ? r.lastRotated > cur.lastRotated : !!(due && cur.due && due > cur.due));
 
 // Map: item key -> cycles, oldest first. A cycle is one due date:
-// { due, lastRotated, firstSeenAt, rotatedOn, seenAt, reminders: [{ at, day, to, cc, kinds, byHand, by, note }], held: [day],
+// { due, lastRotated, firstSeenAt, rotatedOn, seenAt, reminders: [{ at, day, to, cc, kinds, byHand, by, note, test }], held: [day],
 //   escalations: [{ at, day, level, to, cc }], requests: [{ at, day, by, to, cc, note, status }] }.
 // `requests` are reminders asked for by hand that the flow has not reported as sent yet.
 // `rotatedOn` is the new last-rotation date (the import day when the export has none); `seenAt` the import that showed it.
@@ -1819,7 +1819,8 @@ function rotationHistory(c, v) {
       // one weekly run can log several mails for an account (one per person): one reminder. A reminder by hand stands alone.
       const hand = r.kind === 'manual', id = hand ? r.requestEventId || r.eventId : null;
       let e = cy.reminders.find(x => x.day === day && (hand ? x.id === id : !x.byHand));
-      if (!e) { e = { at, day, to: [], cc: [], kinds: [], byHand: hand, id, by: asked ? asked.by : \'', note: asked ? asked.note : \'' }; cy.reminders.push(e); }
+      if (!e) { e = { at, day, to: [], cc: [], kinds: [], byHand: hand, id, by: asked ? asked.by : \'', note: asked ? asked.note : \'', test: r.test === true }; cy.reminders.push(e); }
+      if (r.test !== true) e.test = false;   // a test run of the export flows (shown on request only): nobody real got it
       merge(e);
       if (r.kind && !e.kinds.includes(r.kind)) e.kinds.push(r.kind);
     }
@@ -1870,6 +1871,82 @@ function auditRows(c, v, hist, from, to, now) {
     });
   }
   return rows.sort((a, b) => codeOrder(a.due, b.due) || codeOrder(a.key, b.key));
+}
+// The send log of the reminder flows that read the exports folder (power-automate/ERINNERUNGEN-AUS-EXPORTEN.md):
+// state/password-reminder-log.json (live) and state/password-reminder-log-test.json (test). The flows write it;
+// the tool only reads it and adds its runs to the reminders it shows (overview, record, audit report).
+// Pure: no DOM, no I/O.
+
+// A run of the flow: { at, kind, entries: [{ to, cc, accounts: [{ key, due, safe?, account? }] }] }.
+// kind: reminder (one mail to an Access Admin), team (accounts without an admin), held, test (the overview of a
+// test run: its entries are the mails that would have gone out), gaps and sample (no reminder: left out).
+const REMINDER_KINDS = ['reminder', 'team', 'test'];
+
+// Safe and account of a log entry: written since script version 4; older entries only have key = "SAFE/NAME".
+const safeOf = a => String(a.safe || String(a.key || \'').split('/')[0] || \'');
+
+/** The rotation items of the tool, findable by safe and account, and by safe alone when the safe has one account. */
+function itemIndex(c, v) {
+  const byAccount = new Map(), bySafe = new Map();
+  for (const x of (v && v.sources) || []) {
+    if (x.src.kind !== 'rotation') continue;
+    for (const imp of x.imports || []) {
+      for (const r of recordList(imp)) {
+        if (!r.safe) continue;
+        const key = itemKey(c, x.src, r), safe = norm(r.safe);
+        byAccount.set(safe + '|' + norm(r.account), key);
+        const keys = bySafe.get(safe) || new Set();
+        keys.add(key);
+        bySafe.set(safe, keys);
+      }
+    }
+  }
+  return { byAccount, bySafe };
+}
+
+function keyOf(index, a) {
+  const safe = norm(safeOf(a));
+  if (a.account != null) { const k = index.byAccount.get(safe + '|' + norm(a.account)); if (k) return k; }
+  const keys = index.bySafe.get(safe);
+  return keys && keys.size === 1 ? [...keys][0] : null;
+}
+
+/**
+ * Adds the runs of the flow log to c.reminders and c.lastReminded. `test` runs come in only when showTests is set:
+ * then they count like sent mails, so the tool shows what live would look like; each carries test: true.
+ * Returns what was read: { runs, tests, last, lastTest, reminders, unmatched: [safe/account] }.
+ */
+function applyFlowLog(c, v, log, showTests) {
+  const out = { runs: 0, tests: 0, last: null, lastTest: null, reminders: 0, unmatched: [] };
+  if (!log) return out;
+  const index = itemIndex(c, v), missing = new Set();
+  const add = (runs, test) => {
+    for (const run of Array.isArray(runs) ? runs : []) {
+      if (!run || typeof run !== 'object' || !run.at) continue;
+      const at = isoTime(run.at);
+      if (test) { out.tests++; if (!out.lastTest || at > out.lastTest) out.lastTest = at; }
+      else { out.runs++; if (!out.last || at > out.last) out.last = at; }
+      if (test && !showTests) continue;
+      if (run.kind === 'held') { c.reminders.push({ at, kind: 'held', group: null, to: [], cc: [], itemKeys: [], eventId: 'flowlog:' + at, flow: true, test }); continue; }
+      if (!REMINDER_KINDS.includes(run.kind)) continue;
+      list(run.entries).forEach((e, i) => {
+        const keys = [];
+        list(e && e.accounts).forEach(a => {
+          const k = keyOf(index, a || {});
+          if (k) { if (!keys.includes(k)) keys.push(k); } else missing.add(safeOf(a || {}) + (a && a.account ? ' / ' + a.account : \''));
+        });
+        if (!keys.length) return;
+        c.reminders.push({ at, kind: 'flow', group: null, to: list(e.to).map(String), cc: e.cc ? list(e.cc).map(String) : [], itemKeys: keys,
+          eventId: 'flowlog:' + at + ':' + i, level: null, requestEventId: null, flow: true, test });
+        out.reminders++;
+        keys.forEach(k => { if (!c.lastReminded[k] || c.lastReminded[k] < at) c.lastReminded[k] = at; });
+      });
+    }
+  };
+  add(log.live, false);
+  add(log.test, true);
+  out.unmatched = [...missing].sort();
+  return out;
 }
 
 function approverEmailsFor(c, req) {
@@ -2380,7 +2457,28 @@ class FolderStore {
     await this.readNew(await this.dir('events'), 'events/', events);
     const imp = await this.dir('imports');
     for await (const [n, h] of imp.entries()) if (h.kind === 'directory') await this.readNew(h, 'imports/' + n + '/', imports);
-    return { events, imports, stamps: await this.readStamps() };
+    return { events, imports, stamps: await this.readStamps(), flowLog: await this.readFlowLog() };
+  }
+  // The send log of the reminder flows that read the exports folder (core/flowlog.js); written by the flows,
+  // overwritten on every run. Returned only when one of the two files changed, else undefined.
+  async readFlowLog() {
+    let dh;
+    try { dh = await this.dir('state', false); } catch { return undefined; }
+    const out = {}, seen = this.flowSeen = this.flowSeen || {};
+    let changed = false;
+    for (const [k, name] of [['live', 'password-reminder-log.json'], ['test', 'password-reminder-log-test.json']]) {
+      try {
+        const f = await (await dh.getFileHandle(name)).getFile();
+        if (seen[k] && seen[k].stamp === f.lastModified) { out[k] = seen[k].runs; continue; }
+        const runs = JSON.parse(await f.text());
+        seen[k] = { stamp: f.lastModified, runs: Array.isArray(runs) ? runs : [] };
+        out[k] = seen[k].runs; changed = true;
+      } catch (e) {
+        if (e && e.name === 'NotFoundError') { if (seen[k]) { delete seen[k]; changed = true; } }
+        else if (seen[k]) out[k] = seen[k].runs;   // being written or not fully synced: keep the last good copy
+      }
+    }
+    return changed ? out : undefined;
   }
   fileName(by, id) { return `${new Date().toISOString().replace(/[:.]/g, '-')}_${slug(by)}_${id}.json`; }
   async write(path, name, obj) {
@@ -2572,7 +2670,10 @@ function spMsg(t) { try { const j = JSON.parse(t); const m = j['odata.error'] ||
    State: events are replayed into configuration; imports give the records
    ========================================================================= */
 let store = null;
-const data = { events: [], imports: [], stamps: {} };  // stamps: eventId -> identity stamp (folder mode)
+const data = { events: [], imports: [], stamps: {}, flowLog: null };  // stamps: eventId -> identity stamp (folder mode); flowLog: core/flowlog.js
+// Show the test runs of the reminder flows as if they were sent (this browser only, never written anywhere)
+const showFlowTests = () => localStorage.getItem('aa_flow_tests') === '1';
+let flowInfo = applyFlowLog({ reminders: [], lastReminded: {} }, null, null, false);
 let cfg = null, view = null;
 const BUNDLED_WORKFLOWS = [
   {
@@ -2669,6 +2770,7 @@ function derive() {
   cfg = replay(data.events, BUNDLED_WORKFLOWS, data.stamps, store ? store.identity : 'demo', data.imports);
   // the display uses State.imports: in folder mode the content the stamp carries (R13) instead of a changed file
   view = deriveAccess(cfg, cfg.imports, new Date());
+  flowInfo = applyFlowLog(cfg, view, data.flowLog, showFlowTests());
   syncIdentity();
   return view;
 }
@@ -3740,9 +3842,10 @@ function exportCSV(tab) {
    ========================================================================= */
 let pollTimer = null;
 async function useStore(s) {
-  store = s; data.events = []; data.imports = []; data.stamps = {}; lastDigest = null; closeDrawer();
+  store = s; data.events = []; data.imports = []; data.stamps = {}; data.flowLog = null; lastDigest = null; closeDrawer();
   const n = await store.loadNew();
   data.events.push(...n.events); data.imports.push(...n.imports); Object.assign(data.stamps, n.stamps);
+  if (n.flowLog) data.flowLog = n.flowLog;
   ui.tab = 'home'; ui.rejecting = null; ui.pending = null;
   // the demo has no sign-in: start as the persona with the most to decide
   if (store.identity === 'demo') { derive(); if (!me()) { const best = Object.values(cfg.people).map(p => [openRequests().filter(r => mayDecide(r, p)).length, p]).sort((a, b) => b[0] - a[0] || a[1].name.localeCompare(b[1].name))[0]; if (best) localStorage.setItem('aa_me', best[1].id); } }
@@ -3758,7 +3861,8 @@ async function poll() {
     const info = document.getElementById('syncInfo');
     if (info) info.textContent = 'synced ' + new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
     const ns = Object.keys(n.stamps || {}).length;
-    if (n.events.length || n.imports.length || ns) {
+    if (n.flowLog) data.flowLog = n.flowLog;
+    if (n.events.length || n.imports.length || ns || n.flowLog) {
       data.events.push(...n.events); data.imports.push(...n.imports); Object.assign(data.stamps, n.stamps);
       if (!$('#overlay').classList.contains('open')) refresh(); else derive();  // an open dialog is not re-rendered
       // in folder mode an import or decision counts only once its stamp arrives: the digest follows every change
@@ -3848,6 +3952,7 @@ document.addEventListener('click', async e => {
       case 'openCycle': ui.cycle = { key: a.dataset.key, i: +a.dataset.cycle }; renderDrawer(a.dataset.key); break;
       case 'otherCycle': ui.cycle = { key: a.dataset.key, i: +a.dataset.i }; renderDrawer(a.dataset.key); break;
       case 'tlOpen': ui.tlOpen = a.dataset.k; renderDrawer(ui.drawer); break;
+      case 'flowTests': localStorage.setItem('aa_flow_tests', showFlowTests() ? '0' : '1'); refresh(); break;
       case 'exportRecord': exportRecord(); break;
       case 'sendNow': openSend(); break;
       case 'sendCancel': ui.send = null; renderDrawer(ui.drawer); break;
@@ -4294,7 +4399,9 @@ const mailName = e => mailNames().get(normEmail(e)) || e;
 const sentTo = r => `to ${esc(r.to.map(mailName).join(', ') || '\u2014')}${r.cc.length ? ' \u00b7 copy ' + esc(r.cc.map(mailName).join(', ')) : \''}`;
 // the person who answers for the account (what per-person mode resolves to), and who the next mail goes to
 const respOf = it => { const r = resolveRecipients(cfg, view, it); return r.to.length ? r.to.map(p => p.name || p.email).join(', ') : 'Team mailbox'; };
-const remindedWho = it => (remNow().mode === 'person' && resolveRecipients(cfg, view, it).to.length ? respOf(it) : 'the team mailbox');
+// the reminder flows from the exports folder write to the Access Admins of the entitlements export, which the tool does not hold
+const byExportFlows = () => !!(flowInfo.runs || (showFlowTests() && flowInfo.tests));
+const remindedWho = it => (byExportFlows() ? 'the Access Admins' : remNow().mode === 'person' && resolveRecipients(cfg, view, it).to.length ? respOf(it) : 'the team mailbox');
 const nextOf = it => nextReminder(cfg, it, cyclesOf(it), new Date(), remNow().freshUntil);
 // escalation: the highest level a due date reached, and the level the next run would have
 const levelOfCycle = cy => (cy ? cy.escalations.reduce((m, e) => Math.max(m, e.level), 1) : 1);
@@ -4312,6 +4419,9 @@ function dotsOf(cy) {
   cy.reminders.forEach(r => { if (!passed && cy.due && r.day > cy.due) { out += '<i class="due" title="Due date"></i>'; passed = true; } const lv = cy.escalations.filter(e => e.day === r.day).reduce((m, e) => Math.max(m, e.level), 1); out += `<i class="${r.byHand ? 'h' : lv > 1 ? 'l' + lv : \''}" title="${esc(fmtDay(r.day) + ' \u00b7 ' + r.to.map(mailName).join(', '))}"></i>`; });
   return `<span class="dots">${out}</span>`;
 }
+
+// the test runs of the reminder flows are on show (Set-up \u203a Reminder flows): say so on every page that counts them
+const flowTestBanner = () => showFlowTests() && flowInfo.tests ? `<div class="banner warn">Showing the test runs of the reminder flows as if they were sent. Nobody but the tester got these mails. <button class="btn link" data-action="flowTests">Hide test runs</button></div>` : \'';
 
 /* ---------- the filter bar, in the top bar ---------- */
 const ROT_VIEWS = { attention: i => DUE_NOW.includes(i.bucket), overdue: i => i.bucket === 'overdue', due: i => i.bucket === 'week' || i.bucket === 'month', all: () => true };
@@ -4357,8 +4467,8 @@ function vOverview() {
   const auto = !inRun.length ? `<b>Runs by itself.</b> No reminder is due on ${fmtDay(run, true)}.`
     : staleNow ? `<b>On hold.</b> The reminders for ${plural(inRun.length, 'account')} wait for a fresh export.`
     : heldNext ? `<b>On hold from ${fmtDay(run, true)}.</b> By then the export is older than ${rr.maxImportAgeDays} days, so the reminders for ${plural(inRun.length, 'account')} would not go out. Import a fresh export before then.`
-    : `<b>Runs by itself.</b> On ${fmtDay(run, true)} the weekly reminder goes out for ${plural(inRun.length, 'account')}, to ${rr.mode === 'person' && !(people.size === 1 && people.has('the team mailbox')) ? plural(people.size, 'recipient') : 'the team mailbox'}.`;
-  const warn = coordinator() ? holdBanner() + shrunkImports().map(x => `<div class="banner warn">${esc(x.name)} lost ${x.removed} of ${plural(x.before, 'account')} against the import before. Check that the export was complete.</div>`).join(\'') : \'';
+    : `<b>Runs by itself.</b> On ${fmtDay(run, true)} the weekly reminder goes out for ${plural(inRun.length, 'account')}, to ${byExportFlows() ? 'their Access Admins (the flow reads them from the entitlements export), at most once a week per person and account' : rr.mode === 'person' && !(people.size === 1 && people.has('the team mailbox')) ? plural(people.size, 'recipient') : 'the team mailbox'}.`;
+  const warn = flowTestBanner() + (coordinator() ? holdBanner() + shrunkImports().map(x => `<div class="banner warn">${esc(x.name)} lost ${x.removed} of ${plural(x.before, 'account')} against the import before. Check that the export was complete.</div>`).join(\'') : \'');
   return `${warn}<h1 class="page-title">${esc(title)}</h1>
     <p class="subtitle">Where every password stands today \u00b7 ${plural(rot.length, 'account')}${latest ? ' \u00b7 last export ' + ago(latest) : \''}</p>
     <div class="auto ${staleNow || heldNext ? 'hold' : \''}"><span>${auto}${cfg.reminders.length ? \'' : ' No reminder is on record yet: the weekly flow has to be set up once.'}</span></div>
@@ -4394,7 +4504,7 @@ function vReport() {
   const early = rows.filter(r => r.daysEarly != null && r.daysEarly >= 0).length, sent = rows.reduce((n, r) => n + r.reminders, 0);
   const judged = rows.filter(r => r.onSchedule !== null), ok = judged.filter(r => r.onSchedule).length, held = rows.filter(r => r.held).length;
   const num = (v, l) => `<div><b>${v}</b>${l}</div>`, lvCol = escalationSettings(cfg).on || rows.some(r => r.level > 1), escal = rows.filter(r => r.level > 1).length;
-  return `<h1 class="page-title">Audit report \u00b7 ${fmtDay(from)} to ${fmtDate(to)}</h1>
+  return `${flowTestBanner()}<h1 class="page-title">Audit report \u00b7 ${fmtDay(from)} to ${fmtDate(to)}</h1>
     <p class="subtitle">Every password that came due in this period, also the ones rotated long ago, and what was done about each. One row per due date.</p>
     <div class="nums">${num(rows.length, rows.length === 1 ? 'password came due' : 'passwords came due')}${num(early, 'rotated before the due date')}${num(sent, (sent === 1 ? 'reminder sent' : 'reminders sent') + (escal ? `, ${escal} due ${escal === 1 ? 'date' : 'dates'} escalated` : \''))}${num(`${ok} of ${judged.length}`, `reminded with the first weekly run inside ${lead} days`)}</div>
     ${rows.length - judged.length ? `<p class="subtitle">${plural(rows.length - judged.length, 'due date')} ${rows.length - judged.length === 1 ? 'is' : 'are'} not judged: the tool did not hold the account yet when its first reminder was due.</p>` : \''}
@@ -4418,7 +4528,7 @@ function recordEvents(it, ci) {
   let n = 0;
   cy.reminders.forEach(r => {
     if (r.byHand) { ev.push({ at: r.at, day: r.day, kind: 'hand', cls: 'hand', what: 'Reminder sent by hand' + (r.by ? ' (' + r.by + ')' : \'') + (r.note ? ': ' + r.note : \''), to: r.to, cc: r.cc, html: `<b>Reminder sent by hand</b>${r.by ? ' by ' + esc(r.by) : \''} ${sentTo(r)}${r.note ? `<small>\u201c${esc(r.note)}\u201d</small>` : \''}` }); return; }
-    n++; ev.push({ at: r.at, day: r.day, kind: 'reminder', n, what: 'Reminder ' + n, to: r.to, cc: r.cc, html: `<b>Reminder ${n}</b> ${sentTo(r)}${n === 1 && cy.due ? `<small>${daysBetween(r.day, cy.due) >= 0 ? daysBetween(r.day, cy.due) + ' days before the due date' : 'after the due date'}</small>` : \''}` });
+    n++; ev.push({ at: r.at, day: r.day, kind: 'reminder', n, what: 'Reminder ' + n + (r.test ? ' (test run, not sent)' : \''), to: r.to, cc: r.cc, html: `<b>Reminder ${n}</b>${r.test ? ' <span class="tag">test</span>' : \''} ${r.test ? 'would have gone ' : \''}${sentTo(r)}${r.test ? '<small>test run of the reminder flow: only the tester got this mail</small>' : \''}${n === 1 && cy.due ? `<small>${daysBetween(r.day, cy.due) >= 0 ? daysBetween(r.day, cy.due) + ' days before the due date' : 'after the due date'}</small>` : \''}` });
   });
   cy.escalations.forEach(e => ev.push({ at: e.at, day: e.day, kind: 'esc', cls: 'esc l' + e.level, what: 'Escalation level ' + e.level, to: e.to, cc: e.cc, html: `<b>Escalation \u00b7 level ${e.level}</b> ${sentTo(e)}<small>${e.level === 3 ? 'head of team' : 'line manager of the responsible person'}</small>` }));
   cy.requests.forEach(q => ev.push({ at: q.at, day: q.day, kind: 'request', cls: 'hand', what: 'Reminder asked for by hand (' + q.by + '), not reported as sent yet', to: q.to, cc: q.cc, html: `<b>Reminder asked for</b> by ${esc(q.by)} ${sentTo(q)}<small>${q.test ? 'test \u00b7 ' : \''}handed to Power Automate; it shows here as sent once the flow has run${q.note ? ' \u00b7 \u201c' + esc(q.note) + '\u201d' : \''}</small>` }));
@@ -4516,7 +4626,22 @@ function vSetup() {
     <div class="card">${step(1, rs.length > 0 && !rs.some(x => x.stale), 'Data', data, 'Import a new file', 'import')}
       ${step(2, people.length > 0, 'Team', `${plural(people.length, 'person', 'people')} \u00b7 ${holds(ADMIN_ROLE)} may change the set-up \u00b7 ${holds(IMPORTER_ROLE)} may import`, 'Edit team', 'settings')}
       ${step(3, rr.teamMailbox.length > 0 && !rr.test && !!lastMail, 'Reminders', rem, 'Change', 'settings')}</div>
+    ${flowCard()}
     <p class="subtitle"><button class="btn link" data-action="tab" data-tab="settings">Expert settings</button> \u00b7 thresholds, aliases, recipient lists and groups, workflows, backup</p>`;
+}
+// The reminder flows that read the exports folder write their own send log to state/ (core/flowlog.js): what the tool read from it.
+function flowCard() {
+  const f = flowInfo, when = at => fmtDay(at.slice(0, 10)) + ' ' + at.slice(11, 16) + ' UTC';
+  if (!store || store.mode !== 'folder') return \'';
+  if (!f.runs && !f.tests) return `<div class="card"><h2>Reminder flows from the exports folder</h2><p class="muted small">No send log in the folder state/ yet. The flows write it after their first mail (power-automate/ERINNERUNGEN-AUS-EXPORTEN.md).</p></div>`;
+  const lines = [
+    f.runs ? `Live: ${plural(f.runs, 'run')}, the last on ${when(f.last)}` : 'Live: no run yet',
+    f.tests ? `Test: ${plural(f.tests, 'run')}, the last on ${when(f.lastTest)}` : 'Test: no run'
+  ];
+  if (f.reminders) lines.push(`${plural(f.reminders, 'mail')} shown in the overview, the records and the audit report`);
+  const miss = f.unmatched.length ? `<p class="small">${plural(f.unmatched.length, 'account')} of the send log ${f.unmatched.length === 1 ? 'is' : 'are'} not in the imported password export, so the tool cannot show ${f.unmatched.length === 1 ? 'it' : 'them'}: ${esc(f.unmatched.slice(0, 8).join(', '))}${f.unmatched.length > 8 ? ' \u2026' : \''}. Import the same CyberArk export the flow read.</p>` : \'';
+  const toggle = f.tests ? `<label class="small" style="display:flex;gap:.4rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-action="flowTests" ${showFlowTests() ? 'checked' : \''}> Show the test runs as if they were sent (this browser only; the tester got the mails, nobody else)</label>` : \'';
+  return `<div class="card"><h2>Reminder flows from the exports folder</h2><p class="small">${lines.map(esc).join('<br>')}</p>${miss}${toggle}</div>`;
 }
 // remember whether the account details were open (toggle does not bubble: capture)
 document.addEventListener('toggle', e => { if (e.target.classList && e.target.classList.contains('acct-more')) ui.acctMore = e.target.open; }, true);
@@ -9696,13 +9821,15 @@ Beide Flows rufen dieselbe Planung im Office Script auf. Was ein Lauf verschickt
 
 Erinnerungen k\u00f6nnen bis zu 13 Tage auseinanderliegen, wenn ein Export mitten in der Woche die letzte Erinnerung ausgel\u00f6st hat und danach kein neuer kommt. Danach gilt wieder der Montagstakt.
 
-**Noch nicht enthalten:** Das Tool zeigt diese Erinnerungen noch nicht an (Overview, Audit report). Der Nachweis ist vorerst das Versandprotokoll.
+**Im Tool (seit 18.12.2026):** Das Tool liest das Versandprotokoll im Ordnermodus und zeigt die Erinnerungen in der \u00dcbersicht, im Datensatz eines Kontos und im Audit Report. Voraussetzung: Im Tool ist derselbe CyberArk-Export importiert, den der Flow gelesen hat. Das Tool findet die Konten \u00fcber Safe und Konto (Office Script ab Version 4); Konten, die es nicht findet, nennt **Set-up \u203a Reminder flows from the exports folder**.
+
+**Testl\u00e4ufe im Tool ansehen:** **Set-up \u203a Reminder flows from the exports folder \u203a Show the test runs as if they were sent** anhaken. Das gilt nur in deinem Browser. Oben steht dann ein gelber Hinweis, und jede Test-Erinnerung tr\u00e4gt im Datensatz die Marke *test* mit \u201ewould have gone to \u2026\u201c. Abhaken blendet sie wieder aus.
 
 ## 1. Installer und Office Script aktualisieren (5 Minuten)
 
 1. `install_access_approvals.py` von GitHub kopieren (**Copy raw file**), \u00fcber die alte Datei speichern, ausf\u00fchren.
 2. Eine Excel-Datei im Export-Ordner im Browser \u00f6ffnen \u2192 **Automatisieren** \u2192 **`Access Approvals read export`** \u2192 **Bearbeiten**.
-3. Den ganzen Code **ersetzen** durch den Inhalt von `power-automate\\office-scripts\\read-export.ts` (erste Zeile: `// VERSION 3`). **Kein neues Skript anlegen und nicht umbenennen**, sonst findet der Flow es nicht.
+3. Den ganzen Code **ersetzen** durch den Inhalt von `power-automate\\office-scripts\\read-export.ts` (erste Zeile: `// VERSION 4`). **Kein neues Skript anlegen und nicht umbenennen**, sonst findet der Flow es nicht.
 4. **Skript speichern** \u2192 **Ausf\u00fchren**. Fragt Excel nach Werten, nichts \u00e4ndern und best\u00e4tigen. Es darf kein Fehler erscheinen. Danach die Datei schlie\u00dfen.
 
 ## 2. Flows im Testmodus erzeugen (5 Minuten)
@@ -9730,7 +9857,7 @@ Soll der Test von vorn beginnen: `password-reminder-log-test.json` im Ordner `st
 
 ### Von Version 2 auf Version 3
 
-1. Installer holen und ausf\u00fchren, Office Script ersetzen (Schritt 1, erste Zeile jetzt `// VERSION 3`).
+1. Installer holen und ausf\u00fchren, Office Script ersetzen (Schritt 1, erste Zeile jetzt `// VERSION 4`).
 2. Die beiden Flows mit \u201e(test)\u201c unter **Meine Flows** l\u00f6schen, dann Schritt 2 wiederholen.
 3. `password-reminder-log-test.json` im Ordner `state` l\u00f6schen. Sonst gelten alle im letzten Test erinnerten Personen 7 Tage lang als erinnert, und die \u00dcbersicht zeigt bei ihnen nur *already reminded*.
 4. Schritt 3 wiederholen.
@@ -14384,7 +14511,7 @@ Whoever owns the flow's account could write stamps. Acceptable and documented fo
 6. Import into a **new** source (a new subfolder of `imports/`). Its stamp must appear too; if it does not, the trigger does not cover subfolders in your tenant (see *Second folder*).
 '''
 
-FILES['power-automate/office-scripts/read-export.ts'] = '''// VERSION 3 - Access Approvals: read export (Office Script)
+FILES['power-automate/office-scripts/read-export.ts'] = '''// VERSION 4 - Access Approvals: read export (Office Script)
 // mode "check":   says what is in this workbook, counts only (test flow).
 // mode "extract": the accounts (CyberArk) or the Access Admins (entitlements log) in this workbook.
 // mode "plan":    from the extracts of the newest files and the send log: which reminder mails go out now,
@@ -14399,7 +14526,8 @@ interface Account { key: string; safe: string; join: string; account: string; pl
 interface Holder { join: string; name: string; email: string; }
 interface ExportData { exportDay: string; accounts: Account[]; holders: Holder[]; withoutEmail?: Holder[]; }
 
-interface LogAccount { key: string; due: string; }
+/** safe and account since version 4: the tool (core/flowlog.js) finds the account of its own import by them. */
+interface LogAccount { key: string; due: string; safe?: string; account?: string; }
 interface LogEntry { to: string; cc: string; accounts: LogAccount[]; }
 interface MailLog { kind: string; entries: LogEntry[]; }
 interface Mail { to: string; cc: string; subject: string; html: string; log: MailLog; }
@@ -14727,7 +14855,7 @@ function gapMail(gaps: Gap[], to: string, test: boolean, settings: Settings): Ma
     if (!mine.length) continue;
     html += "<h3>" + part.title + " (" + mine.length + ")</h3><p>" + part.note + "</p>" + TABLE +
       "<tr>" + part.heads.map((h) => head(h)).join("") + head("") + "</tr>" +
-      mine.map((g) => "<tr>" + g.cells.map((c) => cell(c)).join("") + cell(g.isNew ? "new" : "") + "</tr>").join("") + "</table>";
+      mine.map((g) => "<tr>" + g.cells.map((c, i) => (i === 0 ? cell(c) : cellOneLine(c))).join("") + cell(g.isNew ? "new" : "") + "</tr>").join("") + "</table>";
   }
   return {
     to: test ? settings.testTo : to, cc: "",
@@ -14779,7 +14907,8 @@ function teamMail(group: Group, test: boolean, settings: Settings): Mail {
 function testMails(mails: Mail[], rows: Row[], files: string[], settings: Settings, lines: string[]): Mail[] {
   const entries: LogEntry[] = [];
   for (const mail of mails) for (const entry of mail.log.entries) entries.push(entry);
-  const table = rows.map((r) => "<tr>" + cell(r.item.account.account) + cell(r.item.account.safe) + cell(dueText(r.item)) +
+  const table = rows.map((r) => "<tr>" + cell(r.item.account.account) + cellOneLine(r.item.account.safe) +
+    cellOneLine(r.item.account.due === "" ? "no date" : r.item.account.due) + cellOneLine(daysLeftText(r.item)) +
     cell(r.admins.length ? r.admins.length + ": " + r.admins.join(", ") : "none") +
     cell((r.now.length ? r.now.map((e) => e === settings.team ? e + " (team)" : e).join(", ") : "nobody now") +
       (r.waiting.length ? "; already reminded: " + r.waiting.join(", ") : "")) + "</tr>").join("");
@@ -14790,7 +14919,7 @@ function testMails(mails: Mail[], rows: Row[], files: string[], settings: Settin
     subject: "[TEST] Password reminders: " + mails.length + " would go out now",
     html: "<p><b>Test: nobody else got a mail.</b> The test looks " + settings.leadDays + " days ahead.</p>" +
       "<p>Read: " + files.map((f) => escapeHtml(f)).join(", ") + "</p><p>" + lines.map((l) => escapeHtml(l)).join("<br>") + "</p>" +
-      (table === "" ? "" : TABLE + "<tr>" + ["Account", "Safe", "Due", "Access Admins", "Would go to now"].map((h) => head(h)).join("") + "</tr>" + table + "</table>") +
+      (table === "" ? "" : TABLE + "<tr>" + ["Account", "Safe", "Due", "Days left", "Access Admins", "Would go to now"].map((h) => head(h)).join("") + "</tr>" + table + "</table>") +
       (mails.length ? "<p>The next mails show what the recipients would see" + (gaps.length ? ": first the gap mail, then " : ": ") +
         "the first " + Math.min(reminders.length, TEST_SAMPLES) + " reminders.</p>" : ""),
     log: { kind: "test", entries: entries }
@@ -14800,7 +14929,7 @@ function testMails(mails: Mail[], rows: Row[], files: string[], settings: Settin
 }
 
 function logEntry(group: Group, cc: string): LogEntry {
-  return { to: group.email, cc: cc, accounts: group.items.map((i) => ({ key: i.account.key, due: i.account.due })) };
+  return { to: group.email, cc: cc, accounts: group.items.map((i) => ({ key: i.account.key, due: i.account.due, safe: i.account.safe, account: i.account.account })) };
 }
 
 // ------------------------------------------------------------------ mail pieces
@@ -14814,16 +14943,21 @@ function cell(value: string): string {
   return "<td style=\\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;vertical-align:top\\">" + escapeHtml(value) + "</td>";
 }
 
-function table(items: Due[]): string {
-  return TABLE + "<tr>" + ["Account", "Platform", "Safe", "Due", "Days left"].map((h) => head(h)).join("") + "</tr>" +
-    items.map((i) => "<tr>" + cell(i.account.account) + cell(i.account.platform) + cell(i.account.safe) +
-      cell(i.account.due === "" ? "no date" : i.account.due) +
-      cell(i.account.due === "" ? "" : i.daysLeft < 0 ? "overdue by " + count(-i.daysLeft, "day") : String(i.daysLeft)) + "</tr>").join("") + "</table>";
+/** A short value that must stay on one line: a date, a safe, a number. */
+function cellOneLine(value: string): string {
+  return "<td style=\\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;vertical-align:top;white-space:nowrap\\">" + escapeHtml(value) + "</td>";
 }
 
-function dueText(item: Due): string {
-  return item.account.due === "" ? "no date" : item.daysLeft < 0 ? "overdue by " + count(-item.daysLeft, "day") : "due " + item.account.due;
+function daysLeftText(item: Due): string {
+  return item.account.due === "" ? "" : item.daysLeft < 0 ? "overdue by " + count(-item.daysLeft, "day") : String(item.daysLeft);
 }
+
+function table(items: Due[]): string {
+  return TABLE + "<tr>" + ["Account", "Platform", "Safe", "Due", "Days left"].map((h) => head(h)).join("") + "</tr>" +
+    items.map((i) => "<tr>" + cell(i.account.account) + cell(i.account.platform) + cellOneLine(i.account.safe) +
+      cellOneLine(i.account.due === "" ? "no date" : i.account.due) + cellOneLine(daysLeftText(i)) + "</tr>").join("") + "</table>";
+}
+
 
 function wouldGo(to: string, cc: string): string {
   return "<p><b>Test.</b> Would go to: " + escapeHtml(to) + (cc === "" ? "" : ", copy: " + escapeHtml(cc)) + "</p>";

@@ -20,7 +20,7 @@ export const firstRunFor = (due, leadDays) => runOnOrAfter(addDays(due, -leadDay
 const rotated = (cur, r, due) => (r.lastRotated && cur.lastRotated ? r.lastRotated > cur.lastRotated : !!(due && cur.due && due > cur.due));
 
 // Map: item key -> cycles, oldest first. A cycle is one due date:
-// { due, lastRotated, firstSeenAt, rotatedOn, seenAt, reminders: [{ at, day, to, cc, kinds, byHand, by, note }], held: [day],
+// { due, lastRotated, firstSeenAt, rotatedOn, seenAt, reminders: [{ at, day, to, cc, kinds, byHand, by, note, test }], held: [day],
 //   escalations: [{ at, day, level, to, cc }], requests: [{ at, day, by, to, cc, note, status }] }.
 // `requests` are reminders asked for by hand that the flow has not reported as sent yet.
 // `rotatedOn` is the new last-rotation date (the import day when the export has none); `seenAt` the import that showed it.
@@ -68,7 +68,8 @@ export function rotationHistory(c, v) {
       // one weekly run can log several mails for an account (one per person): one reminder. A reminder by hand stands alone.
       const hand = r.kind === 'manual', id = hand ? r.requestEventId || r.eventId : null;
       let e = cy.reminders.find(x => x.day === day && (hand ? x.id === id : !x.byHand));
-      if (!e) { e = { at, day, to: [], cc: [], kinds: [], byHand: hand, id, by: asked ? asked.by : '', note: asked ? asked.note : '' }; cy.reminders.push(e); }
+      if (!e) { e = { at, day, to: [], cc: [], kinds: [], byHand: hand, id, by: asked ? asked.by : '', note: asked ? asked.note : '', test: r.test === true }; cy.reminders.push(e); }
+      if (r.test !== true) e.test = false;   // a test run of the export flows (shown on request only): nobody real got it
       merge(e);
       if (r.kind && !e.kinds.includes(r.kind)) e.kinds.push(r.kind);
     }

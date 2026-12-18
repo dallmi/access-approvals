@@ -180,7 +180,7 @@ class Live(unittest.TestCase):
     def test_log_holds_who_got_what_and_when(self):
         entry = run(Tenant(files())).log()[1]
         self.assertEqual(entry, {"kind": "reminder", "at": entry["at"], "entries": [{"to": "bob@example.org", "cc": TEAM,
-                         "accounts": [{"key": "SM-00345678-OZM/Wallet-Profile One", "due": "2027-01-10"}]}]})
+                         "accounts": [{"key": "SM-00345678-OZM/Wallet-Profile One", "due": "2027-01-10", "safe": "SM-00345678-OZM", "account": "Profile One"}]}]})
         self.assertTrue(entry["at"].startswith("2026-12-21T07:00:05"))
 
     def test_unreadable_log_sends_nothing(self):
@@ -225,7 +225,7 @@ class TestMode(unittest.TestCase):
         self.assertTrue(all(m["Subject"].startswith("[TEST] ") for m in t.mails))
         self.assertEqual(t.mails[0]["Subject"], "[TEST] Password reminders: 4 would go out now")
         self.assertEqual(len(t.mails), 5)
-        for name in ("2: ann@example.org, dan@example.org", "Later", "due 2027-01-27", TEAM + " (team)", "v.xlsx, r.xlsx", "Would go to now"):
+        for name in ("2: ann@example.org, dan@example.org", "Later", "2027-01-27", "Days left", TEAM + " (team)", "v.xlsx, r.xlsx", "Would go to now"):
             self.assertIn(name, t.mails[0]["Body"])
         self.assertIn("Would go to: ann@example.org, copy: " + TEAM, t.mails[1]["Body"])
         self.assertEqual(list(t.stored), ["/Shared Documents/Desk/state/password-reminder-log-test.json"])

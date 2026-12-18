@@ -1,4 +1,4 @@
-// VERSION 3 - Access Approvals: read export (Office Script)
+// VERSION 4 - Access Approvals: read export (Office Script)
 // mode "check":   says what is in this workbook, counts only (test flow).
 // mode "extract": the accounts (CyberArk) or the Access Admins (entitlements log) in this workbook.
 // mode "plan":    from the extracts of the newest files and the send log: which reminder mails go out now,
@@ -13,7 +13,8 @@ interface Account { key: string; safe: string; join: string; account: string; pl
 interface Holder { join: string; name: string; email: string; }
 interface ExportData { exportDay: string; accounts: Account[]; holders: Holder[]; withoutEmail?: Holder[]; }
 
-interface LogAccount { key: string; due: string; }
+/** safe and account since version 4: the tool (core/flowlog.js) finds the account of its own import by them. */
+interface LogAccount { key: string; due: string; safe?: string; account?: string; }
 interface LogEntry { to: string; cc: string; accounts: LogAccount[]; }
 interface MailLog { kind: string; entries: LogEntry[]; }
 interface Mail { to: string; cc: string; subject: string; html: string; log: MailLog; }
@@ -341,7 +342,7 @@ function gapMail(gaps: Gap[], to: string, test: boolean, settings: Settings): Ma
     if (!mine.length) continue;
     html += "<h3>" + part.title + " (" + mine.length + ")</h3><p>" + part.note + "</p>" + TABLE +
       "<tr>" + part.heads.map((h) => head(h)).join("") + head("") + "</tr>" +
-      mine.map((g) => "<tr>" + g.cells.map((c) => cell(c)).join("") + cell(g.isNew ? "new" : "") + "</tr>").join("") + "</table>";
+      mine.map((g) => "<tr>" + g.cells.map((c, i) => (i === 0 ? cell(c) : cellOneLine(c))).join("") + cell(g.isNew ? "new" : "") + "</tr>").join("") + "</table>";
   }
   return {
     to: test ? settings.testTo : to, cc: "",
@@ -393,7 +394,8 @@ function teamMail(group: Group, test: boolean, settings: Settings): Mail {
 function testMails(mails: Mail[], rows: Row[], files: string[], settings: Settings, lines: string[]): Mail[] {
   const entries: LogEntry[] = [];
   for (const mail of mails) for (const entry of mail.log.entries) entries.push(entry);
-  const table = rows.map((r) => "<tr>" + cell(r.item.account.account) + cell(r.item.account.safe) + cell(dueText(r.item)) +
+  const table = rows.map((r) => "<tr>" + cell(r.item.account.account) + cellOneLine(r.item.account.safe) +
+    cellOneLine(r.item.account.due === "" ? "no date" : r.item.account.due) + cellOneLine(daysLeftText(r.item)) +
     cell(r.admins.length ? r.admins.length + ": " + r.admins.join(", ") : "none") +
     cell((r.now.length ? r.now.map((e) => e === settings.team ? e + " (team)" : e).join(", ") : "nobody now") +
       (r.waiting.length ? "; already reminded: " + r.waiting.join(", ") : "")) + "</tr>").join("");
@@ -404,7 +406,7 @@ function testMails(mails: Mail[], rows: Row[], files: string[], settings: Settin
     subject: "[TEST] Password reminders: " + mails.length + " would go out now",
     html: "<p><b>Test: nobody else got a mail.</b> The test looks " + settings.leadDays + " days ahead.</p>" +
       "<p>Read: " + files.map((f) => escapeHtml(f)).join(", ") + "</p><p>" + lines.map((l) => escapeHtml(l)).join("<br>") + "</p>" +
-      (table === "" ? "" : TABLE + "<tr>" + ["Account", "Safe", "Due", "Access Admins", "Would go to now"].map((h) => head(h)).join("") + "</tr>" + table + "</table>") +
+      (table === "" ? "" : TABLE + "<tr>" + ["Account", "Safe", "Due", "Days left", "Access Admins", "Would go to now"].map((h) => head(h)).join("") + "</tr>" + table + "</table>") +
       (mails.length ? "<p>The next mails show what the recipients would see" + (gaps.length ? ": first the gap mail, then " : ": ") +
         "the first " + Math.min(reminders.length, TEST_SAMPLES) + " reminders.</p>" : ""),
     log: { kind: "test", entries: entries }
@@ -414,7 +416,7 @@ function testMails(mails: Mail[], rows: Row[], files: string[], settings: Settin
 }
 
 function logEntry(group: Group, cc: string): LogEntry {
-  return { to: group.email, cc: cc, accounts: group.items.map((i) => ({ key: i.account.key, due: i.account.due })) };
+  return { to: group.email, cc: cc, accounts: group.items.map((i) => ({ key: i.account.key, due: i.account.due, safe: i.account.safe, account: i.account.account })) };
 }
 
 // ------------------------------------------------------------------ mail pieces
@@ -428,16 +430,21 @@ function cell(value: string): string {
   return "<td style=\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;vertical-align:top\">" + escapeHtml(value) + "</td>";
 }
 
-function table(items: Due[]): string {
-  return TABLE + "<tr>" + ["Account", "Platform", "Safe", "Due", "Days left"].map((h) => head(h)).join("") + "</tr>" +
-    items.map((i) => "<tr>" + cell(i.account.account) + cell(i.account.platform) + cell(i.account.safe) +
-      cell(i.account.due === "" ? "no date" : i.account.due) +
-      cell(i.account.due === "" ? "" : i.daysLeft < 0 ? "overdue by " + count(-i.daysLeft, "day") : String(i.daysLeft)) + "</tr>").join("") + "</table>";
+/** A short value that must stay on one line: a date, a safe, a number. */
+function cellOneLine(value: string): string {
+  return "<td style=\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;vertical-align:top;white-space:nowrap\">" + escapeHtml(value) + "</td>";
 }
 
-function dueText(item: Due): string {
-  return item.account.due === "" ? "no date" : item.daysLeft < 0 ? "overdue by " + count(-item.daysLeft, "day") : "due " + item.account.due;
+function daysLeftText(item: Due): string {
+  return item.account.due === "" ? "" : item.daysLeft < 0 ? "overdue by " + count(-item.daysLeft, "day") : String(item.daysLeft);
 }
+
+function table(items: Due[]): string {
+  return TABLE + "<tr>" + ["Account", "Platform", "Safe", "Due", "Days left"].map((h) => head(h)).join("") + "</tr>" +
+    items.map((i) => "<tr>" + cell(i.account.account) + cell(i.account.platform) + cellOneLine(i.account.safe) +
+      cellOneLine(i.account.due === "" ? "no date" : i.account.due) + cellOneLine(daysLeftText(i)) + "</tr>").join("") + "</table>";
+}
+
 
 function wouldGo(to: string, cc: string): string {
   return "<p><b>Test.</b> Would go to: " + escapeHtml(to) + (cc === "" ? "" : ", copy: " + escapeHtml(cc)) + "</p>";

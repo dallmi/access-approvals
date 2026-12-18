@@ -24,13 +24,15 @@ Beide Flows rufen dieselbe Planung im Office Script auf. Was ein Lauf verschickt
 
 Erinnerungen können bis zu 13 Tage auseinanderliegen, wenn ein Export mitten in der Woche die letzte Erinnerung ausgelöst hat und danach kein neuer kommt. Danach gilt wieder der Montagstakt.
 
-**Noch nicht enthalten:** Das Tool zeigt diese Erinnerungen noch nicht an (Overview, Audit report). Der Nachweis ist vorerst das Versandprotokoll.
+**Im Tool (seit 18.12.2026):** Das Tool liest das Versandprotokoll im Ordnermodus und zeigt die Erinnerungen in der Übersicht, im Datensatz eines Kontos und im Audit Report. Voraussetzung: Im Tool ist derselbe CyberArk-Export importiert, den der Flow gelesen hat. Das Tool findet die Konten über Safe und Konto (Office Script ab Version 4); Konten, die es nicht findet, nennt **Set-up › Reminder flows from the exports folder**.
+
+**Testläufe im Tool ansehen:** **Set-up › Reminder flows from the exports folder › Show the test runs as if they were sent** anhaken. Das gilt nur in deinem Browser. Oben steht dann ein gelber Hinweis, und jede Test-Erinnerung trägt im Datensatz die Marke *test* mit „would have gone to …“. Abhaken blendet sie wieder aus.
 
 ## 1. Installer und Office Script aktualisieren (5 Minuten)
 
 1. `install_access_approvals.py` von GitHub kopieren (**Copy raw file**), über die alte Datei speichern, ausführen.
 2. Eine Excel-Datei im Export-Ordner im Browser öffnen → **Automatisieren** → **`Access Approvals read export`** → **Bearbeiten**.
-3. Den ganzen Code **ersetzen** durch den Inhalt von `power-automate\office-scripts\read-export.ts` (erste Zeile: `// VERSION 3`). **Kein neues Skript anlegen und nicht umbenennen**, sonst findet der Flow es nicht.
+3. Den ganzen Code **ersetzen** durch den Inhalt von `power-automate\office-scripts\read-export.ts` (erste Zeile: `// VERSION 4`). **Kein neues Skript anlegen und nicht umbenennen**, sonst findet der Flow es nicht.
 4. **Skript speichern** → **Ausführen**. Fragt Excel nach Werten, nichts ändern und bestätigen. Es darf kein Fehler erscheinen. Danach die Datei schließen.
 
 ## 2. Flows im Testmodus erzeugen (5 Minuten)
@@ -58,7 +60,7 @@ Soll der Test von vorn beginnen: `password-reminder-log-test.json` im Ordner `st
 
 ### Von Version 2 auf Version 3
 
-1. Installer holen und ausführen, Office Script ersetzen (Schritt 1, erste Zeile jetzt `// VERSION 3`).
+1. Installer holen und ausführen, Office Script ersetzen (Schritt 1, erste Zeile jetzt `// VERSION 4`).
 2. Die beiden Flows mit „(test)“ unter **Meine Flows** löschen, dann Schritt 2 wiederholen.
 3. `password-reminder-log-test.json` im Ordner `state` löschen. Sonst gelten alle im letzten Test erinnerten Personen 7 Tage lang als erinnert, und die Übersicht zeigt bei ihnen nur *already reminded*.
 4. Schritt 3 wiederholen.
