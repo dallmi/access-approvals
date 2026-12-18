@@ -15034,6 +15034,510 @@ const STEP_MAILS = {
 };
 '''
 
+FILES['power-automate/flow-guide/index.html'] = '''<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Password reminders: how it works</title>
+<style>
+  :root {
+    --white: #FFFFFF; --black: #000000; --primary: #E60000;
+    --grey-1: #CCCABC; --grey-2: #B8B3A2; --grey-3: #8E8D83; --grey-4: #7A7870; --grey-5: #5A5D5C; --grey-6: #404040;
+    --bordeaux-1: #BD000C; --surface: #ECEBE4; --surface-alt: #F5F0E1;
+    --font: "Frutiger 45 Light", "Frutiger", "Helvetica Neue", Arial, "Segoe UI", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --w: 1040px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 96px; }
+  body { margin: 0; font-family: var(--font); font-size: 14px; line-height: 1.5; color: var(--black); background: var(--white); }
+  a { color: inherit; }
+  code { font-family: var(--mono); font-size: 12px; background: var(--surface); padding: 0 4px; }
+  .wrap { max-width: var(--w); margin: 0 auto; padding: 0 40px; }
+
+  /* ---------- header + tabs ---------- */
+  .top { position: sticky; top: 0; z-index: 10; background: var(--white); border-bottom: 1px solid var(--surface); }
+  .brand { padding-top: 18px; font-size: 13px; }
+  .brand b { font-weight: 600; margin-right: 10px; }
+  .brand span { color: var(--grey-4); }
+  nav.tabs { display: flex; gap: 22px; padding: 10px 0 0; overflow-x: auto; }
+  nav.tabs a { text-decoration: none; font-size: 12px; color: var(--grey-4); padding: 4px 0 10px; border-bottom: 2px solid transparent; white-space: nowrap; }
+  nav.tabs a:hover { color: var(--black); }
+  nav.tabs a.on { color: var(--primary); border-bottom-color: var(--primary); }
+
+  /* ---------- type ---------- */
+  .eyebrow { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--primary); margin: 0 0 6px; }
+  h1 { font-size: 40px; font-weight: 300; line-height: 1.12; margin: 0 0 16px; max-width: 760px; color: var(--grey-6); }
+  h2 { font-size: 28px; font-weight: 300; line-height: 1.2; margin: 0 0 6px; }
+  h3 { font-size: 15px; font-weight: 600; margin: 0 0 6px; }
+  .lead { color: var(--grey-5); max-width: 640px; margin: 0 0 24px; font-size: 15px; }
+  .sub { color: var(--grey-4); max-width: 640px; margin: 0 0 24px; }
+  section { padding: 56px 0; }
+  section.band { background: var(--surface); }
+  section.alt { background: #F7F6F2; }
+
+  /* ---------- hero equation ---------- */
+  .equation { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr auto 1.15fr; align-items: stretch; gap: 0; margin-top: 30px; }
+  .eq { padding: 14px 16px; }
+  .eq b { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+  .eq p { margin: 0; font-size: 12px; color: var(--grey-5); }
+  .op { color: var(--primary); font-size: 20px; display: grid; place-items: center; padding: 0 6px; }
+  .eq.result { background: var(--surface); }
+
+  /* ---------- three columns ---------- */
+  .cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; margin-top: 26px; }
+  .col { border-top: 1px solid var(--grey-5); padding-top: 22px; }
+  .col p { margin: 8px 0; font-size: 13px; color: var(--grey-6); }
+  .col .eyebrow, .stepdetail .eyebrow { color: var(--primary); font-size: 10px; margin: 0 0 6px; }
+  .col ul { margin: 8px 0; padding-left: 18px; font-size: 13px; }
+  .col li { margin: 3px 0; }
+
+  /* ---------- steps strip ---------- */
+  .strip { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; margin-top: 8px; }
+  .step { display: flex; flex-direction: column; justify-content: flex-start; background: var(--surface); border: 0; border-top: 3px solid transparent; padding: 14px 12px 16px; text-align: left; cursor: pointer; font-family: var(--font); color: var(--black); }
+  .step:hover { background: #E3E2D9; }
+  .step.on { border-top-color: var(--primary); background: var(--white); }
+  .step .no { color: var(--primary); font-size: 11px; font-weight: 600; }
+  .step b { display: block; font-size: 14px; font-weight: 600; margin: 4px 0; line-height: 1.25; }
+  .step span { font-size: 12px; color: var(--grey-5); line-height: 1.35; display: block; }
+  .stepdetail { background: var(--white); padding: 22px 24px; display: grid; grid-template-columns: 1.4fr 1fr; gap: 32px; }
+  .stepdetail ul { margin: 6px 0; padding-left: 18px; }
+  .stepdetail li { margin: 4px 0; }
+  .boxlinks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .boxlink { font-family: var(--font); font-size: 12px; border: 1px solid var(--grey-3); background: var(--white); padding: 3px 8px; cursor: pointer; }
+  .boxlink:hover { border-color: var(--black); }
+  .boxlink::after { content: " \u2192"; color: var(--primary); }
+  .quote { border-left: 2px solid var(--grey-3); padding-left: 12px; color: var(--grey-5); font-size: 12px; margin-top: 14px; }
+
+  /* ---------- callouts ---------- */
+  .callout { display: grid; grid-template-columns: 140px 1fr; gap: 20px; background: var(--surface); border-left: 3px solid var(--primary); padding: 16px 20px; margin: 22px 0; align-items: start; }
+  .callout .k { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--primary); font-weight: 600; padding-top: 2px; }
+  .callout p { margin: 0; }
+  .big { display: grid; grid-template-columns: 60px 1fr; gap: 16px; background: var(--surface); border-left: 3px solid var(--primary); padding: 16px 20px; margin: 22px 0; align-items: center; }
+  .big .n { font-size: 40px; font-weight: 300; color: var(--primary); line-height: 1; }
+
+  /* ---------- sequence ---------- */
+  .seq { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; margin: 20px 0 8px; }
+  .seq div { padding: 4px 18px 4px 0; position: relative; font-size: 12px; color: var(--grey-5); }
+  .seq div b { display: block; color: var(--black); font-size: 13px; font-weight: 600; margin-bottom: 2px; }
+  .seq div:not(:last-child)::after { content: "\u2192"; position: absolute; right: 2px; top: 18px; color: var(--primary); }
+
+  /* ---------- flows embed ---------- */
+  .viewswitch { display: flex; gap: 0; margin: 4px 0 14px; }
+  .viewswitch button { font-family: var(--font); font-size: 13px; padding: 6px 14px; border: 1px solid var(--black); background: var(--white); cursor: pointer; }
+  .viewswitch button + button { border-left: 0; }
+  .viewswitch button.on { background: var(--black); color: var(--white); }
+  .viewswitch a { margin-left: auto; font-size: 12px; color: var(--grey-4); align-self: center; }
+  .framewrap { max-width: 1480px; }
+  .frame { border: 1px solid var(--grey-1); height: 860px; background: var(--white); }
+  .frame iframe { width: 100%; height: 100%; border: 0; display: block; }
+  .twoflows { display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: 2px; margin: 8px 0 26px; }
+  .twoflows div { background: var(--white); padding: 14px 16px; font-size: 12px; color: var(--grey-5); }
+  .twoflows div b { display: block; color: var(--black); font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+  .twoflows .shared { background: var(--surface-alt); }
+
+  /* ---------- picker + details (mails, files) ---------- */
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 10px; align-items: start; }
+  .details { border-top: 2px solid var(--primary); padding-top: 14px; position: sticky; top: 110px; }
+  .details .k { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--primary); }
+  .details h3 { font-size: 16px; margin: 4px 0 8px; }
+  .details p { margin: 6px 0; font-size: 13px; }
+  .details dl { display: grid; grid-template-columns: 110px 1fr; gap: 4px 12px; font-size: 13px; margin: 10px 0; }
+  .details dt { color: var(--grey-4); }
+  .details dd { margin: 0; }
+  .mailcards { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
+  .mailcard { text-align: left; background: var(--surface); border: 0; border-top: 3px solid transparent; padding: 12px 14px; cursor: pointer; font-family: var(--font); color: var(--black); }
+  .mailcard:hover { background: #E3E2D9; }
+  .mailcard.on { background: var(--white); border-top-color: var(--primary); outline: 1px solid var(--surface); }
+  .mailcard b { display: block; font-size: 13px; font-weight: 600; }
+  .mailcard span { display: block; font-size: 12px; color: var(--grey-5); margin-top: 3px; }
+  .mailcard i { font-style: normal; font-size: 11px; color: var(--grey-4); display: block; margin-top: 6px; }
+  .mailframe { border: 1px solid var(--grey-1); margin-top: 10px; background: var(--white); }
+  .mailframe .bd th { white-space: nowrap; overflow-wrap: normal; }
+  #mails .split { grid-template-columns: 1fr 1.45fr; }
+  .mailframe .hd { padding: 10px 14px; border-bottom: 1px solid var(--grey-1); font-size: 12px; color: var(--grey-5); }
+  .mailframe .hd b { display: block; font-size: 15px; color: var(--black); font-weight: 400; margin-bottom: 2px; }
+  .mailframe .bd { padding: 4px 14px 12px; font-family: Aptos, Calibri, "Segoe UI", Arial, sans-serif; font-size: 13.5px; overflow-x: auto; }
+  .mailframe .bd td, .mailframe .bd th { font-size: 12.5px; overflow-wrap: anywhere; }
+  .mailcards { align-content: start; }
+  .mailframe .bd h3 { font-size: 14px; margin: 12px 0 2px; }
+
+  /* ---------- rules table ---------- */
+  table.rules { width: 100%; border-collapse: collapse; margin-top: 16px; font-size: 13px; }
+  table.rules th { text-align: left; font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--black); padding: 6px 10px 6px 0; }
+  table.rules td { border-bottom: 1px solid var(--grey-1); padding: 8px 10px 8px 0; vertical-align: top; }
+  table.rules td:first-child { font-weight: 600; width: 220px; }
+  table.rules td.v { white-space: nowrap; width: 140px; }
+
+  /* ---------- file tree ---------- */
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; font-size: 12px; color: var(--grey-5); margin: 6px 0 4px; }
+  .badge { display: inline-block; font-size: 9px; letter-spacing: .08em; text-transform: uppercase; padding: 3px 7px; border: 1px solid var(--black); font-weight: 600; white-space: nowrap; }
+  .badge.upload { background: var(--black); color: var(--white); }
+  .badge.flow { border-color: var(--primary); color: var(--primary); }
+  .badge.gen { border-color: var(--grey-3); color: var(--grey-5); }
+  .badge.source { background: var(--surface); border-color: var(--surface); color: var(--grey-6); }
+  .filter { margin-left: auto; font-size: 12px; display: flex; gap: 6px; align-items: center; }
+  .tree { border: 1px solid var(--grey-1); padding: 10px 0; font-family: var(--mono); font-size: 12px; }
+  .node { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 14px; background: none; border: 0; text-align: left; cursor: pointer; font-family: var(--mono); font-size: 12px; color: var(--black); }
+  .node:hover { background: var(--surface); }
+  .node.on { background: var(--surface-alt); }
+  .node .nm { flex: 1; white-space: pre; }
+  .node.dir .nm { font-weight: 600; }
+  .node.dim { opacity: .3; }
+
+  /* ---------- go live ---------- */
+  .checklist { counter-reset: c; list-style: none; padding: 0; margin: 16px 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 14px 40px; }
+  .checklist li { display: grid; grid-template-columns: 26px 1fr; gap: 12px; font-size: 13px; }
+  .checklist li::before { counter-increment: c; content: counter(c); background: var(--black); color: var(--white); font-size: 12px; display: grid; place-items: center; height: 24px; }
+  .checklist b { font-weight: 600; }
+  footer { padding: 28px 0 60px; color: var(--grey-4); font-size: 11px; border-top: 1px solid var(--surface); }
+
+  @media (max-width: 900px) {
+    .wrap { padding: 0 20px; }
+    .equation, .cols, .strip, .seq, .split, .twoflows, .mailcards, .checklist, .stepdetail { grid-template-columns: 1fr; }
+    .op { padding: 4px 0; justify-content: start; }
+    .details { position: static; }
+    h1 { font-size: 30px; }
+  }
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="wrap">
+    <div class="brand"><b>Approval Desk</b><span>Password reminders for social media accounts \u00b7 how it works \u00b7 as of 18.12.2026</span></div>
+    <nav class="tabs" id="tabs">
+      <a href="#overview">Overview</a><a href="#why">Why this works</a><a href="#workflow">Workflow</a><a href="#flows">The flows</a>
+      <a href="#mails">Mails</a><a href="#rules">Rules</a><a href="#files">Files</a><a href="#trouble">When it goes wrong</a><a href="#golive">Go live</a>
+    </nav>
+  </div>
+</div>
+
+<!-- ============================================================ overview -->
+<section id="overview">
+  <div class="wrap">
+    <p class="eyebrow">Approval Desk \u00b7 password reminders</p>
+    <h1>From two Excel exports to the right reminder in the right inbox, every week.</h1>
+    <p class="lead">Every social media account in CyberArk needs a new password every 180 days. Two Power Automate flows read the exports the team uploads, find who is responsible for each account and remind exactly those people, in time and never twice in a week. Nobody has to keep a list.</p>
+    <div class="equation">
+      <div class="eq"><b>CyberArk export</b><p>Every social media account with its safe and the date the password is due.</p></div>
+      <div class="op">+</div>
+      <div class="eq"><b>Entitlements log</b><p>Who holds the <code>_PWADM</code> right of each safe today: the Access Admins.</p></div>
+      <div class="op">+</div>
+      <div class="eq"><b>Send log</b><p>Who was reminded of which account and due date, and when.</p></div>
+      <div class="op">=</div>
+      <div class="eq result"><b>One mail per Access Admin</b><p>All their accounts due within 30 days or overdue, team mailbox in copy. Repeated weekly until CyberArk shows the change.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ why -->
+<section id="why" class="band">
+  <div class="wrap">
+    <h2>Why this works</h2>
+    <p class="sub">The three things that make reminder mails fail, and what the flows do about each.</p>
+    <div class="cols">
+      <div class="col"><p class="eyebrow">Problem 1</p><h3>Nobody watches the date</h3>
+        <p>Dozens of accounts, each on its own 180-day clock. The date is in CyberArk, the people are in another system, and the two never meet.</p>
+        <p><b>Fix:</b> the flows join both exports on the safe (<code>SM-00012345-OZM</code> \u2194 <code>00012345_PWADM</code>) and write one mail per person with all their accounts.</p></div>
+      <div class="col"><p class="eyebrow">Problem 2</p><h3>The exports can be wrong</h3>
+        <p>The reporting tool cuts large exports and only says so in a note. An old file or a wrong filter looks just like a good one.</p>
+        <p><b>Fix:</b> trust checks before any mail. If an export is missing, incomplete, older than 14 days or finds too few Access Admins, nothing goes out and the team gets a mail saying why.</p></div>
+      <div class="col"><p class="eyebrow">Problem 3</p><h3>Too many mails, or the same one twice</h3>
+        <p>Two triggers, retries after errors, several admins per account: easy to spam people until they stop reading.</p>
+        <p><b>Fix:</b> a send log. The same person hears about the same account and due date at most once in 7 days. Only mails that really went out are logged, so a failed one is sent next time.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ workflow -->
+<section id="workflow" class="alt">
+  <div class="wrap">
+    <h2>The workflow</h2>
+    <p class="sub">Six steps from upload to the record in the tool. <b>Click a step</b> for what happens and the boxes behind it in the flow.</p>
+    <div class="strip" id="strip"></div>
+    <div class="stepdetail" id="stepdetail"></div>
+    <div class="quote">Steps 3 to 6 run in both flows the same way. They differ only in what starts them (step 2).</div>
+  </div>
+</section>
+
+<!-- ============================================================ flows -->
+<section id="flows">
+  <div class="wrap">
+    <p class="eyebrow">Inside the flows</p>
+    <h2>Every step, box by box</h2>
+    <p class="sub">The flow exactly as it is built, with the Office Script that does the reading and planning. <b>Click a box</b> to see what goes in, what happens and what is handed on.</p>
+    <div class="twoflows">
+      <div><b>On new export</b>A file lands in the exports folder. The flow waits 5 minutes for the second file, then runs.</div>
+      <div><b>On Mondays</b>Every Monday at 08:00 Swiss time, also without a new export. Shown below.</div>
+      <div class="shared"><b>Shared</b>The same steps, the same Office Script, the same send log. What one flow sent, the other does not send again.</div>
+    </div>
+    <div class="viewswitch">
+      <button data-src="password-reminders.html" class="on">Classic view</button>
+      <button data-src="password-reminders-designer.html">Designer view with code and example mails</button>
+      <a id="openfull" href="password-reminders.html" target="_blank">Open on its own page \u2197</a>
+    </div>
+  </div>
+  <div class="wrap framewrap">
+    <div class="frame"><iframe id="flowframe" title="Interactive flow" src="password-reminders.html?embed=1"></iframe></div>
+  </div>
+</section>
+
+<!-- ============================================================ mails -->
+<section id="mails" class="band">
+  <div class="wrap">
+    <h2>What arrives in whose inbox</h2>
+    <p class="sub">Six kinds of mail. <b>Pick one</b> to see who gets it, when, and what it looks like. People and accounts in the examples are made up.</p>
+    <div class="split">
+      <div class="mailcards" id="mailcards"></div>
+      <div class="details" id="maildetail"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ rules -->
+<section id="rules">
+  <div class="wrap">
+    <h2>The rules in one place</h2>
+    <p class="sub">All of them live in the step <i>Settings</i> of the flow and in the Office Script. Test and live differ only where shown.</p>
+    <table class="rules">
+      <tr><th>Rule</th><th>Value</th><th>In detail</th></tr>
+      <tr><td>When does a reminder start?</td><td class="v">30 days ahead<br><span style="color:var(--grey-4)">test: 60</span></td><td>An account is included when its password is due within 30 days, overdue, or has no due date (then the team is told).</td></tr>
+      <tr><td>How often?</td><td class="v">once per 7 days</td><td>Per person, account and due date. A new due date in CyberArk (password changed) ends the reminders for it.</td></tr>
+      <tr><td>Who is an Access Admin?</td><td class="v">newest row counts</td><td>Per person and <code>_PWADM</code> right only the newest row of the entitlements log (<code>UpdateDate</code>). It must be <i>Active</i>, valid today and have an e-mail address.</td></tr>
+      <tr><td>How are the exports joined?</td><td class="v">by safe</td><td><code>SAFE</code> without <code>SM-</code> and without the last ending = <code>AccessRightName</code> without <code>_PWADM</code>.</td></tr>
+      <tr><td>Which files are read?</td><td class="v">6 newest .xlsx</td><td>Of those, the newest CyberArk export and the newest entitlements log. File names do not matter.</td></tr>
+      <tr><td>When is nothing sent?</td><td class="v">on hold</td><td>An export is missing, older than 14 days, incomplete or unreadable, a newer file could not be read, or fewer than half of the accounts find an Access Admin. The team gets one mail with the reason.</td></tr>
+      <tr><td>No Access Admin, no due date</td><td class="v">to the team</td><td>The team mailbox gets these accounts. Gaps in the data also go to one fixed address: at once when new, otherwise weekly.</td></tr>
+      <tr><td>When do the flows run?</td><td class="v">Mon 08:00 + upload</td><td>Reminders can be up to 13 days apart when a mid-week export triggered the last one and no new export follows.</td></tr>
+      <tr><td>Test mode</td><td class="v">all to the tester</td><td>Separate send log, <i>[TEST]</i> in the subject, one overview per run plus up to 5 sample mails. Nobody else gets a mail.</td></tr>
+    </table>
+  </div>
+</section>
+
+<!-- ============================================================ files -->
+<section id="files" class="alt">
+  <div class="wrap">
+    <h2>What lives where, and who touches it</h2>
+    <p class="sub">Four places: the SharePoint folders, Excel Online, Power Automate and the installation folder. <b>Click an item</b> for details, or show only what the social media team touches.</p>
+    <div class="legend">
+      <span><span class="badge upload">Upload</span> the team puts it there</span>
+      <span><span class="badge flow">Flow writes</span> written by the flows, never by hand</span>
+      <span><span class="badge gen">Generated</span> made or copied from a source, replaced on update</span>
+      <span><span class="badge source">Source</span> where changes are made</span>
+      <label class="filter"><input type="checkbox" id="onlyteam"> Only what the social media team touches</label>
+    </div>
+    <div class="split">
+      <div class="tree" id="tree"></div>
+      <div class="details" id="filedetail"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ trouble -->
+<section id="trouble">
+  <div class="wrap">
+    <h2>When it goes wrong, it stops before it sends.</h2>
+    <p class="sub">A red run is not a disaster: every check sits <i>before</i> the first mail, and the send log only holds what really went out. Fix the cause, the next run catches up.</p>
+    <div class="big"><span class="n">4</span><p><b>Four red codes and one on-hold mail</b> cover every failure. Each code says where it stopped and whether anything was sent. Only <code>LogNotWritten</code> needs action before the next run.</p></div>
+    <div class="seq">
+      <div><b>1 \u00b7 Open the run</b>Power Automate \u203a My flows \u203a the flow \u203a run history.</div>
+      <div><b>2 \u00b7 Find the red step</b>The first red box is the cause; the rest is follow-up.</div>
+      <div><b>3 \u00b7 Read the code</b>Error code of the run, or the reason in the on-hold mail.</div>
+      <div><b>4 \u00b7 Fix the cause</b>Upload, close the file, update the script.</div>
+      <div><b>5 \u00b7 Run again</b>Or wait for Monday. Missing mails are planned again.</div>
+    </div>
+    <div class="cols">
+      <div class="col"><p class="eyebrow">Red step</p><h3>Read file or Plan</h3>
+        <ul><li>The Office Script is not the current version: first line must be <code>// VERSION 4</code></li><li>A file is still open in Excel</li><li>The script was renamed or created anew: the flow finds it only as <i>Access Approvals read export</i></li></ul></div>
+      <div class="col"><p class="eyebrow">Error codes</p><h3>What the run says</h3>
+        <ul><li><code>NoExport</code>: no readable <code>.xlsx</code> in the folder</li><li><code>LogUnreadable</code>: send log not readable, nothing was sent</li><li><code>NotAllSent</code>: some mails failed; the next run sends exactly those</li><li><code>LogNotWritten</code>: mails went out but are not logged. <b>Report before the next run</b>, or they go out again</li></ul></div>
+      <div class="col"><p class="eyebrow">Mail \u201creminders on hold\u201d</p><h3>The data is not usable</h3>
+        <ul><li>An export is missing or older than 14 days</li><li>The export says rows were left out: filter and export again</li><li>A newer file could not be read</li><li>Fewer than half of the accounts have an Access Admin: check the filter of the entitlements report</li></ul></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ go live -->
+<section id="golive" class="band">
+  <div class="wrap">
+    <p class="eyebrow">From test to live</p>
+    <h2>Six steps, in this order</h2>
+    <p class="sub">Step-by-step instructions with every click are in <code>power-automate/ERINNERUNGEN-AUS-EXPORTEN.md</code>.</p>
+    <ol class="checklist">
+      <li><div><b>Update.</b> Run the new installer, replace the code of the Office Script in Excel (first line <code>// VERSION 4</code>), save and run it once.</div></li>
+      <li><div><b>Create the test flows.</b> <code>prepare_flows.py rotation-exports rotation-exports-monday</code>, paste both into the flow factory and run.</div></li>
+      <li><div><b>Test on Mondays.</b> Run it: overview, gap mail and up to 5 samples arrive. Check one or two accounts against the entitlements log. Run again: the overview says 0.</div></li>
+      <li><div><b>Test on new export.</b> Turn it on, upload an export under a new name. An overview arrives within 5 to 10 minutes.</div></li>
+      <li><div><b>Agree.</b> The social media team accepts text, recipients and copy; the Access Admins know these mails are coming.</div></li>
+      <li><div><b>Go live.</b> Turn off the test flows and the old weekly rotation reminder, then <code>prepare_flows.py \u2026 --live</code> and turn both flows on.</div></li>
+    </ol>
+    <div class="callout"><span class="k">Privacy</span><p>The run history of the flows and the send log hold names, e-mail addresses and account names. All owners of the flow see the history; everyone with access to the data folder sees the log.</p></div>
+    <div class="callout"><span class="k">Proof</span><p>The tool reads the send log in folder mode and shows each reminder in the overview, in the record of the account and in the audit report. It needs the same CyberArk export imported that the flow read.</p></div>
+  </div>
+</section>
+
+<footer><div class="wrap">Sources: <code>power-automate/definitions/rotation-exports*.json</code>, <code>power-automate/office-scripts/read-export.ts</code> (version 4), <code>power-automate/ERINNERUNGEN-AUS-EXPORTEN.md</code>. Examples use made-up people and accounts.</div></footer>
+
+<script src="content.js"></script>
+<script>
+/* ------------------------------------------------------------------ workflow steps */
+const STEPS = [
+  { t: "Upload the exports", s: "Team puts both exports in the folder. Any file name.",
+    what: ["The social media team exports the CyberArk report (accounts, safes, due dates) and the entitlements log (who holds which right).",
+           "Both go into the SharePoint exports folder as <code>.xlsx</code>. The name does not matter, the flows recognise the content.",
+           "Nothing else to do: no list to update, no button to press."],
+    who: "Social media team", boxes: [["List_files", "List files"], ["Xlsx", "Xlsx"]] },
+  { t: "A flow starts", s: "On a new file, or every Monday at 08:00.",
+    what: ["<b>On new export:</b> SharePoint reports the new file. The flow waits 5 minutes so the second export can arrive too.",
+           "<b>On Mondays:</b> runs at 08:00 even without a new export, so people who did nothing are reminded again.",
+           "Each run first fixes its settings (test or live, 30 days, 7 days, 14 days) and today's date."],
+    who: "Power Automate", boxes: [["Mondays_at_8", "Mondays at 8"], ["Settings", "Settings"], ["Today", "Today"]] },
+  { t: "Read every file", s: "The Office Script turns each export into clean data.",
+    what: ["The six newest Excel files are read one by one by the Office Script in Excel Online.",
+           "It recognises the export by its columns, skips the notes of the reporting tool and marks a cut export as incomplete.",
+           "CyberArk: social media accounts that are not deleted. Entitlements: the newest row per person and right, active, valid, with e-mail."],
+    who: "Office Script, extract mode", boxes: [["Each_file", "Each file"], ["Read_file", "Read file"], ["s_readVault", "readVault()"], ["s_readEntitlements", "readEntitlements()"]] },
+  { t: "Check and plan", s: "Trust checks, join, who gets what.",
+    what: ["Trust checks first: if the data cannot be trusted, only the on-hold mail is planned.",
+           "Join accounts and Access Admins on the safe, take what is due within 30 days or overdue.",
+           "Skip whoever was reminded of the same account and due date in the last 7 days (send log). Collect gaps in the data.",
+           "Result: the finished mails, each with the entry it will leave in the send log."],
+    who: "Office Script, plan mode", boxes: [["Plan", "Plan"], ["s_hold", "Trust check"], ["s_join", "Join"], ["s_select", "Who gets what"], ["s_gaps", "Gaps in the data"]] },
+  { t: "Send", s: "One mail per Access Admin, team in copy.",
+    what: ["Mails go out one by one through Outlook, from the shared mailbox if one is set up.",
+           "Every Access Admin gets one mail with all their accounts; accounts without an admin go to the team; gaps go to one fixed address.",
+           "In test mode everything goes to the tester, with a line saying who would have received it."],
+    who: "Outlook", boxes: [["Mails", "Mails"], ["Send_reminder", "Send reminder"], ["Keep_sent", "Keep sent"]] },
+  { t: "Record and show", s: "Send log updated, the tool shows each reminder.",
+    what: ["Only mails that went out are added to <code>state/password-reminder-log.json</code>. It is read again just before writing, so two runs cannot overwrite each other.",
+           "The run turns red if any mail failed; the next run sends exactly the missing ones.",
+           "The tool reads the same log and shows the reminders per account and in the audit report."],
+    who: "SharePoint, the tool", boxes: [["Something_sent", "Something sent"], ["Update_log", "Update log"], ["All_sent", "All sent"]] }
+];
+const strip = document.getElementById("strip"), stepdetail = document.getElementById("stepdetail");
+STEPS.forEach((st, i) => {
+  const b = document.createElement("button");
+  b.className = "step";
+  b.innerHTML = `<span class="no">0${i + 1}</span><b>${st.t}</b><span>${st.s}</span>`;
+  b.addEventListener("click", () => pickStep(i));
+  strip.appendChild(b);
+});
+function pickStep(i) {
+  const st = STEPS[i];
+  strip.querySelectorAll(".step").forEach((b, j) => b.classList.toggle("on", j === i));
+  stepdetail.innerHTML = `<div><p class="eyebrow">Step 0${i + 1} \u00b7 what happens</p><h3>${st.t}</h3><ul>${st.what.map((w) => `<li>${w}</li>`).join("")}</ul></div>
+    <div><p class="eyebrow">Who does it</p><p>${st.who}</p><p class="eyebrow" style="margin-top:16px">Boxes in the flow</p>
+    <div class="boxlinks">${st.boxes.map(([id, label]) => `<button class="boxlink" data-box="${id}">${label}</button>`).join("")}</div></div>`;
+  stepdetail.querySelectorAll("[data-box]").forEach((b) => b.addEventListener("click", () => openBox(b.dataset.box)));
+}
+pickStep(0);
+
+/* ------------------------------------------------------------------ embedded flows */
+const frame = document.getElementById("flowframe"), openfull = document.getElementById("openfull");
+let page = "password-reminders.html";
+function openBox(id) {
+  frame.src = `${page}?embed=1#${id}`;
+  openfull.href = `${page}#${id}`;
+  document.getElementById("flows").scrollIntoView();
+}
+document.querySelectorAll(".viewswitch button").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll(".viewswitch button").forEach((x) => x.classList.toggle("on", x === b));
+  const hash = (() => { try { return frame.contentWindow.location.hash; } catch (e) { return ""; } })();
+  page = b.dataset.src;
+  frame.src = `${page}?embed=1${hash}`;
+  openfull.href = page + hash;
+}));
+
+/* ------------------------------------------------------------------ mails */
+const MAILINFO = {
+  reminder: { title: "Reminder", short: "To each Access Admin, team in copy", when: "Account due within 30 days, at most once a week per account and due date",
+              to: "The Access Admin", cc: "Team mailbox", note: "One mail with all of the person's accounts, most urgent first." },
+  overdue: { title: "Reminder, overdue", short: "Same mail, subject starts with Overdue", when: "At least one of the person's accounts is past its due date",
+             to: "The Access Admin", cc: "Team mailbox", note: "Days left reads \u201coverdue by n days\u201d." },
+  team: { title: "No Access Admin or no due date", short: "Accounts nobody else can be reminded about", when: "Due account without an active Access Admin with e-mail, or without a due date",
+          to: "Team mailbox", cc: "\u2013", note: "Same 7-day rule as for people." },
+  gaps: { title: "Gaps in the data", short: "What stops reminders from reaching people", when: "At once when a gap is new, otherwise once a week while gaps remain",
+          to: "One fixed address", cc: "\u2013", note: "Accounts without admin or date, rights without a safe, admins without e-mail. New gaps are marked new." },
+  held: { title: "Reminders on hold", short: "Nothing went out, and why", when: "Every run while the exports cannot be trusted",
+          to: "Team mailbox", cc: "\u2013", note: "Instead of all reminders. Stops by itself once a good export is uploaded." },
+  overview: { title: "Test overview", short: "Test mode only: what would go out", when: "Every test run",
+              to: "The tester", cc: "\u2013", note: "One row per account: due, Access Admins, who would get a mail now. Followed by the gap mail and up to 5 samples." }
+};
+const mailcards = document.getElementById("mailcards"), maildetail = document.getElementById("maildetail");
+Object.entries(MAILINFO).forEach(([k, m]) => {
+  const b = document.createElement("button");
+  b.className = "mailcard";
+  b.dataset.k = k;
+  b.innerHTML = `<b>${m.title}</b><span>${m.short}</span><i>To: ${m.to}</i>`;
+  b.addEventListener("click", () => pickMail(k));
+  mailcards.appendChild(b);
+});
+function pickMail(k) {
+  const m = MAILINFO[k], x = MAILS[k];
+  mailcards.querySelectorAll(".mailcard").forEach((b) => b.classList.toggle("on", b.dataset.k === k));
+  maildetail.innerHTML = `<span class="k">Details</span><h3>${m.title}</h3>
+    <dl><dt>To</dt><dd>${m.to}</dd><dt>Copy</dt><dd>${m.cc}</dd><dt>When</dt><dd>${m.when}</dd></dl><p>${m.note}</p>
+    <div class="mailframe"><div class="hd"><b>${x.subject}</b>To ${x.to}${x.cc ? " \u00b7 Cc " + x.cc : ""}</div><div class="bd">${x.html}</div></div>`;
+}
+pickMail("reminder");
+
+/* ------------------------------------------------------------------ files */
+const FILES = [
+  { n: "Exports folder (SharePoint)/", d: 0, dir: true, info: { what: "The folder the team uploads to. The flow <i>on new export</i> watches it.", who: "Social media team uploads", reads: "Both flows, the six newest .xlsx", gone: "Run ends red with NoExport." } },
+  { n: "CyberArk export.xlsx", d: 1, b: "upload", team: true, info: { what: "Social media accounts with safe, platform and <code>RotationTargetDate</code>.", who: "Social media team, from the CyberArk report", reads: "Office Script, extract mode", gone: "Reminders on hold: no CyberArk export." } },
+  { n: "Entitlements log.xlsx", d: 1, b: "upload", team: true, info: { what: "Every <code>_PWADM</code> right with person, status, validity and e-mail.", who: "Social media team, from the entitlements report", reads: "Office Script, extract mode", gone: "Reminders on hold: no entitlements export." } },
+  { n: "Data folder (SharePoint)/", d: 0, dir: true, info: { what: "The data folder of the Approval Desk tool.", who: "Set up once", reads: "The flows and the tool" } },
+  { n: "state/", d: 1, dir: true, info: { what: "Files the flows keep between runs.", who: "The flows", reads: "The flows and the tool" } },
+  { n: "password-reminder-log.json", d: 2, b: "flow", info: { what: "The send log: every mail with time, recipient, copy, accounts and due dates.", who: "The flows, at the end of each run", reads: "Both flows (7-day rule), the tool (overview, account record, audit report)", gone: "Deleting it means everyone is reminded again at the next run. Never edit by hand." } },
+  { n: "password-reminder-log-test.json", d: 2, b: "flow", info: { what: "The send log of test mode, kept apart from the real one.", who: "The test flows", reads: "The test flows; the tool only if <i>Show the test runs</i> is ticked", gone: "Delete it to start a test from scratch." } },
+  { n: "Excel Online \u203a Automate/", d: 0, dir: true, info: { what: "Office Scripts belong to the person who saved them and run in Excel Online.", who: "Flow owner", reads: "Excel, when the flow runs a script" } },
+  { n: "Access Approvals read export", d: 1, b: "gen", info: { what: "The Office Script both flows call: <i>extract</i> per file, <i>plan</i> once per run.", who: "Copied by hand from <code>read-export.ts</code>; keep the name", reads: "Steps Read file and Plan", gone: "Red step Read file or Plan. A new or renamed script is not found." } },
+  { n: "Power Automate \u203a My flows/", d: 0, dir: true, info: { what: "The two flows, created from the definitions in the flow factory.", who: "Flow owner", reads: "\u2013" } },
+  { n: "Approval Desk - password reminders on new export", d: 1, b: "gen", info: { what: "Starts when a file lands in the exports folder.", who: "Generated by <code>prepare_flows.py</code>, pasted into the flow factory", reads: "\u2013", gone: "Replace by generating again; do not edit in the designer, the next update overwrites it." } },
+  { n: "Approval Desk - password reminders on Mondays", d: 1, b: "gen", info: { what: "Runs every Monday at 08:00.", who: "Generated by <code>prepare_flows.py</code>", reads: "\u2013", gone: "Same as above." } },
+  { n: "Installation folder/", d: 0, dir: true, info: { what: "What the installer puts on the machine.", who: "<code>install_access_approvals.py</code>", reads: "You, when updating" } },
+  { n: "power-automate/office-scripts/read-export.ts", d: 1, b: "source", info: { what: "The source of the Office Script, version in the first line.", who: "Development", reads: "You copy it into Excel", gone: "\u2013" } },
+  { n: "power-automate/definitions/rotation-exports*.json", d: 1, b: "source", info: { what: "The two flows as definitions with placeholders.", who: "Development", reads: "<code>prepare_flows.py</code>" } },
+  { n: "power-automate/scripts/prepare_flows.py", d: 1, b: "source", info: { what: "Fills in mailboxes, folders and test or live, and produces the flows to paste.", who: "You run it in the Anaconda Prompt", reads: "The definitions and your saved answers" } },
+  { n: "power-automate/ERINNERUNGEN-AUS-EXPORTEN.md", d: 1, b: "source", info: { what: "Step-by-step setup, test and go-live instructions.", who: "Development", reads: "You" } },
+  { n: "power-automate/flow-guide/", d: 1, b: "source", info: { what: "This documentation and the interactive flows.", who: "Development", reads: "You and the team" } }
+];
+const LABEL = { upload: "Upload", flow: "Flow writes", gen: "Generated", source: "Source" };
+const tree = document.getElementById("tree"), filedetail = document.getElementById("filedetail");
+FILES.forEach((f, i) => {
+  const b = document.createElement("button");
+  b.className = "node" + (f.dir ? " dir" : "");
+  b.dataset.i = i;
+  const indent = f.d ? "  ".repeat(f.d - 1) + "\u251c\u2500 " : "";
+  b.innerHTML = `<span class="nm">${indent}${f.dir ? "\u25be " : ""}${f.n}</span>${f.b ? `<span class="badge ${f.b}">${LABEL[f.b]}</span>` : ""}`;
+  b.addEventListener("click", () => pickFile(i));
+  tree.appendChild(b);
+});
+function pickFile(i) {
+  const f = FILES[i], x = f.info;
+  tree.querySelectorAll(".node").forEach((b) => b.classList.toggle("on", +b.dataset.i === i));
+  filedetail.innerHTML = `<span class="k">Details</span><h3>${f.n}</h3>${f.b ? `<span class="badge ${f.b}">${LABEL[f.b]}</span>` : ""}
+    <p>${x.what}</p><dl><dt>Who makes it</dt><dd>${x.who}</dd><dt>Who reads it</dt><dd>${x.reads}</dd>${x.gone ? `<dt>If it is missing</dt><dd>${x.gone}</dd>` : ""}</dl>`;
+}
+filedetail.innerHTML = `<span class="k">Details</span><h3>Pick an item on the left</h3><p>Each entry says what it is, who makes it, who reads it and what happens when it is missing.</p>`;
+document.getElementById("onlyteam").addEventListener("change", (e) => {
+  tree.querySelectorAll(".node").forEach((b) => b.classList.toggle("dim", e.target.checked && !FILES[+b.dataset.i].team && !FILES[+b.dataset.i].dir));
+});
+
+/* ------------------------------------------------------------------ tabs follow the scroll */
+const links = [...document.querySelectorAll("#tabs a")];
+const spy = new IntersectionObserver((entries) => {
+  entries.forEach((e) => {
+    if (e.isIntersecting) links.forEach((a) => a.classList.toggle("on", a.getAttribute("href") === "#" + e.target.id));
+  });
+}, { rootMargin: "-120px 0px -60% 0px" });
+document.querySelectorAll("section[id]").forEach((s) => spy.observe(s));
+</script>
+</body>
+</html>
+'''
+
 FILES['power-automate/flow-guide/password-reminders-designer.html'] = '''<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -15193,7 +15697,10 @@ FILES['power-automate/flow-guide/password-reminders-designer.html'] = '''<!DOCTY
   .mailbody td, .mailbody th { font-size: 13.5px; overflow-wrap: anywhere; }
   .mailnote { font-size: 12px; color: var(--text-2); margin-top: 10px; }
 
-  @media (max-width: 1100px) {
+  .embed .topbar { display: none; }
+  .embed .shell { height: calc(100vh - 44px); grid-template-columns: 1fr 420px; }
+  .embed .shell.wide { grid-template-columns: 1fr 580px; }
+  @media (max-width: 860px) {
     .shell { grid-template-columns: 1fr; height: auto; }
     .canvas { height: 70vh; }
     .stage { padding-left: 40px; padding-right: 40px; }
@@ -15202,6 +15709,7 @@ FILES['power-automate/flow-guide/password-reminders-designer.html'] = '''<!DOCTY
 </style>
 </head>
 <body>
+<script>if (new URLSearchParams(location.search).has("embed")) document.documentElement.classList.add("embed");</script>
 <div class="topbar">
   <span class="back" aria-hidden="true">\u2190</span>
   <span class="name">Approval Desk \u2013 password reminders on Mondays</span>
@@ -15509,7 +16017,10 @@ function select(id, push = true) {
   if (push) history.replaceState(null, "", "#" + id);
 
   const canvas = document.getElementById("canvas"), r = el.getBoundingClientRect(), cr = canvas.getBoundingClientRect();
-  if (r.top < cr.top + 20 || r.bottom > cr.bottom - 20 || r.left < cr.left || r.right > cr.right) el.scrollIntoView({ block: "center", inline: "center", behavior: "smooth" });
+  // scroll only the canvas, never the page around it when embedded
+  if (r.top < cr.top + 20 || r.bottom > cr.bottom - 20 || r.left < cr.left || r.right > cr.right)
+    canvas.scrollTo({ top: canvas.scrollTop + r.top - cr.top - cr.height / 2 + r.height / 2,
+                      left: canvas.scrollLeft + r.left - cr.left - cr.width / 2 + r.width / 2, behavior: "smooth" });
 }
 
 document.addEventListener("keydown", (e) => {
@@ -15521,6 +16032,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); select(order[Math.max(0, i - 1)]); }
 });
 
+window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (NODE[h]) select(h, false); });
 const start = (location.hash || "").slice(1);
 select(NODE[start] ? start : "Mondays_at_8", false);
 </script>
@@ -15640,6 +16152,8 @@ FILES['power-automate/flow-guide/password-reminders.html'] = '''<!DOCTYPE html>
   .btn:disabled { border-color: var(--grey-2); color: var(--grey-3); cursor: default; background: var(--white); }
   .kbd { font-size: 11px; color: var(--grey-4); margin-top: 8px; }
 
+  .embed header { display: none; }
+  .embed .data-strip { padding-top: 10px; padding-bottom: 10px; }
   @media (max-width: 980px) {
     main { grid-template-columns: 1fr; }
     .canvas { border-right: 0; border-bottom: 1px solid var(--grey-1); padding: 20px; }
@@ -15649,6 +16163,7 @@ FILES['power-automate/flow-guide/password-reminders.html'] = '''<!DOCTYPE html>
 </style>
 </head>
 <body>
+<script>if (new URLSearchParams(location.search).has("embed")) document.documentElement.classList.add("embed");</script>
 <header>
   <h1>Password reminders on Mondays</h1>
   <p class="subtitle">How the Power Automate flow <i>Approval Desk \u2013 password reminders on Mondays</i> turns the two exports in the SharePoint exports folder into reminder mails. Click any box to see what goes in, what happens there and what is handed to the next step. The second tab opens the Office Script, the core of the logic, in the same way.</p>
@@ -15805,7 +16320,8 @@ function select(id, push = true) {
   panel.scrollTop = 0;
   if (push) history.replaceState(null, "", "#" + id);
   const r = btn.getBoundingClientRect();
-  if (r.top < 0 || r.bottom > window.innerHeight) btn.scrollIntoView({ block: "center", behavior: "smooth" });
+  // scroll only this page, never the page around it when embedded
+  if (r.top < 0 || r.bottom > window.innerHeight) window.scrollTo({ top: window.scrollY + r.top - window.innerHeight / 2 + r.height / 2, behavior: "smooth" });
 }
 
 let lit = null;
@@ -15854,6 +16370,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); select(order[Math.max(0, i - 1)]); }
 });
 
+window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (NODE[h]) select(h, false); });
 const start = (location.hash || "").slice(1);
 select(NODE[start] ? start : "Mondays_at_8", false);
 </script>
