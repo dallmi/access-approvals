@@ -1,5 +1,5 @@
 // Shared content of the flow guide: the steps, their explanations and example mails.
-// Used by password-reminders.html and password-reminders-designer.html.
+// Used by index.html (overview) and password-reminders-designer.html (flows box by box).
 
 /* ------------------------------------------------------------------ data objects */
 const DATA = {

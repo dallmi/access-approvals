@@ -7716,7 +7716,7 @@ No. The flows apply fixed date and matching rules; they produce no estimates, fo
 | Data classification | [Section 2](#2-data-classification-and-privacy) |
 | Primary and backup owner | [Primary owner](#primary-owner), [Backup owner](#backup-owner) |
 | Operating instructions with error handling and recovery | `power-automate/flow-guide/index.html` (When it goes wrong, Go live); setup steps in `power-automate/ERINNERUNGEN-AUS-EXPORTEN.md` |
-| Step-by-step description of every flow action | `power-automate/flow-guide/password-reminders.html` |
+| Step-by-step description of every flow action | `power-automate/flow-guide/password-reminders-designer.html` (also embedded in the overview) |
 
 ### Standard Operating Procedure (short version)
 
@@ -14660,7 +14660,7 @@ const CODE = {
 '''
 
 FILES['power-automate/flow-guide/content.js'] = '''// Shared content of the flow guide: the steps, their explanations and example mails.
-// Used by password-reminders.html and password-reminders-designer.html.
+// Used by index.html (overview) and password-reminders-designer.html (flows box by box).
 
 /* ------------------------------------------------------------------ data objects */
 const DATA = {
@@ -15419,7 +15419,9 @@ FILES['power-automate/flow-guide/index.html'] = '''<!DOCTYPE html>
   .viewswitch button { font-family: var(--font); font-size: 13px; padding: 6px 14px; border: 1px solid var(--black); background: var(--white); cursor: pointer; }
   .viewswitch button + button { border-left: 0; }
   .viewswitch button.on { background: var(--black); color: var(--white); }
-  .viewswitch a { margin-left: auto; font-size: 12px; color: var(--grey-4); align-self: center; }
+  .viewswitch .hint { font-size: 12px; color: var(--grey-4); align-self: center; }
+  .viewswitch .fullscreen { margin-left: auto; font-size: 13px; padding: 6px 14px; border: 1px solid var(--black); text-decoration: none; color: var(--black); }
+  .viewswitch .fullscreen:hover { background: var(--black); color: var(--white); }
   .framewrap { max-width: 1480px; }
   .frame { border: 1px solid var(--grey-1); height: 860px; background: var(--white); }
   .frame iframe { width: 100%; height: 100%; border: 0; display: block; }
@@ -15564,13 +15566,12 @@ FILES['power-automate/flow-guide/index.html'] = '''<!DOCTYPE html>
       <div class="shared"><b>Shared</b>The same steps, the same Office Script, the same send log. What one flow sent, the other does not send again.</div>
     </div>
     <div class="viewswitch">
-      <button data-src="password-reminders.html" class="on">Classic view</button>
-      <button data-src="password-reminders-designer.html">Designer view with code and example mails</button>
-      <a id="openfull" href="password-reminders.html" target="_blank">Open on its own page \u2197</a>
+      <span class="hint">Tabs inside: <b>Flow</b> and <b>Office Script</b>. Per box: <b>About this step</b>, <b>Code view</b>, <b>Example mail</b>.</span>
+      <a id="openfull" class="fullscreen" href="password-reminders-designer.html" target="_blank">Full screen \u2197</a>
     </div>
   </div>
   <div class="wrap framewrap">
-    <div class="frame"><iframe id="flowframe" title="Interactive flow" src="password-reminders.html?embed=1"></iframe></div>
+    <div class="frame"><iframe id="flowframe" title="Interactive flow" src="password-reminders-designer.html?embed=1"></iframe></div>
   </div>
 </section>
 
@@ -15726,19 +15727,17 @@ pickStep(0);
 
 /* ------------------------------------------------------------------ embedded flows */
 const frame = document.getElementById("flowframe"), openfull = document.getElementById("openfull");
-let page = "password-reminders.html";
+const page = "password-reminders-designer.html";
 function openBox(id) {
   frame.src = `${page}?embed=1#${id}`;
   openfull.href = `${page}#${id}`;
   document.getElementById("flows").scrollIntoView();
 }
-document.querySelectorAll(".viewswitch button").forEach((b) => b.addEventListener("click", () => {
-  document.querySelectorAll(".viewswitch button").forEach((x) => x.classList.toggle("on", x === b));
-  const hash = (() => { try { return frame.contentWindow.location.hash; } catch (e) { return ""; } })();
-  page = b.dataset.src;
-  frame.src = `${page}?embed=1${hash}`;
-  openfull.href = page + hash;
-}));
+// the embedded flow says which box is open, so "Full screen" opens right there
+window.addEventListener("message", (e) => {
+  if (e.source === frame.contentWindow && e.data && e.data.flowGuideBox) openfull.href = `${page}#${e.data.flowGuideBox}`;
+});
+if (location.hash.startsWith("#box=")) openBox(location.hash.slice(5));
 
 /* ------------------------------------------------------------------ mails */
 const MAILINFO = {
@@ -16006,7 +16005,7 @@ FILES['power-automate/flow-guide/password-reminders-designer.html'] = '''<!DOCTY
   <span class="name">Approval Desk \u2013 password reminders on Mondays</span>
   <span class="pill">Flow guide \u00b7 as of 18.12.2026</span>
   <span class="spacer"></span>
-  <a href="password-reminders.html">Classic view</a>
+  <a href="index.html#flows" id="overview">\u2190 Overview</a>
 </div>
 <div class="cmdbar" id="cmdbar">
   <button class="vtab on" data-view="flow">Flow</button>
@@ -16306,6 +16305,8 @@ function select(id, push = true) {
   if (d.link) pane.querySelector("#jump").onclick = () => select(d.link[0]);
   paint();   // the new chips in the pane show the current highlight too
   if (push) history.replaceState(null, "", "#" + id);
+  if (window.parent !== window) window.parent.postMessage({ flowGuideBox: id }, "*");   // the overview keeps "Full screen" in step
+  document.getElementById("overview").href = "index.html#box=" + id;
 
   const canvas = document.getElementById("canvas"), r = el.getBoundingClientRect(), cr = canvas.getBoundingClientRect();
   // scroll only the canvas, never the page around it when embedded
@@ -16313,344 +16314,6 @@ function select(id, push = true) {
     canvas.scrollTo({ top: canvas.scrollTop + r.top - cr.top - cr.height / 2 + r.height / 2,
                       left: canvas.scrollLeft + r.left - cr.left - cr.width / 2 + r.width / 2, behavior: "smooth" });
 }
-
-document.addEventListener("keydown", (e) => {
-  if (e.target.tagName === "INPUT") return;
-  const cur = (location.hash || "").slice(1);
-  const order = ORDER.filter((x) => VIEW[x] === (VIEW[cur] || "flow"));
-  const i = Math.max(0, order.indexOf(cur));
-  if (e.key === "ArrowDown" || e.key === "j") { e.preventDefault(); select(order[Math.min(order.length - 1, i + 1)]); }
-  if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); select(order[Math.max(0, i - 1)]); }
-});
-
-window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (NODE[h]) select(h, false); });
-const start = (location.hash || "").slice(1);
-select(NODE[start] ? start : "Mondays_at_8", false);
-</script>
-</body>
-</html>
-'''
-
-FILES['power-automate/flow-guide/password-reminders.html'] = '''<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Password reminders on Mondays: how the flow works</title>
-<style>
-  :root {
-    --white: #FFFFFF; --black: #000000; --primary: #E60000;
-    --grey-1: #CCCABC; --grey-2: #B8B3A2; --grey-3: #8E8D83; --grey-4: #7A7870; --grey-5: #5A5D5C; --grey-6: #404040;
-    --bordeaux-1: #BD000C; --bordeaux-2: #8A000A;
-    --bronze-2: #946F29;
-    --surface: #ECEBE4; --surface-alt: #F5F0E1;
-    --font: "Frutiger 45 Light", "Frutiger", "Helvetica Neue", Arial, "Segoe UI", system-ui, sans-serif;
-    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; background: var(--white); color: var(--black); font-family: var(--font); font-size: 14px; line-height: 1.5; }
-  a { color: inherit; text-decoration: none; }
-  header { padding: 32px 40px 20px; border-bottom: 1px solid var(--grey-1); }
-  h1 { font-size: 40px; font-weight: 300; line-height: 1.1; margin: 0 0 8px; }
-  .subtitle { color: var(--grey-4); margin: 0; max-width: 980px; }
-  .meta { color: var(--grey-4); font-size: 11px; margin-top: 10px; }
-
-  .data-strip { padding: 16px 40px; border-bottom: 1px solid var(--grey-1); display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
-  .data-strip .label { font-weight: 600; margin-right: 6px; }
-  .data-strip .hint { color: var(--grey-4); font-size: 11px; width: 100%; }
-
-  .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--grey-3); border-radius: 2px; padding: 2px 8px; font-size: 12px; background: var(--white); cursor: pointer; font-family: var(--font); color: var(--black); }
-  .chip:hover { border-color: var(--black); }
-  .chip.on { background: var(--black); color: var(--white); border-color: var(--black); }
-  .chip .dot { width: 7px; height: 7px; background: var(--bronze-2); display: inline-block; }
-  .chip.on .dot { background: var(--white); }
-
-  main { display: grid; grid-template-columns: minmax(420px, 1fr) minmax(380px, 560px); gap: 0; align-items: start; }
-  .canvas { padding: 28px 24px 80px; border-right: 1px solid var(--grey-1); overflow-x: auto; }
-
-  /* ---------- flow ---------- */
-  .seq { display: flex; flex-direction: column; align-items: center; }
-  .seq > .item { display: flex; flex-direction: column; align-items: center; }
-  .seq > .item + .item::before { content: ""; width: 1px; height: 22px; background: var(--grey-3); display: block; }
-  .phase { width: 100%; max-width: 560px; display: flex; align-items: center; gap: 10px; color: var(--grey-4); font-size: 11px; margin: 18px 0 4px; }
-  .phase::after { content: ""; flex: 1; height: 1px; background: var(--grey-1); }
-  .phase b { color: var(--black); font-weight: 600; font-size: 12px; }
-  .seq > .phase + .item::before { display: none; }
-  .seq > .item + .phase { margin-top: 18px; }
-
-  .step { width: 260px; min-height: 40px; display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--white);
-          border: 1px solid var(--grey-3); border-left: 4px solid var(--grey-5); cursor: pointer; text-align: left; font-family: var(--font); font-size: 14px; color: var(--black); }
-  .step:hover { border-color: var(--black); }
-  .step:focus-visible { outline: 2px solid var(--black); outline-offset: 2px; }
-  .step .ico { width: 24px; height: 24px; flex: none; display: grid; place-items: center; font-size: 11px; font-weight: 600; color: var(--white); background: var(--grey-5); font-family: var(--mono); }
-  .step .name { flex: 1; }
-  .step .kind { font-size: 11px; color: var(--grey-4); }
-  .step.selected { background: var(--surface); border-color: var(--black); border-left-color: var(--primary); }
-  .step.touch { box-shadow: 0 0 0 3px var(--bronze-2); }
-  .step.stop { border-left-color: var(--bordeaux-1); }
-  .step.stop .ico { background: var(--bordeaux-1); }
-
-  .t-trigger .ico { background: var(--black); }
-  .t-sharepoint .ico { background: var(--grey-6); }
-  .t-excel .ico { background: var(--grey-6); }
-  .t-outlook .ico { background: var(--grey-6); }
-
-  .box { border: 1px solid var(--grey-3); padding: 0 16px 16px; background: var(--white); display: flex; flex-direction: column; align-items: center; min-width: 300px; }
-  .box > .step { margin-top: -1px; width: 260px; }
-  .box.loop > .step { background: var(--grey-6); color: var(--white); border-color: var(--grey-6); border-left-color: var(--grey-6); }
-  .box.loop > .step .kind { color: var(--grey-1); }
-  .box.loop > .step .ico { background: var(--white); color: var(--grey-6); }
-  .box.loop > .step.selected { border-left-color: var(--primary); background: var(--black); }
-  .box > .inner { margin-top: 16px; }
-  .branches { display: flex; gap: 16px; margin-top: 16px; align-items: stretch; }
-  .branch { flex: 1 1 auto; border-top: 1px solid var(--grey-3); padding-top: 10px; display: flex; flex-direction: column; align-items: center; min-width: 190px; }
-  .branch.is-empty { flex: 0 0 130px; min-width: 130px; }
-  .branch .blabel { font-size: 11px; color: var(--grey-4); margin-bottom: 10px; align-self: flex-start; }
-  .branch .empty { color: var(--grey-4); font-size: 12px; font-style: italic; border: 1px dashed var(--grey-2); padding: 8px 10px; width: 100%; text-align: left; }
-  .branch .step { width: 190px; }
-  .branch .box { min-width: 0; padding: 0 12px 12px; }
-  .branch .box > .step { width: 190px; }
-  #flow, #script { width: max-content; min-width: 100%; }
-  .tabs { display: flex; gap: 0; margin: 0 0 8px; border-bottom: 1px solid var(--grey-3); }
-  .tab { font-family: var(--font); font-size: 14px; padding: 8px 14px; background: var(--white); border: 0; border-bottom: 3px solid transparent; cursor: pointer; color: var(--grey-4); }
-  .tab.on { color: var(--black); border-bottom-color: var(--primary); }
-  .view-intro { color: var(--grey-4); font-size: 12px; max-width: 620px; margin: 8px 0 4px; }
-  [hidden] { display: none !important; }
-  .t-fn .ico { background: var(--bronze-2); }
-  .t-mail .ico { background: var(--grey-6); }
-
-  /* ---------- detail panel ---------- */
-  .panel { position: sticky; top: 0; max-height: 100vh; overflow-y: auto; padding: 28px 32px 60px; }
-  .panel .crumb { font-size: 11px; color: var(--grey-4); }
-  .panel h2 { font-size: 24px; font-weight: 300; margin: 4px 0 2px; }
-  .panel .tech { font-family: var(--mono); font-size: 12px; color: var(--grey-4); }
-  .panel .lead { margin: 14px 0 6px; }
-  .panel h3 { font-size: 14px; font-weight: 600; margin: 22px 0 6px; padding-top: 10px; border-top: 1px solid var(--grey-1); }
-  .panel h3 .tag { font-weight: 400; color: var(--grey-4); font-size: 11px; margin-left: 6px; }
-  .panel ul, .panel ol { margin: 6px 0; padding-left: 20px; }
-  .panel li { margin: 3px 0; }
-  .panel code { font-family: var(--mono); font-size: 12px; background: var(--surface); padding: 0 4px; }
-  .panel pre { font-family: var(--mono); font-size: 12px; background: var(--surface); padding: 10px 12px; overflow-x: auto; margin: 8px 0; line-height: 1.45; white-space: pre; }
-  .panel table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 13px; }
-  .panel th { text-align: left; font-weight: 600; font-size: 12px; border-bottom: 1px solid var(--black); padding: 4px 6px; }
-  .panel td { border-bottom: 1px solid var(--grey-1); padding: 4px 6px; vertical-align: top; }
-  .panel .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
-  .panel .note { background: var(--surface-alt); padding: 10px 12px; margin: 12px 0; }
-  .panel .warn { border-left: 3px solid var(--bordeaux-1); padding: 6px 12px; margin: 12px 0; background: var(--surface); }
-  .panel .nav { display: flex; gap: 8px; margin-top: 28px; }
-  .btn { font-family: var(--font); font-size: 13px; padding: 6px 12px; border: 1px solid var(--black); background: var(--white); color: var(--black); cursor: pointer; }
-  .btn:hover { background: var(--surface); }
-  .btn:disabled { border-color: var(--grey-2); color: var(--grey-3); cursor: default; background: var(--white); }
-  .kbd { font-size: 11px; color: var(--grey-4); margin-top: 8px; }
-
-  .embed header { display: none; }
-  .embed .data-strip { padding-top: 10px; padding-bottom: 10px; }
-  @media (max-width: 980px) {
-    main { grid-template-columns: 1fr; }
-    .canvas { border-right: 0; border-bottom: 1px solid var(--grey-1); padding: 20px; }
-    .panel { position: static; max-height: none; padding: 20px; }
-    header, .data-strip { padding-left: 20px; padding-right: 20px; }
-  }
-</style>
-</head>
-<body>
-<script>if (new URLSearchParams(location.search).has("embed")) document.documentElement.classList.add("embed");</script>
-<header>
-  <h1>Password reminders on Mondays</h1>
-  <p class="subtitle">How the Power Automate flow <i>Approval Desk \u2013 password reminders on Mondays</i> turns the two exports in the SharePoint exports folder into reminder mails. Click any box to see what goes in, what happens there and what is handed to the next step. The second tab opens the Office Script, the core of the logic, in the same way.</p>
-  <div class="meta"><a href="password-reminders-designer.html" style="color:var(--primary)">Designer view with code and example mails \u2192</a></div>
-  <div class="meta">Source: <code>power-automate/definitions/rotation-exports-monday.json</code> and <code>power-automate/office-scripts/read-export.ts</code> (version 4) \u00b7 as of 18.12.2026</div>
-</header>
-
-<div class="data-strip" id="dataStrip">
-  <span class="label">Data that travels through the flow</span>
-  <span class="hint">Click a data object to highlight every step that writes or reads it.</span>
-</div>
-
-<main>
-  <section class="canvas" aria-label="Flow diagram">
-    <div class="tabs" role="tablist">
-      <button class="tab on" data-view="flow" role="tab">The flow in Power Automate</button>
-      <button class="tab" data-view="script" role="tab">Inside the Office Script</button>
-    </div>
-    <p class="view-intro" data-intro="flow">The steps as they appear in the flow designer. The two Excel steps, <b>Read file</b> and <b>Plan</b>, call the Office Script: that is where the real work happens.</p>
-    <p class="view-intro" data-intro="script" hidden><code>read-export.ts</code> runs inside Excel Online. The flow calls it twice: once per file in <i>extract</i> mode, once at the end in <i>plan</i> mode. It never changes a workbook and never sends a mail. It only reads and decides; the flow does the sending.</p>
-    <div class="seq" id="flow"></div>
-    <div class="seq" id="script" hidden></div>
-  </section>
-  <aside class="panel" id="panel" aria-live="polite"></aside>
-</main>
-
-<script src="content.js"></script>
-<script>
-/* ------------------------------------------------------------------ render */
-const flowEl = document.getElementById("flow");
-const panel = document.getElementById("panel");
-const ORDER = [];      // ids in reading order, for prev/next
-const PATH = {};       // id -> breadcrumb
-const NODE = {};       // id -> node
-
-function stepButton(n) {
-  const b = document.createElement("button");
-  b.className = "step" + (n.t ? " t-" + n.t : "") + (n.stop ? " stop" : "");
-  b.dataset.id = n.id;
-  b.innerHTML = `<span class="ico">${n.ico}</span><span class="name">${n.title}<br><span class="kind">${n.kind}</span></span>`;
-  b.addEventListener("click", () => select(n.id));
-  return b;
-}
-
-function renderList(nodes, parent, crumb) {
-  for (const n of nodes) {
-    if (n.phase) {
-      const p = document.createElement("div");
-      p.className = "phase";
-      p.innerHTML = `<b>${n.phase}</b> ${n.sub}`;
-      parent.appendChild(p);
-      crumb = [n.phase];
-      continue;
-    }
-    const item = document.createElement("div");
-    item.className = "item";
-    parent.appendChild(item);
-    if (n.branches) {           // success / failure paths after one step
-      const row = document.createElement("div");
-      row.className = "branches";
-      for (const br of n.branches) row.appendChild(branch(br.label, br.nodes, crumb));
-      item.appendChild(row);
-      continue;
-    }
-    register(n, crumb);
-    if (n.loop || n.cond) {
-      const box = document.createElement("div");
-      box.className = "box" + (n.loop ? " loop" : "");
-      box.appendChild(stepButton(n));
-      if (n.loop) {
-        const inner = document.createElement("div");
-        inner.className = "seq inner";
-        renderList(n.children, inner, crumb.concat(n.title));
-        box.appendChild(inner);
-      } else {
-        const row = document.createElement("div");
-        row.className = "branches";
-        const [ly, ln] = n.labels || ["True", "False"];
-        row.appendChild(branch(ly, n.yes, crumb.concat(n.title + " \u2192 " + ly)));
-        row.appendChild(branch(ln, n.no, crumb.concat(n.title + " \u2192 " + ln)));
-        box.appendChild(row);
-      }
-      item.appendChild(box);
-    } else {
-      item.appendChild(stepButton(n));
-    }
-  }
-}
-
-function branch(label, nodes, crumb) {
-  const col = document.createElement("div");
-  col.className = "branch";
-  col.innerHTML = `<span class="blabel">${label}</span>`;
-  if (!nodes.length) {
-    col.classList.add("is-empty");
-    const e = document.createElement("div");
-    e.className = "empty";
-    e.textContent = "No action, continue below.";
-    col.appendChild(e);
-  } else {
-    const s = document.createElement("div");
-    s.className = "seq";
-    renderList(nodes, s, crumb);
-    col.appendChild(s);
-  }
-  return col;
-}
-
-let CURRENT_VIEW = "flow";
-const VIEW = {};
-function register(n, crumb) {
-  VIEW[n.id] = CURRENT_VIEW;
-  ORDER.push(n.id);
-  PATH[n.id] = crumb.slice();
-  NODE[n.id] = n;
-}
-
-function chipsFor(keys) {
-  return (keys || []).map((k) => `<button class="chip" data-data="${k}"><span class="dot"></span>${DATA[k].label}</button>`).join("");
-}
-
-function select(id, push = true) {
-  const n = NODE[id], d = D[id];
-  if (!n || !d) return;
-  showView(VIEW[id]);
-  const order = ORDER.filter((x) => VIEW[x] === VIEW[id]);
-  document.querySelectorAll(".step.selected").forEach((e) => e.classList.remove("selected"));
-  const btn = document.querySelector(`.step[data-id="${id}"]`);
-  btn.classList.add("selected");
-  const i = order.indexOf(id);
-  const reads = n.reads && n.reads.length ? `<div><span class="kbd">reads</span><div class="chips">${chipsFor(n.reads)}</div></div>` : "";
-  const writes = n.writes && n.writes.length ? `<div><span class="kbd">writes</span><div class="chips">${chipsFor(n.writes)}</div></div>` : "";
-  panel.innerHTML = `
-    <div class="crumb">${PATH[id].join(" \u203a ")}</div>
-    <h2>${n.title}</h2>
-    <div class="tech">${n.kind} \u00b7 ${id}</div>
-    <p class="lead">${d.lead}</p>
-    ${reads}${writes}
-    <h3>What goes in <span class="tag">input</span></h3>${d.in}
-    <h3>What happens here <span class="tag">processing</span></h3>${d.does}
-    <h3>What is handed on <span class="tag">output \u2192 next step</span></h3>${d.out}
-    ${d.note ? `<div class="note">${d.note}</div>` : ""}
-    ${d.fail ? `<div class="warn">${d.fail}</div>` : ""}
-    <div class="nav">
-      <button class="btn" id="prev" ${i === 0 ? "disabled" : ""}>\u2190 ${i > 0 ? NODE[order[i - 1]].title : "Previous"}</button>
-      <button class="btn" id="next" ${i === order.length - 1 ? "disabled" : ""}>${i < order.length - 1 ? NODE[order[i + 1]].title : "Next"} \u2192</button>
-      ${d.link ? `<button class="btn" id="jump">${d.link[1]} \u2192</button>` : ""}
-    </div>
-    <div class="kbd">Keys: \u2191 \u2193 or J K step through the flow.</div>`;
-  panel.querySelector("#prev").onclick = () => i > 0 && select(order[i - 1]);
-  panel.querySelector("#next").onclick = () => i < order.length - 1 && select(order[i + 1]);
-  if (d.link) panel.querySelector("#jump").onclick = () => select(d.link[0]);
-  panel.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", () => highlight(c.dataset.data)));
-  panel.scrollTop = 0;
-  if (push) history.replaceState(null, "", "#" + id);
-  const r = btn.getBoundingClientRect();
-  // scroll only this page, never the page around it when embedded
-  if (r.top < 0 || r.bottom > window.innerHeight) window.scrollTo({ top: window.scrollY + r.top - window.innerHeight / 2 + r.height / 2, behavior: "smooth" });
-}
-
-let lit = null;
-function highlight(key) {
-  lit = lit === key ? null : key;
-  document.querySelectorAll(".chip[data-data]").forEach((c) => c.classList.toggle("on", c.dataset.data === lit));
-  document.querySelectorAll(".step").forEach((s) => {
-    const n = NODE[s.dataset.id];
-    const hit = lit && n && ((n.reads || []).includes(lit) || (n.writes || []).includes(lit));
-    s.classList.toggle("touch", !!hit);
-  });
-}
-
-const strip = document.getElementById("dataStrip");
-for (const [k, v] of Object.entries(DATA)) {
-  const c = document.createElement("button");
-  c.className = "chip";
-  c.dataset.data = k;
-  c.title = v.what;
-  c.innerHTML = `<span class="dot"></span>${v.label}`;
-  c.addEventListener("click", () => highlight(k));
-  strip.insertBefore(c, strip.querySelector(".hint"));
-}
-
-renderList(FLOW, flowEl, []);
-CURRENT_VIEW = "script";
-renderList(SCRIPT, document.getElementById("script"), []);
-
-function showView(v) {
-  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.dataset.view === v));
-  document.getElementById("flow").hidden = v !== "flow";
-  document.getElementById("script").hidden = v !== "script";
-  document.querySelectorAll("[data-intro]").forEach((e) => (e.hidden = e.dataset.intro !== v));
-}
-document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
-  const first = ORDER.find((x) => VIEW[x] === t.dataset.view);
-  select(first);
-}));
 
 document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT") return;

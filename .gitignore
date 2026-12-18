@@ -5,3 +5,6 @@ pictures/
 .DS_Store
 *.log
 _diagnostics/
+
+# Replaced files are parked here before deletion; never commit them
+_to_delete/

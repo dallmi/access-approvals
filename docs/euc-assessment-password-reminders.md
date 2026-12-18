@@ -247,7 +247,7 @@ No. The flows apply fixed date and matching rules; they produce no estimates, fo
 | Data classification | [Section 2](#2-data-classification-and-privacy) |
 | Primary and backup owner | [Primary owner](#primary-owner), [Backup owner](#backup-owner) |
 | Operating instructions with error handling and recovery | `power-automate/flow-guide/index.html` (When it goes wrong, Go live); setup steps in `power-automate/ERINNERUNGEN-AUS-EXPORTEN.md` |
-| Step-by-step description of every flow action | `power-automate/flow-guide/password-reminders.html` |
+| Step-by-step description of every flow action | `power-automate/flow-guide/password-reminders-designer.html` (also embedded in the overview) |
 
 ### Standard Operating Procedure (short version)
 

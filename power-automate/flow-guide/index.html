@@ -92,7 +92,9 @@
   .viewswitch button { font-family: var(--font); font-size: 13px; padding: 6px 14px; border: 1px solid var(--black); background: var(--white); cursor: pointer; }
   .viewswitch button + button { border-left: 0; }
   .viewswitch button.on { background: var(--black); color: var(--white); }
-  .viewswitch a { margin-left: auto; font-size: 12px; color: var(--grey-4); align-self: center; }
+  .viewswitch .hint { font-size: 12px; color: var(--grey-4); align-self: center; }
+  .viewswitch .fullscreen { margin-left: auto; font-size: 13px; padding: 6px 14px; border: 1px solid var(--black); text-decoration: none; color: var(--black); }
+  .viewswitch .fullscreen:hover { background: var(--black); color: var(--white); }
   .framewrap { max-width: 1480px; }
   .frame { border: 1px solid var(--grey-1); height: 860px; background: var(--white); }
   .frame iframe { width: 100%; height: 100%; border: 0; display: block; }
@@ -237,13 +239,12 @@
       <div class="shared"><b>Shared</b>The same steps, the same Office Script, the same send log. What one flow sent, the other does not send again.</div>
     </div>
     <div class="viewswitch">
-      <button data-src="password-reminders.html" class="on">Classic view</button>
-      <button data-src="password-reminders-designer.html">Designer view with code and example mails</button>
-      <a id="openfull" href="password-reminders.html" target="_blank">Open on its own page ↗</a>
+      <span class="hint">Tabs inside: <b>Flow</b> and <b>Office Script</b>. Per box: <b>About this step</b>, <b>Code view</b>, <b>Example mail</b>.</span>
+      <a id="openfull" class="fullscreen" href="password-reminders-designer.html" target="_blank">Full screen ↗</a>
     </div>
   </div>
   <div class="wrap framewrap">
-    <div class="frame"><iframe id="flowframe" title="Interactive flow" src="password-reminders.html?embed=1"></iframe></div>
+    <div class="frame"><iframe id="flowframe" title="Interactive flow" src="password-reminders-designer.html?embed=1"></iframe></div>
   </div>
 </section>
 
@@ -399,19 +400,17 @@ pickStep(0);
 
 /* ------------------------------------------------------------------ embedded flows */
 const frame = document.getElementById("flowframe"), openfull = document.getElementById("openfull");
-let page = "password-reminders.html";
+const page = "password-reminders-designer.html";
 function openBox(id) {
   frame.src = `${page}?embed=1#${id}`;
   openfull.href = `${page}#${id}`;
   document.getElementById("flows").scrollIntoView();
 }
-document.querySelectorAll(".viewswitch button").forEach((b) => b.addEventListener("click", () => {
-  document.querySelectorAll(".viewswitch button").forEach((x) => x.classList.toggle("on", x === b));
-  const hash = (() => { try { return frame.contentWindow.location.hash; } catch (e) { return ""; } })();
-  page = b.dataset.src;
-  frame.src = `${page}?embed=1${hash}`;
-  openfull.href = page + hash;
-}));
+// the embedded flow says which box is open, so "Full screen" opens right there
+window.addEventListener("message", (e) => {
+  if (e.source === frame.contentWindow && e.data && e.data.flowGuideBox) openfull.href = `${page}#${e.data.flowGuideBox}`;
+});
+if (location.hash.startsWith("#box=")) openBox(location.hash.slice(5));
 
 /* ------------------------------------------------------------------ mails */
 const MAILINFO = {
