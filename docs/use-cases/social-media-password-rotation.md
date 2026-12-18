@@ -134,6 +134,12 @@ The agent on the work machine ran the checks in [`work-agent-prompt-excel-checks
 - **Stage 1 is ready to build**: CyberArk download, filter on team, weekly mail to the shared mailbox, CyberArk's status for R7.
 - **Stage 2 via `PWADM` is blocked** until we have (1) an AGNES download scoped to the social-media `PWADM` entitlements and (2) the canonical key from safe to `PWADM` entitlement (from AGNES or CyberArk's team). Until then, the **personnel-number route** (next section) can reach individual people: the last modifier and the account owner.
 
+## Update 2026-12-17: the join exists
+
+With a download filtered on `AccessRightName` contains `_PWADM`, the link is in the data: `SAFE` without `SM-` and without the last `-<suffix>` equals `AccessRightName` without `_PWADM`, as exact text, one to one. Almost every account finds at least one active Access Admin with an e-mail address; the few others go to the team mailbox. `IsRowLatest` = 1 does not make the log a clean current state, so the newest row per person and entitlement (`UpdateDate`) decides.
+
+This brings back the original requirement (R2, R4: mail to the Access Admins). It is built as two flows that read both exports from a SharePoint folder, without the tool: [`../../power-automate/ERINNERUNGEN-AUS-EXPORTEN.md`](../../power-automate/ERINNERUNGEN-AUS-EXPORTEN.md). Test mode first; not yet shown in the tool.
+
 ## Second route to recipients: personnel numbers (2026-12-10)
 
 Michael's observation on the CyberArk download:

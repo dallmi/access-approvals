@@ -11,6 +11,8 @@ Run in the Anaconda Prompt, from anywhere:
   python <install folder>\\power-automate\\scripts\\prepare_flows.py approval   only these
   python <install folder>\\power-automate\\scripts\\prepare_flows.py test-mail  the throwaway test flow
   python <install folder>\\power-automate\\scripts\\prepare_flows.py test-export  test: read a new export
+  python <install folder>\\power-automate\\scripts\\prepare_flows.py rotation-exports rotation-exports-monday
+                                                  reminders from the exports folder, test mode; --live for real
 
 The answers are kept only on this machine, in _diagnostics\\automation.local.json.
 The filled definitions are also written to _diagnostics\\flows\\ for reference.
@@ -42,6 +44,13 @@ EXTRA_FLOWS = [
     ("rotation-escalation", "Passwort-Rotation: Eskalation ueberfaelliger Passwoerter (Montag 8:30 Uhr)"),
     ("rotation-reminder-now", "Passwort-Rotation: Erinnerung von Hand aus dem Tool"),
 ]
+# Only by name: reminders straight from the two exports in a SharePoint folder. Test mode unless --live
+# is given: every mail goes to the tester, with its own send log (power-automate/ERINNERUNGEN-AUS-EXPORTEN.md).
+EXPORT_FLOWS = [
+    ("rotation-exports", "Passwort-Erinnerungen bei neuem Export"),
+    ("rotation-exports-monday", "Passwort-Erinnerungen jeden Montag 8 Uhr"),
+]
+LEAD_DAYS, TEST_LEAD_DAYS = 30, 60                       # the test looks further ahead, to have something to show
 # Only by name, never in "all flows": throwaway flows that mail only the tester. test-mail every
 # 5 minutes until STOP_HOURS after it was prepared (power-automate/TEST-ERINNERUNG.md); test-export
 # for every new .xlsx in the exports folder (power-automate/TEST-EXPORT-ORDNER.md).
@@ -312,6 +321,32 @@ def get_run_script(local_file):
     return run
 
 
+def get_team_mailbox(local_file):
+    data = load_settings(local_file)
+    saved = data.get("team_mailbox") or ""
+    if EMAIL.match(saved):
+        print(f"   Gespeichert: Team-Postfach {saved}")
+        if ask("   Weiter damit? [J/n]").lower() not in ("n", "nein"):
+            return saved
+    print("\n   Team-Postfach: bekommt jede Erinnerung in Kopie, dazu Konten ohne Access Admin und Hinweise")
+    print("   auf fehlende Exporte. Im Testmodus geht dorthin keine Mail.")
+    while True:
+        mailbox = ask("   E-Mail des Team-Postfachs:").lower()
+        if EMAIL.match(mailbox):
+            break
+        print("   Das ist keine gueltige E-Mail-Adresse (genau eine Adresse).")
+    data["team_mailbox"] = mailbox
+    local_file.parent.mkdir(exist_ok=True)
+    local_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return mailbox
+
+
+def mode_values(live):
+    """Test and live differ in the window, the send log and the flow's name; a test never marks anybody as reminded."""
+    return {"__MODE__": "live" if live else "test", "__LEAD_DAYS__": str(LEAD_DAYS if live else TEST_LEAD_DAYS),
+            "__LOG_FILE__": "password-reminder-log" + ("" if live else "-test") + ".json", "__SUFFIX__": "" if live else " (test)"}
+
+
 def get_sender(local_file):
     """Optional sender of the rotation mails (a shared mailbox); "" = the mailbox of the Outlook connection."""
     data = load_settings(local_file)
@@ -337,24 +372,35 @@ def get_sender(local_file):
 
 def main(argv=None, root=None, now=None):
     root = Path(root or ROOT)
-    wanted = [a for a in (argv if argv is not None else sys.argv[1:]) if not a.startswith("-")]
-    unknown = [w for w in wanted if w not in dict(FLOWS + EXTRA_FLOWS + TEST_FLOWS)]
+    args = argv if argv is not None else sys.argv[1:]
+    wanted, live = [a for a in args if not a.startswith("-")], "--live" in args
+    by_name = EXTRA_FLOWS + EXPORT_FLOWS + TEST_FLOWS
+    unknown = [w for w in wanted if w not in dict(FLOWS + by_name)]
     if unknown:
-        print("Unbekannt: " + ", ".join(unknown) + ". Moeglich: " + ", ".join(k for k, _ in FLOWS + EXTRA_FLOWS + TEST_FLOWS))
+        print("Unbekannt: " + ", ".join(unknown) + ". Moeglich: " + ", ".join(k for k, _ in FLOWS + by_name))
         return 2
-    flows = [(k, t) for k, t in FLOWS if not wanted or k in wanted] + [(k, t) for k, t in EXTRA_FLOWS + TEST_FLOWS if k in wanted]
+    if [a for a in args if a.startswith("-") and a != "--live"] or (live and set(wanted) - set(dict(EXPORT_FLOWS)) or live and not wanted):
+        print("--live gibt es nur fuer: " + ", ".join(k for k, _ in EXPORT_FLOWS))
+        return 2
+    flows = [(k, t) for k, t in FLOWS if not wanted or k in wanted] + [(k, t) for k, t in by_name if k in wanted]
     diag = root / "_diagnostics"
     local_file = diag / "automation.local.json"
     print("Flows fuer die Flow-Fabrik vorbereiten.")
     values = {}
     if any(k not in dict(TEST_FLOWS) for k, _ in flows):     # the test flows do not touch the tool's data
         values.update(values_for(get_settings(local_file)))
-    if "test-export" in wanted:
+    from_exports = [k for k in wanted if k in dict(EXPORT_FLOWS)]
+    if "test-export" in wanted or from_exports:
         exports = get_settings(local_file, "exports")
         values.update({"__EXPORT_SITE__": exports["site"], "__EXPORT_FOLDER__": exports["folder"],
                        "__EXPORT_LIBRARY__": exports["library"], RUN_SCRIPT: get_run_script(local_file)})
     if any(k in dict(TEST_FLOWS) for k, _ in flows):
         values.update(test_values(get_test_email(local_file), now))
+    if from_exports:
+        values.update(mode_values(live))
+        values["__TEAM_MAILBOX__"] = get_team_mailbox(local_file)
+        values["__TEST_TO__"] = "" if live else values.get("__TEST_TO__") or get_test_email(local_file)
+        print("   ECHTBETRIEB: Die Mails gehen an die Access Admins." if live else "   Testmodus: Alle Mails gehen nur an dich.")
     if "test-mail" in wanted:
         print(f"   Der Test-Flow schickt bis {values['__STOP_AT__']} (UTC, also {STOP_HOURS} Stunden ab jetzt) Mails, danach nichts mehr.")
     if any("__LABEL_ID__" in (DEFINITIONS / f"{k}.json").read_text(encoding="utf-8") for k, _ in flows):
@@ -386,7 +432,9 @@ def main(argv=None, root=None, now=None):
         print("Export-Test: jetzt weiter mit Schritt 5 in power-automate\\TEST-EXPORT-ORDNER.md (Einschalten).")
     if "test-mail" in wanted:
         print("Test-Flow: jetzt weiter mit Schritt 3 in power-automate\\TEST-ERINNERUNG.md (Einschalten).")
-    if any(k not in dict(TEST_FLOWS) for k, _ in flows):
+    if from_exports:
+        print("Passwort-Erinnerungen: jetzt weiter mit Schritt 3 in power-automate\\ERINNERUNGEN-AUS-EXPORTEN.md.")
+    if any(k not in dict(TEST_FLOWS + EXPORT_FLOWS) for k, _ in flows):
         print("Einschalten erst nach dem Test in power-automate\\FLOWS-AUS-DER-FABRIK.md.")
     return 0
 

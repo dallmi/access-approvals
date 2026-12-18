@@ -7478,6 +7478,12 @@ The agent on the work machine ran the checks in [`work-agent-prompt-excel-checks
 - **Stage 1 is ready to build**: CyberArk download, filter on team, weekly mail to the shared mailbox, CyberArk's status for R7.
 - **Stage 2 via `PWADM` is blocked** until we have (1) an AGNES download scoped to the social-media `PWADM` entitlements and (2) the canonical key from safe to `PWADM` entitlement (from AGNES or CyberArk's team). Until then, the **personnel-number route** (next section) can reach individual people: the last modifier and the account owner.
 
+## Update 2026-12-17: the join exists
+
+With a download filtered on `AccessRightName` contains `_PWADM`, the link is in the data: `SAFE` without `SM-` and without the last `-<suffix>` equals `AccessRightName` without `_PWADM`, as exact text, one to one. Almost every account finds at least one active Access Admin with an e-mail address; the few others go to the team mailbox. `IsRowLatest` = 1 does not make the log a clean current state, so the newest row per person and entitlement (`UpdateDate`) decides.
+
+This brings back the original requirement (R2, R4: mail to the Access Admins). It is built as two flows that read both exports from a SharePoint folder, without the tool: [`../../power-automate/ERINNERUNGEN-AUS-EXPORTEN.md`](../../power-automate/ERINNERUNGEN-AUS-EXPORTEN.md). Test mode first; not yet shown in the tool.
+
 ## Second route to recipients: personnel numbers (2026-12-10)
 
 Michael's observation on the CyberArk download:
@@ -9664,6 +9670,84 @@ Voraussetzung: neuer Installer ist geladen, das Verzeichnis ist importiert (sieh
 5. Flow eingeschaltet lassen (oder **Einschalten**); die n\u00e4chste Mail am Montag um 8 Uhr geht an die Personen.
 '''
 
+FILES['power-automate/ERINNERUNGEN-AUS-EXPORTEN.md'] = '''# Passwort-Erinnerungen direkt aus den Exporten
+
+Stand: 17.12.2026. Als Ganzes lokal durchgespielt (Flow im Simulator mit dem echten Office Script), in der echten Umgebung noch nicht gelaufen. Voraussetzung ist der bestandene Test aus `TEST-EXPORT-ORDNER.md`: Ordner, Office Script und Probe-Flow gibt es dann schon.
+
+## Was passiert
+
+1. Das Team l\u00e4dt den CyberArk-Export und das Entitlements Log in den Export-Ordner. Dateinamen sind egal.
+2. Der Flow wartet 5 Minuten auf die zweite Datei und nimmt dann den neuesten Export jeder Art.
+3. Er verkn\u00fcpft `SAFE` (ohne `SM-` und ohne die letzte Endung) mit `AccessRightName` (ohne `_PWADM`).
+4. Jeder Access Admin bekommt **eine** Mail mit allen eigenen Konten, die in h\u00f6chstens 30 Tagen f\u00e4llig oder \u00fcberf\u00e4llig sind. Das Team-Postfach steht in CC.
+5. Dieselbe Person wird zum selben Konto fr\u00fchestens nach 7 Tagen wieder erinnert, so lange, bis ein neuer Export ein neues F\u00e4lligkeitsdatum zeigt.
+
+Dasselbe l\u00e4uft zus\u00e4tzlich **jeden Montag um 8 Uhr**, auch ohne neuen Export.
+
+| Regel | Im Einzelnen |
+|---|---|
+| Wer ist Access Admin? | Pro Person und Berechtigung z\u00e4hlt nur die neueste Zeile (`UpdateDate`). Sie muss *Active* und g\u00fcltig sein und eine E-Mail-Adresse haben |
+| Konto ohne Access Admin oder ohne Datum | Mail an das Team-Postfach |
+| Es geht keine Erinnerung raus, nur ein Hinweis ans Team | Ein Export fehlt, ist \u00e4lter als 14 Tage, unvollst\u00e4ndig oder nicht lesbar, oder weniger als die H\u00e4lfte der Konten findet einen Access Admin |
+| Versandprotokoll | `state/password-reminder-log.json` im Daten-Ordner: wann, an wen, CC, welche Konten, welches F\u00e4lligkeitsdatum. Im Testmodus getrennt: `password-reminder-log-test.json` |
+
+Erinnerungen k\u00f6nnen bis zu 13 Tage auseinanderliegen, wenn ein Export mitten in der Woche die letzte Erinnerung ausgel\u00f6st hat und danach kein neuer kommt. Danach gilt wieder der Montagstakt.
+
+**Noch nicht enthalten:** Das Tool zeigt diese Erinnerungen noch nicht an (Overview, Audit report). Der Nachweis ist vorerst das Versandprotokoll.
+
+## 1. Installer und Office Script aktualisieren (5 Minuten)
+
+1. `install_access_approvals.py` von GitHub kopieren (**Copy raw file**), \u00fcber die alte Datei speichern, ausf\u00fchren.
+2. Eine Excel-Datei im Export-Ordner im Browser \u00f6ffnen \u2192 **Automatisieren** \u2192 **`Access Approvals read export`** \u2192 **Bearbeiten**.
+3. Den ganzen Code **ersetzen** durch den Inhalt von `power-automate\\office-scripts\\read-export.ts` (erste Zeile: `// VERSION 2`). **Kein neues Skript anlegen und nicht umbenennen**, sonst findet der Flow es nicht.
+4. **Skript speichern** \u2192 **Ausf\u00fchren**. Fragt Excel nach Werten, nichts \u00e4ndern und best\u00e4tigen. Es darf kein Fehler erscheinen. Danach die Datei schlie\u00dfen.
+
+## 2. Flows im Testmodus erzeugen (5 Minuten)
+
+1. Anaconda Prompt, im Installationsordner:
+   ```
+   python power-automate\\scripts\\prepare_flows.py rotation-exports rotation-exports-monday
+   ```
+2. Gespeicherte Antworten mit **Enter** best\u00e4tigen. Neu ist das **Team-Postfach**. Absender-Adresse: leer lassen, bis die Berechtigung da ist (`ABSENDER.md`).
+3. Im Fenster steht **Testmodus: Alle Mails gehen nur an dich.** Dann nacheinander beide Flows in **\u201eZZ Flow factory\u201c** einf\u00fcgen und ausf\u00fchren.
+
+## 3. Testen (10 Minuten)
+
+Der Test schaut **60 statt 30 Tage** voraus, damit es etwas zu sehen gibt.
+
+1. **Meine Flows** \u2192 **\u201eApproval Desk - password reminders on Mondays (test)\u201c** \u2192 **Einschalten** \u2192 **Ausf\u00fchren**. Das geht sofort, ohne Upload.
+2. Nach etwa 2 Minuten kommen eine \u00dcbersicht **`[TEST] Password reminders: \u2026 would go out now`** und bis zu 5 Beispielmails. Pr\u00fcfen:
+   - Stimmen Konten, F\u00e4lligkeit und Empf\u00e4nger in der \u00dcbersicht? Ein oder zwei Konten im Entitlements Log nachsehen.
+   - Passt der Text der Beispielmails?
+3. Noch einmal **Ausf\u00fchren**: Die \u00dcbersicht meldet jetzt **0**, weil alle gerade erinnert wurden.
+4. **\u201eApproval Desk - password reminders on new export (test)\u201c** \u2192 **Einschalten**, dann einen Export unter neuem Namen hochladen. Nach 5 bis 10 Minuten kommt wieder eine \u00dcbersicht.
+
+Soll der Test von vorn beginnen: `password-reminder-log-test.json` im Ordner `state` l\u00f6schen.
+
+## 4. Scharf schalten (erst nach gepr\u00fcftem Test)
+
+Vorher kl\u00e4ren: Das Social-Media-Team ist mit Text, Empf\u00e4ngern und CC einverstanden, und die Access Admins wissen, dass solche Mails kommen.
+
+1. Beide Test-Flows **ausschalten**. L\u00e4uft noch *Approval Desk - weekly rotation reminder*, auch diesen, sonst kommen Erinnerungen doppelt.
+2. ```
+   python power-automate\\scripts\\prepare_flows.py rotation-exports rotation-exports-monday --live
+   ```
+   Im Fenster steht **ECHTBETRIEB**. Beide Flows in die Fabrik einf\u00fcgen und einschalten.
+
+## Falls etwas nicht klappt
+
+| Was du siehst | Woran es liegt |
+|---|---|
+| Roter Schritt *Read_file* oder *Plan* | Office Script nicht aktualisiert (Schritt 1) oder Datei noch in Excel offen. Foto der Meldung |
+| Mail \u201ereminders on hold\u201c | Der Grund steht in der Mail. Meist fehlt ein Export oder er ist zu alt |
+| Lauf rot, Code *NoExport* | Keine lesbare `.xlsx` im Export-Ordner |
+| Lauf rot, Code *LogUnreadable* | Das Protokoll war nicht lesbar. Es wurde bewusst nichts verschickt |
+| Lauf rot, Code *NotAllSent* | Einzelne Mails gingen nicht raus. Der n\u00e4chste Lauf holt genau diese nach |
+| Lauf rot, Code *LogNotWritten* | Mails gingen raus, stehen aber nicht im Protokoll. Vor dem n\u00e4chsten Lauf melden, sonst kommen sie doppelt |
+
+**Datenschutz:** Der Laufverlauf des Flows und das Protokoll enthalten Namen, E-Mail-Adressen und Kontonamen. Den Verlauf sehen alle Besitzer des Flows, das Protokoll alle mit Zugriff auf den Daten-Ordner.
+'''
+
 FILES['power-automate/FLOWS-AUS-DER-FABRIK.md'] = '''# Die f\u00fcnf Flows aus der Flow-Fabrik anlegen
 
 Stand: 09.12.2026. **Die ersten vier Flows in der echten Umgebung aus der Fabrik erzeugt** (ausgeschaltet; noch nicht getestet). Der f\u00fcnfte (Passwort-Rotation) ist neu und noch nicht erzeugt. Unterwegs korrigiert: Bibliothek per ID statt Name, Freigabe-Aktion als `OpenApiConnectionWebhook`, Filter der Fabrik (eine Verbindung pro Connector, Vergleich mit schlie\u00dfendem Anf\u00fchrungszeichen).
@@ -9683,6 +9767,8 @@ Statt jeden Flow nach den Anleitungen in diesem Ordner von Hand zu bauen, erzeug
 **Erst ausprobieren, ob Erinnerungs-Mails \u00fcberhaupt ankommen?** Der Wegwerf-Flow aus `TEST-ERINNERUNG.md` braucht weder Daten-Ordner noch Tool, nur die Outlook-Verbindung.
 
 **Exporte aus einem SharePoint-Ordner lesen lassen?** Der Wegwerf-Flow aus `TEST-EXPORT-ORDNER.md` pr\u00fcft, ob ein Flow neue Excel-Dateien mit einem Office Script lesen kann.
+
+**Passwort-Erinnerungen ohne das Tool, direkt aus den Exporten:** zwei weitere Flows, nur mit Namen vorbereitet, zuerst im Testmodus: `ERINNERUNGEN-AUS-EXPORTEN.md`.
 
 **Rotations-Mails von einem gemeinsamen Postfach senden?** Das Skript fragt nach einer Absender-Adresse; leer lassen = wie bisher. Berechtigung, Verbindung und Test: `ABSENDER.md`.
 
@@ -11547,6 +11633,1353 @@ FILES['power-automate/definitions/rotation-escalation.json'] = '''{
 }
 '''
 
+FILES['power-automate/definitions/rotation-exports-monday.json'] = '''{
+  "displayName": "Approval Desk - password reminders on Mondays__SUFFIX__",
+  "connectionReferences": [
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+      "source": "Embedded"
+    },
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness",
+      "source": "Embedded"
+    },
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_office365",
+      "source": "Embedded"
+    }
+  ],
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+      "$connections": {
+        "defaultValue": {},
+        "type": "Object"
+      },
+      "$authentication": {
+        "defaultValue": {},
+        "type": "SecureObject"
+      }
+    },
+    "triggers": {
+      "Mondays_at_8": {
+        "type": "Recurrence",
+        "recurrence": {
+          "frequency": "Week",
+          "interval": 1,
+          "timeZone": "W. Europe Standard Time",
+          "schedule": {
+            "weekDays": [
+              "Monday"
+            ],
+            "hours": [
+              "8"
+            ],
+            "minutes": [
+              0
+            ]
+          }
+        }
+      }
+    },
+    "actions": {
+      "Settings": {
+        "type": "Compose",
+        "inputs": {
+          "mode": "__MODE__",
+          "leadDays": "@int('__LEAD_DAYS__')",
+          "repeatDays": 7,
+          "maxAgeDays": 14,
+          "team": "__TEAM_MAILBOX__",
+          "testTo": "__TEST_TO__"
+        },
+        "runAfter": {}
+      },
+      "Today": {
+        "type": "Compose",
+        "inputs": "@convertTimeZone(utcNow(), 'UTC', 'W. Europe Standard Time', 'yyyy-MM-dd')",
+        "runAfter": {
+          "Settings": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Reports": {
+        "type": "InitializeVariable",
+        "runAfter": {
+          "Today": [
+            "Succeeded"
+          ]
+        },
+        "inputs": {
+          "variables": [
+            {
+              "name": "Reports",
+              "type": "array",
+              "value": []
+            }
+          ]
+        }
+      },
+      "Sent": {
+        "type": "InitializeVariable",
+        "runAfter": {
+          "Reports": [
+            "Succeeded"
+          ]
+        },
+        "inputs": {
+          "variables": [
+            {
+              "name": "Sent",
+              "type": "array",
+              "value": []
+            }
+          ]
+        }
+      },
+      "Log": {
+        "type": "InitializeVariable",
+        "runAfter": {
+          "Sent": [
+            "Succeeded"
+          ]
+        },
+        "inputs": {
+          "variables": [
+            {
+              "name": "Log",
+              "type": "string",
+              "value": "[]"
+            }
+          ]
+        }
+      },
+      "List_files": {
+        "type": "OpenApiConnection",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_sharepointonline",
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetFileItems",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": {
+            "dataset": "__EXPORT_SITE__",
+            "table": "__EXPORT_LIBRARY__",
+            "folderPath": "__EXPORT_FOLDER__",
+            "$orderby": "Created desc",
+            "$top": 20
+          }
+        },
+        "runAfter": {
+          "Log": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Xlsx": {
+        "type": "Query",
+        "runAfter": {
+          "List_files": [
+            "Succeeded"
+          ]
+        },
+        "inputs": {
+          "from": "@body('List_files')?['value']",
+          "where": "@endsWith(toLower(item()?['{FilenameWithExtension}']), '.xlsx')"
+        }
+      },
+      "Each_file": {
+        "type": "Foreach",
+        "foreach": "@take(body('Xlsx'), 6)",
+        "runAfter": {
+          "Xlsx": [
+            "Succeeded"
+          ]
+        },
+        "runtimeConfiguration": {
+          "concurrency": {
+            "repetitions": 1
+          }
+        },
+        "actions": {
+          "Read_file": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_excelonlinebusiness",
+                "connectionName": "shared_excelonlinebusiness",
+                "operationId": "__RUN_SCRIPT__",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness"
+              },
+              "parameters": {
+                "file": "@items('Each_file')?['{Identifier}']",
+                "ScriptParameters/mode": "extract",
+                "ScriptParameters/today": "@outputs('Today')",
+                "ScriptParameters/reports": "-",
+                "ScriptParameters/log": "-",
+                "ScriptParameters/settings": "-"
+              }
+            },
+            "runAfter": {}
+          },
+          "Keep_report": {
+            "type": "AppendToArrayVariable",
+            "inputs": {
+              "name": "Reports",
+              "value": {
+                "file": "@items('Each_file')?['{FilenameWithExtension}']",
+                "created": "@items('Each_file')?['Created']",
+                "id": "@items('Each_file')?['{Identifier}']",
+                "report": "@body('Read_file')?['result']"
+              }
+            },
+            "runAfter": {
+              "Read_file": [
+                "Succeeded"
+              ]
+            }
+          },
+          "Keep_unreadable": {
+            "type": "AppendToArrayVariable",
+            "inputs": {
+              "name": "Reports",
+              "value": {
+                "file": "@items('Each_file')?['{FilenameWithExtension}']",
+                "created": "@items('Each_file')?['Created']"
+              }
+            },
+            "runAfter": {
+              "Read_file": [
+                "Failed",
+                "TimedOut"
+              ]
+            }
+          }
+        }
+      },
+      "Readable": {
+        "type": "Query",
+        "runAfter": {
+          "Each_file": [
+            "Succeeded"
+          ]
+        },
+        "inputs": {
+          "from": "@variables('Reports')",
+          "where": "@not(empty(item()?['id']))"
+        }
+      },
+      "Something_readable": {
+        "type": "If",
+        "expression": {
+          "and": [
+            {
+              "greater": [
+                "@length(body('Readable'))",
+                0
+              ]
+            }
+          ]
+        },
+        "actions": {},
+        "else": {
+          "actions": {
+            "Stop_NoExport": {
+              "type": "Terminate",
+              "runAfter": {},
+              "inputs": {
+                "runStatus": "Failed",
+                "runError": {
+                  "code": "NoExport",
+                  "message": "No readable Excel file in the exports folder."
+                }
+              }
+            }
+          }
+        },
+        "runAfter": {
+          "Readable": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Find_log": {
+        "type": "OpenApiConnection",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_sharepointonline",
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetFileMetadataByPath",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": {
+            "dataset": "__SITE_URL__",
+            "path": "__FOLDER__/state/__LOG_FILE__"
+          }
+        },
+        "runAfter": {
+          "Something_readable": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Log_known": {
+        "type": "If",
+        "expression": {
+          "or": [
+            {
+              "equals": [
+                "@outputs('Find_log')?['statusCode']",
+                200
+              ]
+            },
+            {
+              "equals": [
+                "@outputs('Find_log')?['statusCode']",
+                404
+              ]
+            }
+          ]
+        },
+        "actions": {},
+        "else": {
+          "actions": {
+            "Stop_LogUnreadable": {
+              "type": "Terminate",
+              "runAfter": {},
+              "inputs": {
+                "runStatus": "Failed",
+                "runError": {
+                  "code": "LogUnreadable",
+                  "message": "The send log could not be read. Nothing was sent."
+                }
+              }
+            }
+          }
+        },
+        "runAfter": {
+          "Find_log": [
+            "Succeeded",
+            "Failed"
+          ]
+        }
+      },
+      "Log_exists": {
+        "type": "If",
+        "expression": {
+          "and": [
+            {
+              "equals": [
+                "@outputs('Find_log')?['statusCode']",
+                200
+              ]
+            }
+          ]
+        },
+        "actions": {
+          "Get_log": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_sharepointonline",
+                "connectionName": "shared_sharepointonline",
+                "operationId": "GetFileContent",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+              },
+              "parameters": {
+                "dataset": "__SITE_URL__",
+                "id": "@body('Find_log')?['Id']",
+                "inferContentType": false
+              }
+            },
+            "runAfter": {}
+          },
+          "Use_log": {
+            "type": "SetVariable",
+            "inputs": {
+              "name": "Log",
+              "value": "@base64ToString(body('Get_log')?['$content'])"
+            },
+            "runAfter": {
+              "Get_log": [
+                "Succeeded"
+              ]
+            }
+          }
+        },
+        "else": {
+          "actions": {}
+        },
+        "runAfter": {
+          "Log_known": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Plan": {
+        "type": "OpenApiConnection",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_excelonlinebusiness",
+            "connectionName": "shared_excelonlinebusiness",
+            "operationId": "__RUN_SCRIPT__",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness"
+          },
+          "parameters": {
+            "file": "@first(body('Readable'))?['id']",
+            "ScriptParameters/mode": "plan",
+            "ScriptParameters/today": "@outputs('Today')",
+            "ScriptParameters/reports": "@string(variables('Reports'))",
+            "ScriptParameters/log": "@variables('Log')",
+            "ScriptParameters/settings": "@string(outputs('Settings'))"
+          }
+        },
+        "runAfter": {
+          "Log_exists": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Mails": {
+        "type": "Foreach",
+        "foreach": "@body('Plan')?['result']?['mails']",
+        "runAfter": {
+          "Plan": [
+            "Succeeded"
+          ]
+        },
+        "runtimeConfiguration": {
+          "concurrency": {
+            "repetitions": 1
+          }
+        },
+        "actions": {
+          "Send_reminder": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_office365",
+                "connectionName": "shared_office365",
+                "operationId": "SendEmailV2",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+              },
+              "parameters": {
+                "emailMessage/To": "@items('Mails')?['to']",
+                "emailMessage/Subject": "@items('Mails')?['subject']",
+                "emailMessage/Body": "@items('Mails')?['html']",
+                "emailMessage/Importance": "Normal",
+                "emailMessage/Sensitivity": "__LABEL_ID__",
+                "emailMessage/From": "__SEND_FROM__",
+                "emailMessage/Cc": "@if(empty(items('Mails')?['cc']), null, items('Mails')?['cc'])"
+              }
+            },
+            "runAfter": {}
+          },
+          "Keep_sent": {
+            "type": "AppendToArrayVariable",
+            "inputs": {
+              "name": "Sent",
+              "value": "@setProperty(items('Mails')?['log'], 'at', utcNow())"
+            },
+            "runAfter": {
+              "Send_reminder": [
+                "Succeeded"
+              ]
+            }
+          }
+        }
+      },
+      "Something_sent": {
+        "type": "If",
+        "expression": {
+          "and": [
+            {
+              "greater": [
+                "@length(variables('Sent'))",
+                0
+              ]
+            }
+          ]
+        },
+        "actions": {
+          "Find_log_again": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_sharepointonline",
+                "connectionName": "shared_sharepointonline",
+                "operationId": "GetFileMetadataByPath",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+              },
+              "parameters": {
+                "dataset": "__SITE_URL__",
+                "path": "__FOLDER__/state/__LOG_FILE__"
+              }
+            },
+            "runAfter": {}
+          },
+          "Log_there": {
+            "type": "If",
+            "expression": {
+              "and": [
+                {
+                  "equals": [
+                    "@outputs('Find_log_again')?['statusCode']",
+                    200
+                  ]
+                }
+              ]
+            },
+            "actions": {
+              "Get_log_again": {
+                "type": "OpenApiConnection",
+                "inputs": {
+                  "host": {
+                    "connectionReferenceName": "shared_sharepointonline",
+                    "connectionName": "shared_sharepointonline",
+                    "operationId": "GetFileContent",
+                    "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                  },
+                  "parameters": {
+                    "dataset": "__SITE_URL__",
+                    "id": "@body('Find_log_again')?['Id']",
+                    "inferContentType": false
+                  }
+                },
+                "runAfter": {}
+              },
+              "Update_log": {
+                "type": "OpenApiConnection",
+                "inputs": {
+                  "host": {
+                    "connectionReferenceName": "shared_sharepointonline",
+                    "connectionName": "shared_sharepointonline",
+                    "operationId": "UpdateFile",
+                    "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                  },
+                  "parameters": {
+                    "dataset": "__SITE_URL__",
+                    "id": "@body('Find_log_again')?['Id']",
+                    "body": "@string(union(json(base64ToString(body('Get_log_again')?['$content'])), variables('Sent')))"
+                  }
+                },
+                "runAfter": {
+                  "Get_log_again": [
+                    "Succeeded"
+                  ]
+                }
+              }
+            },
+            "else": {
+              "actions": {
+                "Log_missing": {
+                  "type": "If",
+                  "expression": {
+                    "and": [
+                      {
+                        "equals": [
+                          "@outputs('Find_log_again')?['statusCode']",
+                          404
+                        ]
+                      }
+                    ]
+                  },
+                  "actions": {
+                    "Create_log": {
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionReferenceName": "shared_sharepointonline",
+                          "connectionName": "shared_sharepointonline",
+                          "operationId": "CreateFile",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                        },
+                        "parameters": {
+                          "dataset": "__SITE_URL__",
+                          "folderPath": "__FOLDER__/state",
+                          "name": "__LOG_FILE__",
+                          "body": "@string(variables('Sent'))"
+                        }
+                      },
+                      "runAfter": {}
+                    }
+                  },
+                  "else": {
+                    "actions": {
+                      "Stop_LogNotWritten": {
+                        "type": "Terminate",
+                        "runAfter": {},
+                        "inputs": {
+                          "runStatus": "Failed",
+                          "runError": {
+                            "code": "LogNotWritten",
+                            "message": "Mails were sent, but the send log could not be written."
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "runAfter": {}
+                }
+              }
+            },
+            "runAfter": {
+              "Find_log_again": [
+                "Succeeded",
+                "Failed"
+              ]
+            }
+          }
+        },
+        "else": {
+          "actions": {}
+        },
+        "runAfter": {
+          "Mails": [
+            "Succeeded",
+            "Failed",
+            "TimedOut",
+            "Skipped"
+          ]
+        }
+      },
+      "All_sent": {
+        "type": "If",
+        "expression": {
+          "and": [
+            {
+              "equals": [
+                "@length(variables('Sent'))",
+                "@length(coalesce(body('Plan')?['result']?['mails'], json('[]')))"
+              ]
+            },
+            {
+              "equals": [
+                "@empty(body('Plan')?['result'])",
+                false
+              ]
+            }
+          ]
+        },
+        "actions": {},
+        "else": {
+          "actions": {
+            "Stop_NotAllSent": {
+              "type": "Terminate",
+              "runAfter": {},
+              "inputs": {
+                "runStatus": "Failed",
+                "runError": {
+                  "code": "NotAllSent",
+                  "message": "Not every reminder could be sent. The next run tries the missing ones again."
+                }
+              }
+            }
+          }
+        },
+        "runAfter": {
+          "Something_sent": [
+            "Succeeded"
+          ]
+        }
+      }
+    }
+  }
+}
+'''
+
+FILES['power-automate/definitions/rotation-exports.json'] = '''{
+  "displayName": "Approval Desk - password reminders on new export__SUFFIX__",
+  "connectionReferences": [
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+      "source": "Embedded"
+    },
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness",
+      "source": "Embedded"
+    },
+    {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_office365",
+      "source": "Embedded"
+    }
+  ],
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+      "$connections": {
+        "defaultValue": {},
+        "type": "Object"
+      },
+      "$authentication": {
+        "defaultValue": {},
+        "type": "SecureObject"
+      }
+    },
+    "triggers": {
+      "When_an_export_arrives": {
+        "type": "OpenApiConnection",
+        "recurrence": {
+          "interval": 1,
+          "frequency": "Minute"
+        },
+        "splitOn": "@triggerOutputs()?['body/value']",
+        "inputs": {
+          "host": {
+            "connectionReferenceName": "shared_sharepointonline",
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetOnNewFileItems",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": {
+            "dataset": "__EXPORT_SITE__",
+            "table": "__EXPORT_LIBRARY__",
+            "folderPath": "__EXPORT_FOLDER__"
+          }
+        },
+        "runtimeConfiguration": {
+          "concurrency": {
+            "runs": 1
+          }
+        }
+      }
+    },
+    "actions": {
+      "Settings": {
+        "type": "Compose",
+        "inputs": {
+          "mode": "__MODE__",
+          "leadDays": "@int('__LEAD_DAYS__')",
+          "repeatDays": 7,
+          "maxAgeDays": 14,
+          "team": "__TEAM_MAILBOX__",
+          "testTo": "__TEST_TO__"
+        },
+        "runAfter": {}
+      },
+      "Today": {
+        "type": "Compose",
+        "inputs": "@convertTimeZone(utcNow(), 'UTC', 'W. Europe Standard Time', 'yyyy-MM-dd')",
+        "runAfter": {
+          "Settings": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Reports": {
+        "type": "InitializeVariable",
+        "runAfter": {
+          "Today": [
+            "Succeeded"
+          ]
+        },
+        "inputs": {
+          "variables": [
+            {
+              "name": "Reports",
+              "type": "array",
+              "value": []
+            }
+          ]
+        }
+      },
+      "Sent": {
+        "type": "InitializeVariable",
+        "runAfter": {
+          "Reports": [
+            "Succeeded"
+          ]
+        },
+        "inputs": {
+          "variables": [
+            {
+              "name": "Sent",
+              "type": "array",
+              "value": []
+            }
+          ]
+        }
+      },
+      "Log": {
+        "type": "InitializeVariable",
+        "runAfter": {
+          "Sent": [
+            "Succeeded"
+          ]
+        },
+        "inputs": {
+          "variables": [
+            {
+              "name": "Log",
+              "type": "string",
+              "value": "[]"
+            }
+          ]
+        }
+      },
+      "Is_xlsx": {
+        "type": "If",
+        "expression": "@endsWith(toLower(triggerOutputs()?['body/{FilenameWithExtension}']), '.xlsx')",
+        "actions": {
+          "Wait_for_second_file": {
+            "type": "Wait",
+            "runAfter": {},
+            "inputs": {
+              "interval": {
+                "count": 5,
+                "unit": "Minute"
+              }
+            }
+          },
+          "List_files": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_sharepointonline",
+                "connectionName": "shared_sharepointonline",
+                "operationId": "GetFileItems",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+              },
+              "parameters": {
+                "dataset": "__EXPORT_SITE__",
+                "table": "__EXPORT_LIBRARY__",
+                "folderPath": "__EXPORT_FOLDER__",
+                "$orderby": "Created desc",
+                "$top": 20
+              }
+            },
+            "runAfter": {
+              "Wait_for_second_file": [
+                "Succeeded"
+              ]
+            }
+          },
+          "Xlsx": {
+            "type": "Query",
+            "runAfter": {
+              "List_files": [
+                "Succeeded"
+              ]
+            },
+            "inputs": {
+              "from": "@body('List_files')?['value']",
+              "where": "@endsWith(toLower(item()?['{FilenameWithExtension}']), '.xlsx')"
+            }
+          },
+          "Each_file": {
+            "type": "Foreach",
+            "foreach": "@take(body('Xlsx'), 6)",
+            "runAfter": {
+              "Xlsx": [
+                "Succeeded"
+              ]
+            },
+            "runtimeConfiguration": {
+              "concurrency": {
+                "repetitions": 1
+              }
+            },
+            "actions": {
+              "Read_file": {
+                "type": "OpenApiConnection",
+                "inputs": {
+                  "host": {
+                    "connectionReferenceName": "shared_excelonlinebusiness",
+                    "connectionName": "shared_excelonlinebusiness",
+                    "operationId": "__RUN_SCRIPT__",
+                    "apiId": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness"
+                  },
+                  "parameters": {
+                    "file": "@items('Each_file')?['{Identifier}']",
+                    "ScriptParameters/mode": "extract",
+                    "ScriptParameters/today": "@outputs('Today')",
+                    "ScriptParameters/reports": "-",
+                    "ScriptParameters/log": "-",
+                    "ScriptParameters/settings": "-"
+                  }
+                },
+                "runAfter": {}
+              },
+              "Keep_report": {
+                "type": "AppendToArrayVariable",
+                "inputs": {
+                  "name": "Reports",
+                  "value": {
+                    "file": "@items('Each_file')?['{FilenameWithExtension}']",
+                    "created": "@items('Each_file')?['Created']",
+                    "id": "@items('Each_file')?['{Identifier}']",
+                    "report": "@body('Read_file')?['result']"
+                  }
+                },
+                "runAfter": {
+                  "Read_file": [
+                    "Succeeded"
+                  ]
+                }
+              },
+              "Keep_unreadable": {
+                "type": "AppendToArrayVariable",
+                "inputs": {
+                  "name": "Reports",
+                  "value": {
+                    "file": "@items('Each_file')?['{FilenameWithExtension}']",
+                    "created": "@items('Each_file')?['Created']"
+                  }
+                },
+                "runAfter": {
+                  "Read_file": [
+                    "Failed",
+                    "TimedOut"
+                  ]
+                }
+              }
+            }
+          },
+          "Readable": {
+            "type": "Query",
+            "runAfter": {
+              "Each_file": [
+                "Succeeded"
+              ]
+            },
+            "inputs": {
+              "from": "@variables('Reports')",
+              "where": "@not(empty(item()?['id']))"
+            }
+          },
+          "Something_readable": {
+            "type": "If",
+            "expression": {
+              "and": [
+                {
+                  "greater": [
+                    "@length(body('Readable'))",
+                    0
+                  ]
+                }
+              ]
+            },
+            "actions": {},
+            "else": {
+              "actions": {
+                "Stop_NoExport": {
+                  "type": "Terminate",
+                  "runAfter": {},
+                  "inputs": {
+                    "runStatus": "Failed",
+                    "runError": {
+                      "code": "NoExport",
+                      "message": "No readable Excel file in the exports folder."
+                    }
+                  }
+                }
+              }
+            },
+            "runAfter": {
+              "Readable": [
+                "Succeeded"
+              ]
+            }
+          },
+          "Find_log": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_sharepointonline",
+                "connectionName": "shared_sharepointonline",
+                "operationId": "GetFileMetadataByPath",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+              },
+              "parameters": {
+                "dataset": "__SITE_URL__",
+                "path": "__FOLDER__/state/__LOG_FILE__"
+              }
+            },
+            "runAfter": {
+              "Something_readable": [
+                "Succeeded"
+              ]
+            }
+          },
+          "Log_known": {
+            "type": "If",
+            "expression": {
+              "or": [
+                {
+                  "equals": [
+                    "@outputs('Find_log')?['statusCode']",
+                    200
+                  ]
+                },
+                {
+                  "equals": [
+                    "@outputs('Find_log')?['statusCode']",
+                    404
+                  ]
+                }
+              ]
+            },
+            "actions": {},
+            "else": {
+              "actions": {
+                "Stop_LogUnreadable": {
+                  "type": "Terminate",
+                  "runAfter": {},
+                  "inputs": {
+                    "runStatus": "Failed",
+                    "runError": {
+                      "code": "LogUnreadable",
+                      "message": "The send log could not be read. Nothing was sent."
+                    }
+                  }
+                }
+              }
+            },
+            "runAfter": {
+              "Find_log": [
+                "Succeeded",
+                "Failed"
+              ]
+            }
+          },
+          "Log_exists": {
+            "type": "If",
+            "expression": {
+              "and": [
+                {
+                  "equals": [
+                    "@outputs('Find_log')?['statusCode']",
+                    200
+                  ]
+                }
+              ]
+            },
+            "actions": {
+              "Get_log": {
+                "type": "OpenApiConnection",
+                "inputs": {
+                  "host": {
+                    "connectionReferenceName": "shared_sharepointonline",
+                    "connectionName": "shared_sharepointonline",
+                    "operationId": "GetFileContent",
+                    "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                  },
+                  "parameters": {
+                    "dataset": "__SITE_URL__",
+                    "id": "@body('Find_log')?['Id']",
+                    "inferContentType": false
+                  }
+                },
+                "runAfter": {}
+              },
+              "Use_log": {
+                "type": "SetVariable",
+                "inputs": {
+                  "name": "Log",
+                  "value": "@base64ToString(body('Get_log')?['$content'])"
+                },
+                "runAfter": {
+                  "Get_log": [
+                    "Succeeded"
+                  ]
+                }
+              }
+            },
+            "else": {
+              "actions": {}
+            },
+            "runAfter": {
+              "Log_known": [
+                "Succeeded"
+              ]
+            }
+          },
+          "Plan": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionReferenceName": "shared_excelonlinebusiness",
+                "connectionName": "shared_excelonlinebusiness",
+                "operationId": "__RUN_SCRIPT__",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness"
+              },
+              "parameters": {
+                "file": "@first(body('Readable'))?['id']",
+                "ScriptParameters/mode": "plan",
+                "ScriptParameters/today": "@outputs('Today')",
+                "ScriptParameters/reports": "@string(variables('Reports'))",
+                "ScriptParameters/log": "@variables('Log')",
+                "ScriptParameters/settings": "@string(outputs('Settings'))"
+              }
+            },
+            "runAfter": {
+              "Log_exists": [
+                "Succeeded"
+              ]
+            }
+          },
+          "Mails": {
+            "type": "Foreach",
+            "foreach": "@body('Plan')?['result']?['mails']",
+            "runAfter": {
+              "Plan": [
+                "Succeeded"
+              ]
+            },
+            "runtimeConfiguration": {
+              "concurrency": {
+                "repetitions": 1
+              }
+            },
+            "actions": {
+              "Send_reminder": {
+                "type": "OpenApiConnection",
+                "inputs": {
+                  "host": {
+                    "connectionReferenceName": "shared_office365",
+                    "connectionName": "shared_office365",
+                    "operationId": "SendEmailV2",
+                    "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                  },
+                  "parameters": {
+                    "emailMessage/To": "@items('Mails')?['to']",
+                    "emailMessage/Subject": "@items('Mails')?['subject']",
+                    "emailMessage/Body": "@items('Mails')?['html']",
+                    "emailMessage/Importance": "Normal",
+                    "emailMessage/Sensitivity": "__LABEL_ID__",
+                    "emailMessage/From": "__SEND_FROM__",
+                    "emailMessage/Cc": "@if(empty(items('Mails')?['cc']), null, items('Mails')?['cc'])"
+                  }
+                },
+                "runAfter": {}
+              },
+              "Keep_sent": {
+                "type": "AppendToArrayVariable",
+                "inputs": {
+                  "name": "Sent",
+                  "value": "@setProperty(items('Mails')?['log'], 'at', utcNow())"
+                },
+                "runAfter": {
+                  "Send_reminder": [
+                    "Succeeded"
+                  ]
+                }
+              }
+            }
+          },
+          "Something_sent": {
+            "type": "If",
+            "expression": {
+              "and": [
+                {
+                  "greater": [
+                    "@length(variables('Sent'))",
+                    0
+                  ]
+                }
+              ]
+            },
+            "actions": {
+              "Find_log_again": {
+                "type": "OpenApiConnection",
+                "inputs": {
+                  "host": {
+                    "connectionReferenceName": "shared_sharepointonline",
+                    "connectionName": "shared_sharepointonline",
+                    "operationId": "GetFileMetadataByPath",
+                    "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                  },
+                  "parameters": {
+                    "dataset": "__SITE_URL__",
+                    "path": "__FOLDER__/state/__LOG_FILE__"
+                  }
+                },
+                "runAfter": {}
+              },
+              "Log_there": {
+                "type": "If",
+                "expression": {
+                  "and": [
+                    {
+                      "equals": [
+                        "@outputs('Find_log_again')?['statusCode']",
+                        200
+                      ]
+                    }
+                  ]
+                },
+                "actions": {
+                  "Get_log_again": {
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "connectionReferenceName": "shared_sharepointonline",
+                        "connectionName": "shared_sharepointonline",
+                        "operationId": "GetFileContent",
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                      },
+                      "parameters": {
+                        "dataset": "__SITE_URL__",
+                        "id": "@body('Find_log_again')?['Id']",
+                        "inferContentType": false
+                      }
+                    },
+                    "runAfter": {}
+                  },
+                  "Update_log": {
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "connectionReferenceName": "shared_sharepointonline",
+                        "connectionName": "shared_sharepointonline",
+                        "operationId": "UpdateFile",
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                      },
+                      "parameters": {
+                        "dataset": "__SITE_URL__",
+                        "id": "@body('Find_log_again')?['Id']",
+                        "body": "@string(union(json(base64ToString(body('Get_log_again')?['$content'])), variables('Sent')))"
+                      }
+                    },
+                    "runAfter": {
+                      "Get_log_again": [
+                        "Succeeded"
+                      ]
+                    }
+                  }
+                },
+                "else": {
+                  "actions": {
+                    "Log_missing": {
+                      "type": "If",
+                      "expression": {
+                        "and": [
+                          {
+                            "equals": [
+                              "@outputs('Find_log_again')?['statusCode']",
+                              404
+                            ]
+                          }
+                        ]
+                      },
+                      "actions": {
+                        "Create_log": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connectionReferenceName": "shared_sharepointonline",
+                              "connectionName": "shared_sharepointonline",
+                              "operationId": "CreateFile",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                            },
+                            "parameters": {
+                              "dataset": "__SITE_URL__",
+                              "folderPath": "__FOLDER__/state",
+                              "name": "__LOG_FILE__",
+                              "body": "@string(variables('Sent'))"
+                            }
+                          },
+                          "runAfter": {}
+                        }
+                      },
+                      "else": {
+                        "actions": {
+                          "Stop_LogNotWritten": {
+                            "type": "Terminate",
+                            "runAfter": {},
+                            "inputs": {
+                              "runStatus": "Failed",
+                              "runError": {
+                                "code": "LogNotWritten",
+                                "message": "Mails were sent, but the send log could not be written."
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "runAfter": {}
+                    }
+                  }
+                },
+                "runAfter": {
+                  "Find_log_again": [
+                    "Succeeded",
+                    "Failed"
+                  ]
+                }
+              }
+            },
+            "else": {
+              "actions": {}
+            },
+            "runAfter": {
+              "Mails": [
+                "Succeeded",
+                "Failed",
+                "TimedOut",
+                "Skipped"
+              ]
+            }
+          },
+          "All_sent": {
+            "type": "If",
+            "expression": {
+              "and": [
+                {
+                  "equals": [
+                    "@length(variables('Sent'))",
+                    "@length(coalesce(body('Plan')?['result']?['mails'], json('[]')))"
+                  ]
+                },
+                {
+                  "equals": [
+                    "@empty(body('Plan')?['result'])",
+                    false
+                  ]
+                }
+              ]
+            },
+            "actions": {},
+            "else": {
+              "actions": {
+                "Stop_NotAllSent": {
+                  "type": "Terminate",
+                  "runAfter": {},
+                  "inputs": {
+                    "runStatus": "Failed",
+                    "runError": {
+                      "code": "NotAllSent",
+                      "message": "Not every reminder could be sent. The next run tries the missing ones again."
+                    }
+                  }
+                }
+              }
+            },
+            "runAfter": {
+              "Something_sent": [
+                "Succeeded"
+              ]
+            }
+          }
+        },
+        "else": {
+          "actions": {}
+        },
+        "runAfter": {
+          "Log": [
+            "Succeeded"
+          ]
+        }
+      }
+    }
+  }
+}
+'''
+
 FILES['power-automate/definitions/rotation-reminder-now.json'] = '''{
   "displayName": "Approval Desk - rotation reminder by hand",
   "connectionReferences": [
@@ -12442,7 +13875,12 @@ FILES['power-automate/definitions/test-export.json'] = '''{
                 "apiId": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness"
               },
               "parameters": {
-                "file": "@triggerOutputs()?['body/{Identifier}']"
+                "file": "@triggerOutputs()?['body/{Identifier}']",
+                "ScriptParameters/mode": "check",
+                "ScriptParameters/today": "-",
+                "ScriptParameters/reports": "-",
+                "ScriptParameters/log": "-",
+                "ScriptParameters/settings": "-"
               }
             },
             "runAfter": {}
@@ -12933,36 +14371,76 @@ Whoever owns the flow's account could write stamps. Acceptable and documented fo
 6. Import into a **new** source (a new subfolder of `imports/`). Its stamp must appear too; if it does not, the trigger does not cover subfolders in your tenant (see *Second folder*).
 '''
 
-FILES['power-automate/office-scripts/read-export.ts'] = '''// VERSION 1 - Access Approvals: read export (Office Script)
-// Reads one export of the CyberArk report or the entitlements log and says what is in it.
-// It changes nothing in the workbook and returns counts only: no names, no addresses, no numbers of people.
+FILES['power-automate/office-scripts/read-export.ts'] = '''// VERSION 2 - Access Approvals: read export (Office Script)
+// mode "check":   says what is in this workbook, counts only (test flow).
+// mode "extract": the accounts (CyberArk) or the Access Admins (entitlements log) in this workbook.
+// mode "plan":    from the extracts of the newest files and the send log: which reminder mails go out now.
+// The script changes nothing in the workbook and sends nothing; the flow does the sending.
 // Rules for changes (learned in the real environment): read the workbook only in main, no try...catch
 // outside main, no own function that takes a function. Excel rewrites such places before the run.
 
-interface ExportReport {
+type Cell = string | number | boolean;
+
+interface Account { key: string; safe: string; join: string; account: string; platform: string; due: string; }
+interface Holder { join: string; name: string; email: string; }
+interface ExportData { exportDay: string; accounts: Account[]; holders: Holder[]; }
+
+interface LogAccount { key: string; due: string; }
+interface LogEntry { to: string; cc: string; accounts: LogAccount[]; }
+interface MailLog { kind: string; entries: LogEntry[]; }
+interface Mail { to: string; cc: string; subject: string; html: string; log: MailLog; }
+
+interface ScriptResult {
   ok: boolean;
   kind: string;
   rows: number;
   kept: number;
   lines: string[];
+  data: string;
+  mails: Mail[];
 }
 
-type Cell = string | number | boolean;
+/** One file of the exports folder as the flow hands it over; report is missing when it could not be read. */
+interface FileReport { file: string; created: string; report?: ScriptResult; }
+interface Settings { mode: string; leadDays: number; repeatDays: number; maxAgeDays: number; team: string; testTo: string; }
+interface Due { account: Account; daysLeft: number; }
+interface Group { email: string; name: string; items: Due[]; }
+interface SentRun { at: string; kind: string; entries: LogEntry[]; }
 
-function main(workbook: ExcelScript.Workbook): ExportReport {
+const EXCEL_EPOCH = 25569; // 1970-01-01 as Excel counts days
+const TEST_SAMPLES = 5;
+
+function main(
+  workbook: ExcelScript.Workbook,
+  mode: string = "check",
+  today: string = "-",
+  reports: string = "-",
+  log: string = "-",
+  settings: string = "-"
+): ScriptResult {
+  if (mode === "plan") {
+    return plan(today, JSON.parse(reports) as FileReport[], JSON.parse(log) as SentRun[], JSON.parse(settings) as Settings);
+  }
   const range = workbook.getWorksheets()[0].getUsedRange(true);
   const cells: Cell[][] = range ? range.getValues() : [];
-  return describe(cells, Math.floor(Date.now() / 86400000) + 25569);
+  const day = /^\\d{4}-\\d{2}-\\d{2}$/.test(today) ? today : new Date().toISOString().substring(0, 10);
+  const result = readExport(cells, day);
+  if (mode !== "extract") result.data = "";
+  return result;
 }
 
-/** today: the day as Excel counts it (days since 1899-12-30). */
-function describe(cells: Cell[][], today: number): ExportReport {
-  const report: ExportReport = { ok: false, kind: "unknown", rows: 0, kept: 0, lines: [] };
+function emptyResult(kind: string): ScriptResult {
+  return { ok: false, kind: kind, rows: 0, kept: 0, lines: [], data: "", mails: [] };
+}
+
+// ------------------------------------------------------------------ reading one export
+function readExport(cells: Cell[][], today: string): ScriptResult {
+  const result = emptyResult("unknown");
   let headerAt = -1;
   for (let i = 0; i < Math.min(cells.length, 15) && headerAt < 0; i++) {
     const names = cells[i].map((c) => text(c));
-    if (names.indexOf("SAFE") >= 0 && names.indexOf("RotationTargetDate") >= 0) { headerAt = i; report.kind = "CyberArk"; }
-    else if (names.indexOf("AccessRightName") >= 0 && names.indexOf("Email Address") >= 0) { headerAt = i; report.kind = "Entitlements"; }
+    if (names.indexOf("SAFE") >= 0 && names.indexOf("RotationTargetDate") >= 0) { headerAt = i; result.kind = "CyberArk"; }
+    else if (names.indexOf("AccessRightName") >= 0 && names.indexOf("Email Address") >= 0) { headerAt = i; result.kind = "Entitlements"; }
   }
   const notes: string[] = [];
   const rows: Cell[][] = [];
@@ -12970,106 +14448,335 @@ function describe(cells: Cell[][], today: number): ExportReport {
     if (i === headerAt) continue;
     const filled = cells[i].filter((c) => text(c) !== "");
     if (filled.length === 0) continue;
+    // Power BI adds rows with one filled cell: "Total", the filters, and that rows were left out
     if (filled.length === 1 && isNote(text(filled[0]))) notes.push(text(filled[0]));
     else if (i > headerAt) rows.push(cells[i]);
   }
-  report.rows = rows.length;
+  result.rows = rows.length;
   if (headerAt < 0) {
-    report.lines.push("Not recognised: neither the CyberArk nor the entitlements columns were found.");
-    return report;
+    result.lines.push("Not recognised: neither the CyberArk nor the entitlements columns were found.");
+    return result;
   }
   const header = cells[headerAt].map((c) => text(c));
-  report.lines.push("Data rows: " + rows.length);
-  if (report.kind === "CyberArk") readVault(header, rows, today, report);
-  else readEntitlements(header, rows, today, report);
+  result.lines.push("Data rows: " + rows.length);
+  if (result.kind === "CyberArk") readVault(header, rows, today, result);
+  else readEntitlements(header, rows, today, result);
 
   let incomplete = false;
   for (const note of notes) {
-    report.lines.push("Note in the file: " + escapeHtml(note.split(/\\r?\\n/).join(" | ")));
+    if (note.toLowerCase() === "total") continue;
+    result.lines.push("Note in the file: " + escapeHtml(note.split(/\\r?\\n/).join(" | ")));
     if (isOmission(note)) incomplete = true;
   }
-  if (incomplete) report.lines.push("INCOMPLETE: the file says that rows were left out. Filter the report and export again.");
-  report.ok = !incomplete && report.kept > 0;
-  return report;
+  if (incomplete) result.lines.push("INCOMPLETE: the file says that rows were left out. Filter the report and export again.");
+  result.ok = !incomplete && result.kept > 0;
+  return result;
 }
 
-function readVault(header: string[], rows: Cell[][], today: number, report: ExportReport): void {
-  const team = header.indexOf("Team"), safe = header.indexOf("SAFE");
-  const deleted = header.indexOf("Deleted"), due = header.indexOf("RotationTargetDate");
-  if (team < 0 || deleted < 0) {
-    report.lines.push("Missing column: " + (team < 0 ? "Team" : "Deleted"));
+function readVault(header: string[], rows: Cell[][], today: string, result: ScriptResult): void {
+  const at = (name: string): number => header.indexOf(name);
+  const team = at("Team"), safe = at("SAFE"), deleted = at("Deleted"), due = at("RotationTargetDate");
+  const name = at("NAME (Click to open in CyberArk)"), user = at("USERNAME"), address = at("ADDRESS"), left = at("DaysUntilRotationDue");
+  const missing = ["Team", "Deleted", "USERNAME"].filter((n) => header.indexOf(n) < 0);
+  if (missing.length) {
+    result.lines.push("Missing column: " + missing.join(", "));
     return;
   }
-  const keys: string[] = [];
+  const extract: ExportData = { exportDay: "", accounts: [], holders: [] };
+  const joins: string[] = [];
   let soon = 0, overdue = 0, noDate = 0;
   for (const row of rows) {
     if (text(row[team]).toLowerCase() !== "social media" || isTrue(row[deleted])) continue;
-    report.kept++;
-    const key = safeKey(text(row[safe]));
-    if (keys.indexOf(key) < 0) keys.push(key);
-    const day = row[due];
-    if (typeof day !== "number") noDate++;
-    else if (Math.floor(day) < today) overdue++;
-    else if (Math.floor(day) <= today + 30) soon++;
+    const day = isoDay(row[due]);
+    const account: Account = {
+      key: text(row[safe]) + "/" + (name < 0 ? text(row[user]) : text(row[name])),
+      safe: text(row[safe]), join: safeKey(text(row[safe])), account: text(row[user]),
+      platform: address < 0 ? "" : text(row[address]), due: day
+    };
+    extract.accounts.push(account);
+    if (joins.indexOf(account.join) < 0) joins.push(account.join);
+    if (day === "") { noDate++; continue; }
+    const days = daysBetween(today, day);
+    if (days < 0) overdue++;
+    else if (days <= 30) soon++;
+    // the report writes due date and days left, so their difference is the day of the export
+    const daysLeft = left < 0 ? "" : row[left];
+    if (extract.exportDay === "" && typeof daysLeft === "number") extract.exportDay = addDays(day, -Math.round(daysLeft));
   }
-  report.lines.push("Social media accounts, not deleted: " + report.kept);
-  report.lines.push("Different safes: " + keys.length + " (" + keys.filter((k) => /^\\d+$/.test(k)).length + " with a number, the rest with a name)");
-  report.lines.push("Due within 30 days: " + soon);
-  report.lines.push("Overdue: " + overdue);
-  if (noDate) report.lines.push("Without a readable due date: " + noDate);
+  result.kept = extract.accounts.length;
+  result.data = JSON.stringify(extract);
+  result.lines.push("Social media accounts, not deleted: " + result.kept);
+  result.lines.push("Different safes: " + joins.length + " (" + joins.filter((k) => /^\\d+$/.test(k)).length + " with a number, the rest with a name)");
+  result.lines.push("Due within 30 days: " + soon);
+  result.lines.push("Overdue: " + overdue);
+  if (noDate) result.lines.push("Without a readable due date: " + noDate);
 }
 
-function readEntitlements(header: string[], rows: Cell[][], today: number, report: ExportReport): void {
-  const right = header.indexOf("AccessRightName"), mail = header.indexOf("Email Address");
-  const status = header.indexOf("Status"), until = header.indexOf("VALIDTO");
-  if (status < 0) {
-    report.lines.push("Missing column: Status");
+function readEntitlements(header: string[], rows: Cell[][], today: string, result: ScriptResult): void {
+  const right = header.indexOf("AccessRightName"), mail = header.indexOf("Email Address"), status = header.indexOf("Status");
+  const from = header.indexOf("VALIDFROM"), until = header.indexOf("VALIDTO"), updated = header.indexOf("UpdateDate");
+  const gpn = header.indexOf("Identity GPN"), first = header.indexOf("First Name");
+  const missing = ["Status", "UpdateDate", "VALIDTO"].filter((n) => header.indexOf(n) < 0);
+  if (missing.length) {
+    result.lines.push("Missing column: " + missing.join(", "));
     return;
   }
-  const keys: string[] = [];
-  let admin = 0, ended = 0, noMail = 0;
+  // The log can hold several rows per person and entitlement: only the newest one says what is true now.
+  const newest = new Map<string, Cell[]>();
+  let admin = 0;
   for (const row of rows) {
-    const name = text(row[right]);
-    if (!/_PWADM$/i.test(name)) continue;
+    if (!/_PWADM$/i.test(text(row[right]))) continue;
     admin++;
-    if (text(row[status]).toLowerCase() !== "active") continue;
-    const end: Cell = until < 0 ? "" : row[until];
-    if (typeof end === "number" && Math.floor(end) < today) { ended++; continue; }
-    if (text(row[mail]).indexOf("@") < 1) { noMail++; continue; }
-    report.kept++;
-    const key = name.replace(/_PWADM$/i, "");
-    if (keys.indexOf(key) < 0) keys.push(key);
+    const person = gpn >= 0 && text(row[gpn]) !== "" ? text(row[gpn]) : text(row[mail]).toLowerCase();
+    const key = text(row[right]).toUpperCase() + "|" + person;
+    const known = newest.get(key);
+    if (known === undefined || moment(row[updated]) >= moment(known[updated])) newest.set(key, row);
   }
-  report.lines.push("Rows with _PWADM: " + admin);
-  report.lines.push("Of these usable (active, not expired, with e-mail): " + report.kept);
-  report.lines.push("Different entitlements with at least one recipient: " + keys.length);
-  if (ended) report.lines.push("Active but past their end date: " + ended);
-  if (noMail) report.lines.push("Active but without an e-mail address: " + noMail);
+  const extract: ExportData = { exportDay: "", accounts: [], holders: [] };
+  const joins: string[] = [];
+  let ended = 0, noMail = 0;
+  for (const row of Array.from(newest.values())) {
+    if (text(row[status]).toLowerCase() !== "active") continue;
+    const start = from < 0 ? "" : isoDay(row[from]), end = isoDay(row[until]);
+    if ((end !== "" && end < today) || (start !== "" && start > today)) { ended++; continue; }
+    if (!/^[^@\\s;,]+@[^@\\s;,]+$/.test(text(row[mail]))) { noMail++; continue; }
+    const join = text(row[right]).replace(/_PWADM$/i, "").toUpperCase();
+    extract.holders.push({ join: join, name: first < 0 ? "" : text(row[first]), email: text(row[mail]).toLowerCase() });
+    if (joins.indexOf(join) < 0) joins.push(join);
+  }
+  result.kept = extract.holders.length;
+  result.data = JSON.stringify(extract);
+  result.lines.push("Rows with _PWADM: " + admin);
+  result.lines.push("Access Admins now (newest row active and valid, with e-mail): " + result.kept);
+  result.lines.push("Different entitlements with at least one recipient: " + joins.length);
+  if (ended) result.lines.push("Active but outside their validity: " + ended);
+  if (noMail) result.lines.push("Active but without an e-mail address: " + noMail);
 }
 
+// ------------------------------------------------------------------ which mails go out now
+function plan(today: string, files: FileReport[], sent: SentRun[], settings: Settings): ScriptResult {
+  const result = emptyResult("plan");
+  const test = settings.mode !== "live";
+  const ordered = files.slice().sort((a, b) => (a.created < b.created ? 1 : a.created > b.created ? -1 : 0));
+  const vault = ordered.filter((f) => f.report && f.report.kind === "CyberArk")[0];
+  const rights = ordered.filter((f) => f.report && f.report.kind === "Entitlements")[0];
+
+  const hold: string[] = [];
+  if (!vault) hold.push("No CyberArk export was found among the newest files.");
+  if (!rights) hold.push("No entitlements export was found among the newest files.");
+  for (const file of ordered) {
+    const newer = (!vault || file.created > vault.created) || (!rights || file.created > rights.created);
+    if (!file.report && newer) hold.push("A new file could not be read (is it still open in Excel?): " + file.file);
+  }
+  for (const file of [vault, rights]) {
+    if (!file || !file.report) continue;
+    if (!file.report.ok) hold.push("The newest " + file.report.kind + " export cannot be used: " + file.file + ". " + file.report.lines.filter((l) => /^(INCOMPLETE|Missing)/.test(l)).join(" "));
+    const uploaded = file.created.substring(0, 10);
+    const written = file.report.data === "" ? "" : (JSON.parse(file.report.data) as ExportData).exportDay;
+    const day = written !== "" && written < uploaded ? written : uploaded;
+    const age = daysBetween(day, today);
+    if (age > settings.maxAgeDays) hold.push("The newest " + file.report.kind + " export is " + age + " days old: " + file.file + ".");
+  }
+  if (hold.length) return held(hold, test, settings, result);
+
+  const accounts = (JSON.parse((vault.report as ScriptResult).data) as ExportData).accounts;
+  const holders = (JSON.parse((rights.report as ScriptResult).data) as ExportData).holders;
+  const byJoin = new Map<string, Holder[]>();
+  for (const holder of holders) {
+    const list = byJoin.get(holder.join) || [];
+    if (!list.some((h) => h.email === holder.email)) list.push(holder);
+    byJoin.set(holder.join, list);
+  }
+  const withAdmin = accounts.filter((a) => byJoin.has(a.join.toUpperCase())).length;
+  if (withAdmin * 2 < accounts.length) {
+    return held(["Only " + withAdmin + " of " + accounts.length + " accounts have an Access Admin in the entitlements export. Please check its filter."], test, settings, result);
+  }
+
+  const lastSent = new Map<string, string>();
+  for (const run of sent) {
+    for (const entry of run.entries) {
+      for (const a of entry.accounts) {
+        const key = entry.to + "|" + a.key + "|" + a.due, day = run.at.substring(0, 10);
+        if ((lastSent.get(key) || "") < day) lastSent.set(key, day);
+      }
+    }
+  }
+
+  const groups = new Map<string, Group>();
+  const orphans: Group = { email: settings.team, name: "", items: [] };
+  let inWindow = 0, waiting = 0;
+  for (const account of accounts) {
+    const daysLeft = account.due === "" ? 0 : daysBetween(today, account.due);
+    if (account.due !== "" && daysLeft > settings.leadDays) continue;
+    inWindow++;
+    const admins = byJoin.get(account.join.toUpperCase()) || [];
+    // no Access Admin, or no due date to remind of: the team has to look at it
+    const forTeam = admins.length === 0 || account.due === "";
+    const people: Holder[] = forTeam ? [{ join: "", name: "", email: settings.team }] : admins;
+    for (const person of people) {
+      const last = lastSent.get(person.email + "|" + account.key + "|" + account.due);
+      if (last !== undefined && daysBetween(last, today) < settings.repeatDays) { waiting++; continue; }
+      const group = forTeam ? orphans : groups.get(person.email) || { email: person.email, name: person.name, items: [] };
+      group.items.push({ account: account, daysLeft: daysLeft });
+      if (!forTeam) groups.set(person.email, group);
+    }
+  }
+  const list = Array.from(groups.values()).sort((a, b) => (a.email < b.email ? -1 : 1));
+  for (const group of list.concat([orphans])) {
+    group.items.sort((a, b) => a.daysLeft - b.daysLeft || (a.account.key < b.account.key ? -1 : 1));
+  }
+  const mails = list.map((g) => personMail(g, test, settings));
+  if (orphans.items.length) mails.push(teamMail(orphans, test, settings));
+
+  result.ok = true;
+  result.rows = accounts.length;
+  result.kept = mails.length;
+  result.lines.push("Accounts: " + accounts.length + ", with an Access Admin: " + withAdmin);
+  result.lines.push("Due within " + settings.leadDays + " days or overdue: " + inWindow);
+  result.lines.push("Mails now: " + mails.length);
+  if (waiting) result.lines.push("Already reminded in the last " + settings.repeatDays + " days (person and account): " + waiting);
+  result.mails = test ? testMails(mails, list, orphans, [vault.file, rights.file], settings, result.lines) : mails;
+  return result;
+}
+
+/** Nothing may go out on data that cannot be trusted: one mail to the team says why. */
+function held(reasons: string[], test: boolean, settings: Settings, result: ScriptResult): ScriptResult {
+  result.lines = reasons.map((r) => "ON HOLD: " + r);
+  result.mails = [{
+    to: test ? settings.testTo : settings.team, cc: "",
+    subject: (test ? "[TEST] " : "") + "Password reminders on hold: export missing or not usable",
+    html: (test ? wouldGo(settings.team, "") : "") + "<p>No password reminders were sent, because the exports cannot be used:</p><ul>" +
+      reasons.map((r) => "<li>" + escapeHtml(r) + "</li>").join("") + "</ul><p>Please upload a new export to the exports folder. The reminders then go out by themselves.</p>",
+    log: { kind: "held", entries: [] }
+  }];
+  result.kept = 1;
+  return result;
+}
+
+function personMail(group: Group, test: boolean, settings: Settings): Mail {
+  const cc = settings.team === group.email ? "" : settings.team;
+  const late = group.items.filter((i) => i.daysLeft < 0).length;
+  return {
+    to: test ? settings.testTo : group.email, cc: test ? "" : cc,
+    subject: (test ? "[TEST] " : "") + (late ? "Overdue: change the password of " : "Please change the password of ") + count(group.items.length, "social media account"),
+    html: (test ? wouldGo(group.email, cc) : "") + "<p>Hello" + (group.name === "" ? "" : " " + escapeHtml(group.name)) + ",</p>" +
+      "<p>You are an Access Admin of the social media account" + (group.items.length === 1 ? "" : "s") + " below. The password has to be changed every 180 days. " +
+      "Please change it in CyberArk by the due date.</p>" + table(group.items) +
+      "<p>If another Access Admin has already changed it, you do not need to do anything. The reminder is repeated about once a week until the change shows in the CyberArk export.</p>" +
+      "<p>Questions: " + escapeHtml(settings.team) + "</p>",
+    log: { kind: "reminder", entries: [logEntry(group, cc)] }
+  };
+}
+
+function teamMail(group: Group, test: boolean, settings: Settings): Mail {
+  return {
+    to: test ? settings.testTo : settings.team, cc: "",
+    subject: (test ? "[TEST] " : "") + "No Access Admin or no due date: " + count(group.items.length, "social media account"),
+    html: (test ? wouldGo(settings.team, "") : "") + "<p>Nobody could be reminded about these accounts, because no Access Admin was found in the entitlements export or the due date is missing. Please follow up.</p>" + table(group.items),
+    log: { kind: "team", entries: [logEntry(group, "")] }
+  };
+}
+
+/** Test: one overview of everything that would go out, and the first few mails as they would look. */
+function testMails(mails: Mail[], groups: Group[], orphans: Group, files: string[], settings: Settings, lines: string[]): Mail[] {
+  const all = orphans.items.length ? groups.concat([orphans]) : groups;
+  const entries: LogEntry[] = [];
+  for (const mail of mails) for (const entry of mail.log.entries) entries.push(entry);
+  const rows = all.map((g) => "<tr>" + cell(g.email + (g === orphans ? " (team)" : "")) +
+    cell(g.items.map((i) => i.account.account + " (" + dueText(i) + ")").join("; ")) + "</tr>").join("");
+  const overview: Mail = {
+    to: settings.testTo, cc: "",
+    subject: "[TEST] Password reminders: " + mails.length + " would go out now",
+    html: "<p><b>Test: nobody else got a mail.</b> The test looks " + settings.leadDays + " days ahead.</p>" +
+      "<p>Read: " + files.map((f) => escapeHtml(f)).join(", ") + "</p><p>" + lines.map((l) => escapeHtml(l)).join("<br>") + "</p>" +
+      (rows === "" ? "" : TABLE + "<tr>" + head("Would go to") + head("Accounts") + "</tr>" + rows + "</table>") +
+      (mails.length ? "<p>The next " + Math.min(mails.length, TEST_SAMPLES) + " mails show what the recipients would see.</p>" : ""),
+    log: { kind: "test", entries: entries }
+  };
+  const samples = mails.slice(0, TEST_SAMPLES).map((m): Mail => ({ to: m.to, cc: m.cc, subject: m.subject, html: m.html, log: { kind: "sample", entries: [] } }));
+  return [overview].concat(samples);
+}
+
+function logEntry(group: Group, cc: string): LogEntry {
+  return { to: group.email, cc: cc, accounts: group.items.map((i) => ({ key: i.account.key, due: i.account.due })) };
+}
+
+// ------------------------------------------------------------------ mail pieces
+const TABLE = "<table style=\\"border-collapse:collapse;border-top:1px solid #000;border-bottom:1px solid #000\\">";
+
+function head(value: string): string {
+  return "<th style=\\"text-align:left;vertical-align:bottom;padding:4px 16px 4px 0;border-bottom:1px solid #000\\">" + value + "</th>";
+}
+
+function cell(value: string): string {
+  return "<td style=\\"padding:4px 16px 4px 0;border-top:1px solid #ECEBE4;vertical-align:top\\">" + escapeHtml(value) + "</td>";
+}
+
+function table(items: Due[]): string {
+  return TABLE + "<tr>" + ["Account", "Platform", "Safe", "Due", "Days left"].map((h) => head(h)).join("") + "</tr>" +
+    items.map((i) => "<tr>" + cell(i.account.account) + cell(i.account.platform) + cell(i.account.safe) +
+      cell(i.account.due === "" ? "no date" : i.account.due) +
+      cell(i.account.due === "" ? "" : i.daysLeft < 0 ? "overdue by " + count(-i.daysLeft, "day") : String(i.daysLeft)) + "</tr>").join("") + "</table>";
+}
+
+function dueText(item: Due): string {
+  return item.account.due === "" ? "no date" : item.daysLeft < 0 ? "overdue by " + count(-item.daysLeft, "day") : "due " + item.account.due;
+}
+
+function wouldGo(to: string, cc: string): string {
+  return "<p><b>Test.</b> Would go to: " + escapeHtml(to) + (cc === "" ? "" : ", copy: " + escapeHtml(cc)) + "</p>";
+}
+
+function count(n: number, noun: string): string {
+  return n + " " + noun + (n === 1 ? "" : "s");
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+// ------------------------------------------------------------------ values
 /** SM-<key>-<suffix> -> <key>; the key may hold dashes itself. */
 function safeKey(safe: string): string {
   return safe.replace(/^SM-/i, "").replace(/-[^-]*$/, "");
 }
 
-function text(cell: Cell): string {
-  return cell === null || cell === undefined ? "" : String(cell).trim();
+function text(value: Cell): string {
+  return value === null || value === undefined ? "" : String(value).trim();
 }
 
-function isTrue(cell: Cell): boolean {
-  return cell === true || ["true", "wahr", "yes", "ja", "1"].indexOf(text(cell).toLowerCase()) >= 0;
+function isTrue(value: Cell): boolean {
+  return value === true || ["true", "wahr", "yes", "ja", "1"].indexOf(text(value).toLowerCase()) >= 0;
+}
+
+/** A date cell (Excel's day number, or ISO text) as yyyy-mm-dd; "" when it is neither. */
+function isoDay(value: Cell): string {
+  if (typeof value === "number") return value > 0 ? new Date((Math.floor(value) - EXCEL_EPOCH) * 86400000).toISOString().substring(0, 10) : "";
+  const found = /^(\\d{4}-\\d{2}-\\d{2})/.exec(text(value));
+  return found ? found[1] : "";
+}
+
+/** A date with its time as a number to compare; 0 when unknown. */
+function moment(value: Cell): number {
+  if (typeof value === "number") return value;
+  const parsed = /^\\d{4}-\\d{2}-\\d{2}/.test(text(value)) ? Date.parse(text(value)) : NaN;
+  return isNaN(parsed) ? 0 : parsed / 86400000 + EXCEL_EPOCH;
+}
+
+function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 86400000);
+}
+
+function addDays(day: string, days: number): string {
+  return new Date(Date.parse(day + "T00:00:00Z") + days * 86400000).toISOString().substring(0, 10);
 }
 
 function isNote(value: string): boolean {
-  return /^(applied filters|angewendete filter|angewandte filter)\\b/i.test(value) || isOmission(value);
+  return /^(total$|applied filters\\b|angewendete filter\\b|angewandte filter\\b)/i.test(value) || isOmission(value);
 }
 
 function isOmission(value: string): boolean {
   return /omitted|truncated|exceed|ausgelassen|weggelassen|abgeschnitten|\u00fcberschritten|\u00fcberschreitet/i.test(value);
-}
-
-function escapeHtml(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 '''
 
@@ -13345,6 +15052,8 @@ Run in the Anaconda Prompt, from anywhere:
   python <install folder>\\\\power-automate\\\\scripts\\\\prepare_flows.py approval   only these
   python <install folder>\\\\power-automate\\\\scripts\\\\prepare_flows.py test-mail  the throwaway test flow
   python <install folder>\\\\power-automate\\\\scripts\\\\prepare_flows.py test-export  test: read a new export
+  python <install folder>\\\\power-automate\\\\scripts\\\\prepare_flows.py rotation-exports rotation-exports-monday
+                                                  reminders from the exports folder, test mode; --live for real
 
 The answers are kept only on this machine, in _diagnostics\\\\automation.local.json.
 The filled definitions are also written to _diagnostics\\\\flows\\\\ for reference.
@@ -13376,6 +15085,13 @@ EXTRA_FLOWS = [
     ("rotation-escalation", "Passwort-Rotation: Eskalation ueberfaelliger Passwoerter (Montag 8:30 Uhr)"),
     ("rotation-reminder-now", "Passwort-Rotation: Erinnerung von Hand aus dem Tool"),
 ]
+# Only by name: reminders straight from the two exports in a SharePoint folder. Test mode unless --live
+# is given: every mail goes to the tester, with its own send log (power-automate/ERINNERUNGEN-AUS-EXPORTEN.md).
+EXPORT_FLOWS = [
+    ("rotation-exports", "Passwort-Erinnerungen bei neuem Export"),
+    ("rotation-exports-monday", "Passwort-Erinnerungen jeden Montag 8 Uhr"),
+]
+LEAD_DAYS, TEST_LEAD_DAYS = 30, 60                       # the test looks further ahead, to have something to show
 # Only by name, never in "all flows": throwaway flows that mail only the tester. test-mail every
 # 5 minutes until STOP_HOURS after it was prepared (power-automate/TEST-ERINNERUNG.md); test-export
 # for every new .xlsx in the exports folder (power-automate/TEST-EXPORT-ORDNER.md).
@@ -13646,6 +15362,32 @@ def get_run_script(local_file):
     return run
 
 
+def get_team_mailbox(local_file):
+    data = load_settings(local_file)
+    saved = data.get("team_mailbox") or ""
+    if EMAIL.match(saved):
+        print(f"   Gespeichert: Team-Postfach {saved}")
+        if ask("   Weiter damit? [J/n]").lower() not in ("n", "nein"):
+            return saved
+    print("\\n   Team-Postfach: bekommt jede Erinnerung in Kopie, dazu Konten ohne Access Admin und Hinweise")
+    print("   auf fehlende Exporte. Im Testmodus geht dorthin keine Mail.")
+    while True:
+        mailbox = ask("   E-Mail des Team-Postfachs:").lower()
+        if EMAIL.match(mailbox):
+            break
+        print("   Das ist keine gueltige E-Mail-Adresse (genau eine Adresse).")
+    data["team_mailbox"] = mailbox
+    local_file.parent.mkdir(exist_ok=True)
+    local_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return mailbox
+
+
+def mode_values(live):
+    """Test and live differ in the window, the send log and the flow's name; a test never marks anybody as reminded."""
+    return {"__MODE__": "live" if live else "test", "__LEAD_DAYS__": str(LEAD_DAYS if live else TEST_LEAD_DAYS),
+            "__LOG_FILE__": "password-reminder-log" + ("" if live else "-test") + ".json", "__SUFFIX__": "" if live else " (test)"}
+
+
 def get_sender(local_file):
     """Optional sender of the rotation mails (a shared mailbox); "" = the mailbox of the Outlook connection."""
     data = load_settings(local_file)
@@ -13671,24 +15413,35 @@ def get_sender(local_file):
 
 def main(argv=None, root=None, now=None):
     root = Path(root or ROOT)
-    wanted = [a for a in (argv if argv is not None else sys.argv[1:]) if not a.startswith("-")]
-    unknown = [w for w in wanted if w not in dict(FLOWS + EXTRA_FLOWS + TEST_FLOWS)]
+    args = argv if argv is not None else sys.argv[1:]
+    wanted, live = [a for a in args if not a.startswith("-")], "--live" in args
+    by_name = EXTRA_FLOWS + EXPORT_FLOWS + TEST_FLOWS
+    unknown = [w for w in wanted if w not in dict(FLOWS + by_name)]
     if unknown:
-        print("Unbekannt: " + ", ".join(unknown) + ". Moeglich: " + ", ".join(k for k, _ in FLOWS + EXTRA_FLOWS + TEST_FLOWS))
+        print("Unbekannt: " + ", ".join(unknown) + ". Moeglich: " + ", ".join(k for k, _ in FLOWS + by_name))
         return 2
-    flows = [(k, t) for k, t in FLOWS if not wanted or k in wanted] + [(k, t) for k, t in EXTRA_FLOWS + TEST_FLOWS if k in wanted]
+    if [a for a in args if a.startswith("-") and a != "--live"] or (live and set(wanted) - set(dict(EXPORT_FLOWS)) or live and not wanted):
+        print("--live gibt es nur fuer: " + ", ".join(k for k, _ in EXPORT_FLOWS))
+        return 2
+    flows = [(k, t) for k, t in FLOWS if not wanted or k in wanted] + [(k, t) for k, t in by_name if k in wanted]
     diag = root / "_diagnostics"
     local_file = diag / "automation.local.json"
     print("Flows fuer die Flow-Fabrik vorbereiten.")
     values = {}
     if any(k not in dict(TEST_FLOWS) for k, _ in flows):     # the test flows do not touch the tool's data
         values.update(values_for(get_settings(local_file)))
-    if "test-export" in wanted:
+    from_exports = [k for k in wanted if k in dict(EXPORT_FLOWS)]
+    if "test-export" in wanted or from_exports:
         exports = get_settings(local_file, "exports")
         values.update({"__EXPORT_SITE__": exports["site"], "__EXPORT_FOLDER__": exports["folder"],
                        "__EXPORT_LIBRARY__": exports["library"], RUN_SCRIPT: get_run_script(local_file)})
     if any(k in dict(TEST_FLOWS) for k, _ in flows):
         values.update(test_values(get_test_email(local_file), now))
+    if from_exports:
+        values.update(mode_values(live))
+        values["__TEAM_MAILBOX__"] = get_team_mailbox(local_file)
+        values["__TEST_TO__"] = "" if live else values.get("__TEST_TO__") or get_test_email(local_file)
+        print("   ECHTBETRIEB: Die Mails gehen an die Access Admins." if live else "   Testmodus: Alle Mails gehen nur an dich.")
     if "test-mail" in wanted:
         print(f"   Der Test-Flow schickt bis {values['__STOP_AT__']} (UTC, also {STOP_HOURS} Stunden ab jetzt) Mails, danach nichts mehr.")
     if any("__LABEL_ID__" in (DEFINITIONS / f"{k}.json").read_text(encoding="utf-8") for k, _ in flows):
@@ -13720,7 +15473,9 @@ def main(argv=None, root=None, now=None):
         print("Export-Test: jetzt weiter mit Schritt 5 in power-automate\\\\TEST-EXPORT-ORDNER.md (Einschalten).")
     if "test-mail" in wanted:
         print("Test-Flow: jetzt weiter mit Schritt 3 in power-automate\\\\TEST-ERINNERUNG.md (Einschalten).")
-    if any(k not in dict(TEST_FLOWS) for k, _ in flows):
+    if from_exports:
+        print("Passwort-Erinnerungen: jetzt weiter mit Schritt 3 in power-automate\\\\ERINNERUNGEN-AUS-EXPORTEN.md.")
+    if any(k not in dict(TEST_FLOWS + EXPORT_FLOWS) for k, _ in flows):
         print("Einschalten erst nach dem Test in power-automate\\\\FLOWS-AUS-DER-FABRIK.md.")
     return 0
 

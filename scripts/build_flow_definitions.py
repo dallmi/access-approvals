@@ -652,6 +652,133 @@ def test_mail():
     return flow("ZZ Test - reminder mail every 5 minutes", ["shared_office365"], trigger, actions)
 
 
+# ------------------------------------------------------------------ Office Script read-export.ts
+def run_script(file_expr, values, run_after):
+    """Excel action "Run script". All parameters are always passed; "-" means unused."""
+    params = {"mode": "-", "today": "-", "reports": "-", "log": "-", "settings": "-"}
+    params.update(values)
+    return conn("shared_excelonlinebusiness", "__RUN_SCRIPT__",
+                dict({"file": file_expr}, **{"ScriptParameters/" + k: v for k, v in params.items()}), run_after)
+
+
+# ------------------------------------------------------------------ reminders straight from the exports folder
+def rotation_exports(monday):
+    """Password reminders from the two exports in the exports folder, without the tool being opened.
+    Same steps for both triggers: a new file (waits for the second one first), and every Monday.
+    The Office Script decides who is reminded (office-scripts/read-export.ts, mode plan); this flow
+    reads, sends and keeps the send log in state/. The log is read again right before writing, so
+    that a run in between does not lose entries."""
+    it = "items('Each_file')?['{0}']".format
+    log_path = "__FOLDER__/state/__LOG_FILE__"
+    log_text = "@base64ToString(body('{0}')?['$content'])".format
+
+    def variable(name, kind, value, run_after):
+        return {"type": "InitializeVariable", "runAfter": run_after,
+                "inputs": {"variables": [{"name": name, "type": kind, "value": value}]}}
+
+    def append(name, value, run_after):
+        return {"type": "AppendToArrayVariable", "inputs": {"name": name, "value": value}, "runAfter": run_after}
+
+    def stop(message):
+        return {"Stop_" + message[0]: {"type": "Terminate", "runAfter": {},
+                                       "inputs": {"runStatus": "Failed", "runError": {"code": message[0], "message": message[1]}}}}
+
+    def status(action, code):
+        return {"equals": ["@outputs('" + action + "')?['statusCode']", code]}
+
+    either = ["Succeeded", "Failed"]
+    always = ["Succeeded", "Failed", "TimedOut", "Skipped"]
+    steps = {
+        "List_files": conn("shared_sharepointonline", "GetFileItems",
+                           {"dataset": "__EXPORT_SITE__", "table": "__EXPORT_LIBRARY__", "folderPath": "__EXPORT_FOLDER__",
+                            "$orderby": "Created desc", "$top": 20}, {}),
+        "Xlsx": {"type": "Query", "runAfter": after("List_files"),
+                 "inputs": {"from": "@body('List_files')?['value']",
+                            "where": "@endsWith(toLower(item()?['{FilenameWithExtension}']), '.xlsx')"}},
+        # the newest six hold both kinds even when somebody uploads a file twice
+        "Each_file": {"type": "Foreach", "foreach": "@take(body('Xlsx'), 6)", "runAfter": after("Xlsx"),
+                      "runtimeConfiguration": {"concurrency": {"repetitions": 1}},
+                      "actions": {
+                          "Read_file": run_script("@" + it("{Identifier}"), {"mode": "extract", "today": "@outputs('Today')"}, {}),
+                          "Keep_report": append("Reports", {
+                              "file": "@" + it("{FilenameWithExtension}"), "created": "@" + it("Created"),
+                              "id": "@" + it("{Identifier}"), "report": "@body('Read_file')?['result']"}, after("Read_file")),
+                          "Keep_unreadable": append("Reports", {
+                              "file": "@" + it("{FilenameWithExtension}"), "created": "@" + it("Created")},
+                              {"Read_file": ["Failed", "TimedOut"]})}},
+        "Readable": {"type": "Query", "runAfter": after("Each_file"),
+                     "inputs": {"from": "@variables('Reports')", "where": "@not(empty(item()?['id']))"}},
+        "Something_readable": condition({"and": [{"greater": ["@length(body('Readable'))", 0]}]}, {},
+                                        stop(("NoExport", "No readable Excel file in the exports folder.")), after("Readable")),
+        "Find_log": conn("shared_sharepointonline", "GetFileMetadataByPath",
+                         {"dataset": "__SITE_URL__", "path": log_path}, after("Something_readable")),
+        # only "not found" means a first run; any other error must not look like an empty log
+        "Log_known": condition({"or": [status("Find_log", 200), status("Find_log", 404)]}, {},
+                               stop(("LogUnreadable", "The send log could not be read. Nothing was sent.")), {"Find_log": either}),
+        "Log_exists": condition({"and": [status("Find_log", 200)]}, {
+            "Get_log": conn("shared_sharepointonline", "GetFileContent",
+                            {"dataset": "__SITE_URL__", "id": "@body('Find_log')?['Id']", "inferContentType": False}),
+            "Use_log": {"type": "SetVariable", "inputs": {"name": "Log", "value": log_text("Get_log")}, "runAfter": after("Get_log")},
+        }, {}, after("Log_known")),
+        "Plan": run_script("@first(body('Readable'))?['id']", {
+            "mode": "plan", "today": "@outputs('Today')", "reports": "@string(variables('Reports'))",
+            "log": "@variables('Log')", "settings": "@string(outputs('Settings'))"}, after("Log_exists")),
+        "Mails": {"type": "Foreach", "foreach": "@body('Plan')?['result']?['mails']", "runAfter": after("Plan"),
+                  "runtimeConfiguration": {"concurrency": {"repetitions": 1}},
+                  "actions": {
+                      "Send_reminder": send_mail("@items('Mails')?['to']", "@items('Mails')?['subject']", "@items('Mails')?['html']", {},
+                                                 cc="@if(empty(items('Mails')?['cc']), null, items('Mails')?['cc'])"),
+                      "Keep_sent": append("Sent", "@setProperty(items('Mails')?['log'], 'at', utcNow())", after("Send_reminder"))}},
+        "Something_sent": condition({"and": [{"greater": ["@length(variables('Sent'))", 0]}]}, {
+            "Find_log_again": conn("shared_sharepointonline", "GetFileMetadataByPath", {"dataset": "__SITE_URL__", "path": log_path}),
+            "Log_there": condition({"and": [status("Find_log_again", 200)]}, {
+                "Get_log_again": conn("shared_sharepointonline", "GetFileContent",
+                                      {"dataset": "__SITE_URL__", "id": "@body('Find_log_again')?['Id']", "inferContentType": False}),
+                "Update_log": conn("shared_sharepointonline", "UpdateFile",
+                                   {"dataset": "__SITE_URL__", "id": "@body('Find_log_again')?['Id']",
+                                    "body": "@string(union(json(" + log_text("Get_log_again")[1:] + "), variables('Sent')))"}, after("Get_log_again")),
+            }, {
+                "Log_missing": condition({"and": [status("Find_log_again", 404)]}, {
+                    "Create_log": conn("shared_sharepointonline", "CreateFile",
+                                       {"dataset": "__SITE_URL__", "folderPath": "__FOLDER__/state", "name": "__LOG_FILE__",
+                                        "body": "@string(variables('Sent'))"}),
+                }, stop(("LogNotWritten", "Mails were sent, but the send log could not be written.")), {}),
+            }, {"Find_log_again": either}),
+        }, {}, {"Mails": always}),
+        # a failed mail must turn the run red, although the steps after it went on
+        "All_sent": condition({"and": [{"equals": ["@length(variables('Sent'))", "@length(coalesce(body('Plan')?['result']?['mails'], json('[]')))"]},
+                                       {"equals": ["@empty(body('Plan')?['result'])", False]}]}, {},
+                              stop(("NotAllSent", "Not every reminder could be sent. The next run tries the missing ones again.")), after("Something_sent")),
+    }
+    actions = {
+        "Settings": compose({"mode": "__MODE__", "leadDays": "@int('__LEAD_DAYS__')", "repeatDays": 7, "maxAgeDays": 14,
+                             "team": "__TEAM_MAILBOX__", "testTo": "__TEST_TO__"}, {}),
+        "Today": compose("@convertTimeZone(utcNow(), 'UTC', 'W. Europe Standard Time', 'yyyy-MM-dd')", after("Settings")),
+        "Reports": variable("Reports", "array", [], after("Today")),
+        "Sent": variable("Sent", "array", [], after("Reports")),
+        "Log": variable("Log", "string", "[]", after("Sent")),
+    }
+    if monday:
+        steps["List_files"]["runAfter"] = after("Log")
+        actions.update(steps)
+        trigger = {"Mondays_at_8": {"type": "Recurrence", "recurrence": {
+            "frequency": "Week", "interval": 1, "timeZone": "W. Europe Standard Time",
+            "schedule": {"weekDays": ["Monday"], "hours": ["8"], "minutes": [0]}}}}
+        name = "Approval Desk - password reminders on Mondays"
+    else:
+        # both files usually arrive together; without the pause the first run would see one old file
+        steps = dict({"Wait_for_second_file": {"type": "Wait", "runAfter": {}, "inputs": {"interval": {"count": 5, "unit": "Minute"}}}}, **steps)
+        steps["List_files"]["runAfter"] = after("Wait_for_second_file")
+        actions["Is_xlsx"] = condition("@endsWith(toLower(triggerOutputs()?['body/{FilenameWithExtension}']), '.xlsx')",
+                                       steps, {}, after("Log"))
+        new_file = sp_file_trigger("GetOnNewFileItems", "")
+        new_file["inputs"]["parameters"] = {"dataset": "__EXPORT_SITE__", "table": "__EXPORT_LIBRARY__", "folderPath": "__EXPORT_FOLDER__"}
+        new_file["runtimeConfiguration"] = {"concurrency": {"runs": 1}}  # one after the other: the second run sees the first one's log
+        trigger = {"When_an_export_arrives": new_file}
+        name = "Approval Desk - password reminders on new export"
+    return flow(name + "__SUFFIX__", ["shared_sharepointonline", "shared_excelonlinebusiness", "shared_office365"], trigger, actions)
+
+
 # ------------------------------------------------------------------ test: read a new export
 def test_export():
     """Throwaway flow: a new .xlsx in the exports folder is read by the Office Script
@@ -665,8 +792,7 @@ def test_export():
                                        "folderPath": "__EXPORT_FOLDER__"}
     R = "body('Read_export')?['result']?['{0}']".format
     read = {
-        "Read_export": conn("shared_excelonlinebusiness", "__RUN_SCRIPT__",
-                            {"file": "@triggerOutputs()?['body/{Identifier}']"}),
+        "Read_export": run_script("@triggerOutputs()?['body/{Identifier}']", {"mode": "check"}, {}),
         "Send_result_mail": send_mail("__TEST_TO__",
             "[TEST] Export read: @{" + R("kind") + "}, @{" + R("kept") + "} usable rows@{if(equals(" + R("ok") + ", true), '', ' - PLEASE CHECK')}",
             "<p><b>Test: a new file in the exports folder was read.</b></p><p>File: @{" + name + "}</p>"
@@ -693,6 +819,8 @@ def render():
         "rotation-reminder-now": rotation_reminder_now(),
         "test-mail": test_mail(),
         "test-export": test_export(),
+        "rotation-exports": rotation_exports(monday=False),
+        "rotation-exports-monday": rotation_exports(monday=True),
     }
 
 

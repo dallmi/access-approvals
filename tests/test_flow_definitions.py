@@ -56,7 +56,9 @@ for path in sorted(DEFS.glob("*.json")):
     ok(isinstance(d["connectionReferences"], list) and all(set(r) == {"id", "source"} for r in d["connectionReferences"]),
        f"{n}: connection references as a list of id/source")
     known = ({"__TEST_TO__", "__STOP_AT__"} if n == "test-mail" else
-             {"__TEST_TO__", "__EXPORT_SITE__", "__EXPORT_LIBRARY__", "__EXPORT_FOLDER__", "__RUN_SCRIPT__"} if n == "test-export" else {"__SITE_URL__", "__LIBRARY__", "__FOLDER__"}) | {"__LABEL_ID__", "__SEND_FROM__"}
+             {"__TEST_TO__", "__EXPORT_SITE__", "__EXPORT_LIBRARY__", "__EXPORT_FOLDER__", "__RUN_SCRIPT__"} if n == "test-export" else
+             {"__SITE_URL__", "__FOLDER__", "__EXPORT_SITE__", "__EXPORT_LIBRARY__", "__EXPORT_FOLDER__", "__RUN_SCRIPT__", "__TEST_TO__",
+              "__MODE__", "__LEAD_DAYS__", "__LOG_FILE__", "__SUFFIX__", "__TEAM_MAILBOX__"} if n.startswith("rotation-exports") else {"__SITE_URL__", "__LIBRARY__", "__FOLDER__"}) | {"__LABEL_ID__", "__SEND_FROM__"}
     ok(set(re.findall(r"__[A-Z_]+__", text)) <= known, f"{n}: only known placeholders")
     defn = d["definition"]
     acts = walk_actions(defn["actions"], {})
@@ -186,17 +188,17 @@ ok(gm.get("emailMessage/Sensitivity") == "__LABEL_ID__", "person mail carries th
 all_mails = [(path.stem, a) for path in sorted(DEFS.glob("*.json"))
              for a in walk_actions(json.loads(path.read_text())["definition"]["actions"], {}).values()
              if a.get("type") == "OpenApiConnection" and a["inputs"]["host"]["operationId"] == "SendEmailV2"]
-ok(len(all_mails) == 9 and all(a["inputs"]["parameters"].get("emailMessage/Sensitivity") == "__LABEL_ID__" for _, a in all_mails),
-   "every mail (reminder, held, team, per person, escalation, by hand, both tests) carries the sensitivity label")
+ok(len(all_mails) == 11 and all(a["inputs"]["parameters"].get("emailMessage/Sensitivity") == "__LABEL_ID__" for _, a in all_mails),
+   "every mail (reminder, held, team, per person, escalation, by hand, from exports, both tests) carries the sensitivity label")
 # optional sender: the test flow and the three rotation flows, not the weekday reminder
 ok(sorted(n for n, a in all_mails if a["inputs"]["parameters"].get("emailMessage/From") == "__SEND_FROM__")
-   == ["rotation-escalation", "rotation-reminder", "rotation-reminder", "rotation-reminder", "rotation-reminder-now", "test-mail"]
+   == ["rotation-escalation", "rotation-exports", "rotation-exports-monday", "rotation-reminder", "rotation-reminder", "rotation-reminder", "rotation-reminder-now", "test-mail"]
    and not any("emailMessage/From" in a["inputs"]["parameters"] for n, a in all_mails if n in ("reminder", "test-export")),
    "sender placeholder in every mail of the test and rotation flows, not in the weekday reminder")
 ok(all(a["inputs"]["parameters"].get("emailMessage/Importance") == "Normal" for _, a in all_mails),
    "every mail is sent with Normal importance (the connector's default was Low)")
 ok(all("@{body('Table_" not in a["inputs"]["parameters"]["emailMessage/Body"]
-       and "<td style=" in a["inputs"]["parameters"]["emailMessage/Body"] for n, a in all_mails if n != "test-export"),
+       and "<td style=" in a["inputs"]["parameters"]["emailMessage/Body"] for n, a in all_mails if n != "test-export" and not n.startswith("rotation-exports")),  # those tables come from the script
    "every table in a mail is styled (rules, padding)")
 
 # throwaway test flow (power-automate/TEST-ERINNERUNG.md): schedule + Outlook + the same due branch
@@ -250,7 +252,7 @@ vals = pf.values_for({"site": host + "/teams/X", "folder": '/Shared Documents/A 
 vals["__LABEL_ID__"] = LABEL
 vals["__SEND_FROM__"] = "shared@example.org"
 for path in sorted(DEFS.glob("*.json")):
-    if path.stem in ("test-mail", "test-export"):
+    if path.stem in ("test-mail", "test-export") or path.stem.startswith("rotation-exports"):  # test_rotation_exports.py
         continue
     d = pf.fill(path.read_text(), vals)
     t = json.dumps(d)
@@ -355,7 +357,8 @@ with tempfile.TemporaryDirectory() as d:
     tacts = walk_actions(te["definition"]["actions"], {})
     rd = tacts["Read_export"]["inputs"]
     ok(code == 0 and "__" not in clips[0] and rd["host"]["operationId"] == "RunScriptProd"
-       and rd["parameters"] == dict(run_["parameters"], file="@triggerOutputs()?['body/{Identifier}']"), "test-export: picked script, file from the trigger")
+       and {k: v for k, v in rd["parameters"].items() if not k.startswith("ScriptParameters/")} == dict(run_["parameters"], file="@triggerOutputs()?['body/{Identifier}']")
+       and rd["parameters"]["ScriptParameters/mode"] == "check", "test-export: picked script, file from the trigger")
     trig = list(te["definition"]["triggers"].values())[0]["inputs"]
     ok(trig["host"]["operationId"] == "GetOnNewFileItems" and trig["parameters"] == {"dataset": host + "/teams/X", "table": "1a2b3c4d-0000-4000-8000-1234567890ab",
        "folderPath": "/Shared Documents/Exports"}, "test-export: starts on new files of the exports folder only")

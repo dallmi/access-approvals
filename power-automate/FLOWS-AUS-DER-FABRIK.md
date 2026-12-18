@@ -18,6 +18,8 @@ Statt jeden Flow nach den Anleitungen in diesem Ordner von Hand zu bauen, erzeug
 
 **Exporte aus einem SharePoint-Ordner lesen lassen?** Der Wegwerf-Flow aus `TEST-EXPORT-ORDNER.md` prüft, ob ein Flow neue Excel-Dateien mit einem Office Script lesen kann.
 
+**Passwort-Erinnerungen ohne das Tool, direkt aus den Exporten:** zwei weitere Flows, nur mit Namen vorbereitet, zuerst im Testmodus: `ERINNERUNGEN-AUS-EXPORTEN.md`.
+
 **Rotations-Mails von einem gemeinsamen Postfach senden?** Das Skript fragt nach einer Absender-Adresse; leer lassen = wie bisher. Berechtigung, Verbindung und Test: `ABSENDER.md`.
 
 Fachliche Regeln und was der Tool mit den Ergebnissen macht: `identity-stamp-flow.md`, `approval-flow.md`, `reminder-flow.md`, `rotation-reminder-flow.md`. Die Definitionen in `definitions/` entsprechen deren Bautabellen.

@@ -65,7 +65,12 @@
                 "apiId": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness"
               },
               "parameters": {
-                "file": "@triggerOutputs()?['body/{Identifier}']"
+                "file": "@triggerOutputs()?['body/{Identifier}']",
+                "ScriptParameters/mode": "check",
+                "ScriptParameters/today": "-",
+                "ScriptParameters/reports": "-",
+                "ScriptParameters/log": "-",
+                "ScriptParameters/settings": "-"
               }
             },
             "runAfter": {}
